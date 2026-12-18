@@ -1,0 +1,62 @@
+[2026-01-02 10:00:00.000] [REFramework] [info] [ScriptState] Running script C:\Users\alice\Games\RE4\reframework\autorun\test.lua
+[2026-01-02 10:00:01.000] [REFramework] [error] RIP: aaaa0001
+[2026-01-02 10:00:01.000] [REFramework] [error] RCX: 0
+[2026-01-02 10:00:01.000] [REFramework] [error] RDX: 1234
+[2026-01-02 10:00:01.000] [REFramework] [error] SS: 2b
+[2026-01-02 10:00:01.000] [REFramework] [error] Call stack:
+[2026-01-02 10:00:01.001] [REFramework] [info] [Scan.cpp:2213] Adding 10 entries for module 7ff00000
+[2026-01-02 10:00:01.002] [REFramework] [error] 
+ igTreeNode_StrStr0
+  C:\Users\alice\Games\RE4\reframework\dinput8.dll + 0x1111
+
+ Foo::bar [TDB: Foo.bar]
+  C:\Users\alice\Games\RE4\DD2.exe + 0x2222
+
+[2026-01-02 10:00:01.010] [REFramework] [error] Exception thrown in REMethodDefinition::invoke for Foo.bar
+[2026-01-02 10:00:01.010] [REFramework] [error] 1
+[2026-01-02 10:00:02.000] [REFramework] [error] RIP: aaaa0001
+[2026-01-02 10:00:02.000] [REFramework] [error] RCX: 0
+[2026-01-02 10:00:02.000] [REFramework] [error] RDX: 1234
+[2026-01-02 10:00:02.000] [REFramework] [error] SS: 2b
+[2026-01-02 10:00:02.000] [REFramework] [error] Call stack:
+[2026-01-02 10:00:02.002] [REFramework] [error] 
+ igTreeNode_StrStr0
+  C:\Users\alice\Games\RE4\reframework\dinput8.dll + 0x1111
+
+ Foo::bar [TDB: Foo.bar]
+  C:\Users\alice\Games\RE4\DD2.exe + 0x2222
+
+[2026-01-02 10:00:02.010] [REFramework] [error] Exception thrown in REMethodDefinition::invoke for Foo.bar
+[2026-01-02 10:00:02.010] [REFramework] [error] 1
+[2026-01-02 10:00:03.000] [REFramework] [error] RIP: bbbb0002
+[2026-01-02 10:00:03.000] [REFramework] [error] RCX: 0
+[2026-01-02 10:00:03.000] [REFramework] [error] SS: 2b
+[2026-01-02 10:00:03.000] [REFramework] [error] Call stack:
+[2026-01-02 10:00:03.002] [REFramework] [error] 
+ System.Collections.Generic.Dictionary`2<System.Int32,Foo>..ctor [TDB: System.Collections.Generic.Dictionary`2<System.Int32,Foo>..ctor]
+  C:\Users\alice\Games\RE4\DD2.exe + 0x3333
+
+[2026-01-02 10:00:03.010] [REFramework] [error] Exception thrown in REMethodDefinition::invoke for System.Collections.Generic.Dictionary`2<System.Int32,Foo>..ctor
+[2026-01-02 10:00:03.010] [REFramework] [error] 1
+[2026-01-02 10:00:04.000] [REFramework] [info] VMContext: Caught exception code c0000005
+[2026-01-02 10:00:04.000] [REFramework] [error] VMContext: Access violation at RIP aaaa0001 (repeat; suppressing duplicate register/callstack dump)
+[2026-01-02 10:00:04.010] [REFramework] [error] Exception thrown in REMethodDefinition::invoke for Foo.bar
+[2026-01-02 10:00:04.010] [REFramework] [error] 1
+[2026-01-02 10:00:05.000] [REFramework] [error] Internal game exception thrown in REMethodDefinition::invoke for Foo.baz
+[2026-01-02 10:00:05.000] [REFramework] [error]  Exception name: System.Collections.Generic.KeyNotFoundException
+[2026-01-02 10:00:05.000] [REFramework] [error] 1
+[2026-01-02 10:00:20.000] [REFramework] [error] Exception occurred: c0000005
+[2026-01-02 10:00:20.000] [REFramework] [error] RIP (exception record): deadbeef
+[2026-01-02 10:00:20.000] [REFramework] [error] RIP: deadbeef
+[2026-01-02 10:00:20.000] [REFramework] [error] RCX: 1
+[2026-01-02 10:00:20.000] [REFramework] [error] Call stack:
+[2026-01-02 10:00:20.002] [REFramework] [error] 
+ SomeSymbol
+  C:\Users\alice\Games\RE4\DD2.exe + 0x5f45
+
+ Unknown symbol [TDB: Crash.method]
+  C:\Users\alice\Games\RE4\DD2.exe + 0x9999
+
+[2026-01-02 10:00:20.010] [REFramework] [error] Module: 7ff00000 C:\Users\alice\Games\RE4\DD2.exe
+[2026-01-02 10:00:20.010] [REFramework] [error] Attempting to write dump to C:\Users\alice\Games\RE4\reframework_crash.dmp
+[2026-01-02 10:00:30.500] [REFramework] [debug] tail line

@@ -1,0 +1,470 @@
+"""Parse REFramework logs into structured triage data.
+
+The parser only relies on text patterns printed by REFramework itself. It does
+not run the game, load symbols, or make network requests.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import io
+import os
+import re
+import statistics
+from collections import Counter
+from dataclasses import dataclass
+from datetime import datetime
+from typing import Optional
+
+from .models import (
+    AnalysisResult,
+    FaultGroup,
+    GlobalException,
+    LogMeta,
+    ScriptRun,
+    SuppressedRepeat,
+)
+from .sanitize import sanitize_text
+
+LOG_RE = re.compile(
+    r"^\[(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(?:\.\d+)?)\]\s+"
+    r"\[REFramework\]\s+\[([A-Za-z]+)\]\s?(.*)$"
+)
+REGISTER_RE = re.compile(
+    r"^(RIP \(exception record\)|RIP|RSP|RBP|RAX|RBX|RCX|RDX|RSI|RDI|"
+    r"R8|R9|R10|R11|R12|R13|R14|R15|EFLAGS|CS|DS|ES|FS|GS|SS):\s*"
+    r"([0-9A-Fa-f]+)\s*$"
+)
+TDB_IN_STACK_RE = re.compile(r"\[TDB: ([^\]]+)\]")
+INVOKE_PREFIX = "Exception thrown in REMethodDefinition::invoke for "
+INTERNAL_INVOKE_PREFIX = (
+    "Internal game exception thrown in REMethodDefinition::invoke for "
+)
+SUPPRESSED_RE = re.compile(
+    r"^VMContext: Access violation at RIP ([0-9A-Fa-f]+)\s+"
+    r"\(repeat; suppressing duplicate register/callstack dump\)"
+)
+SCRIPT_RE = re.compile(r"^\[ScriptState\] Running script (.+)$")
+EXCEPTION_NAME_RE = re.compile(r"^Exception name:\s*(.+)$")
+EXCEPTION_CODE_RE = re.compile(r"^Exception occurred:\s*([0-9A-Fa-f]+)")
+
+KIND_LABELS = {
+    "invoke": "invoke (translator)",
+    "global_crash": "global unhandled exception",
+    "other": "other / unclassified",
+}
+
+
+@dataclass
+class _Line:
+    raw: str
+    ts: Optional[str]
+    dt: Optional[datetime]
+    level: Optional[str]
+    msg: str
+
+
+def _parse_ts(value: str) -> Optional[datetime]:
+    for fmt in ("%Y-%m-%d %H:%M:%S.%f", "%Y-%m-%d %H:%M:%S"):
+        try:
+            return datetime.strptime(value, fmt)
+        except ValueError:
+            continue
+    return None
+
+
+def _sha256(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def _split_lines(text: str) -> list[str]:
+    return text.splitlines()
+
+
+def _parse_records(raw_lines: list[str]) -> list[_Line]:
+    records: list[_Line] = []
+    for raw in raw_lines:
+        m = LOG_RE.match(raw)
+        if m:
+            ts = m.group(1)
+            records.append(
+                _Line(
+                    raw=raw,
+                    ts=ts,
+                    dt=_parse_ts(ts),
+                    level=m.group(2),
+                    msg=m.group(3).strip(),
+                )
+            )
+        else:
+            records.append(_Line(raw=raw, ts=None, dt=None, level=None, msg=""))
+    return records
+
+
+def _strip_tdb(symbol: str) -> str:
+    return re.sub(r"\s*\[TDB: [^\]]+\]\s*$", "", symbol).strip()
+
+
+def _extract_frames(stack_lines: list[str], limit: int = 12) -> list[str]:
+    """Extract ``symbol (module + 0xoffset)`` frames from a stack dump."""
+    frames: list[str] = []
+    symbol: Optional[str] = None
+    for line in stack_lines:
+        if not line.strip():
+            continue
+        if line.startswith("  "):  # module + offset line
+            if symbol:
+                module = line.strip()
+                frames.append(f"{symbol} ({module})")
+                symbol = None
+                if len(frames) >= limit:
+                    break
+        elif line.startswith(" "):  # symbol line (one leading space in REF logs)
+            symbol = _strip_tdb(line.strip())
+    return frames
+
+
+def _register_block_before(records: list[_Line], index: int) -> dict[str, str]:
+    """Collect register lines immediately preceding a ``Call stack:`` line."""
+    registers: dict[str, str] = {}
+    k = index - 1
+    while k >= 0 and index - k <= 80:
+        rec = records[k]
+        if rec.ts is None:
+            k -= 1
+            continue
+        m = REGISTER_RE.match(rec.msg.strip())
+        if not m:
+            break
+        name, value = m.group(1), m.group(2)
+        if name not in registers:
+            registers[name] = value
+        k -= 1
+    return registers
+
+
+def _rip_from_registers(registers: dict[str, str]) -> str:
+    value = registers.get("RIP") or registers.get("RIP (exception record)")
+    return value.lower() if value else "unknown"
+
+
+def _hex_id(value: str) -> str:
+    if not value or value == "unknown":
+        return "unknown"
+    return value if value.lower().startswith("0x") else "0x" + value
+
+
+def format_hex(value: str) -> str:
+    return _hex_id(value)
+
+
+def _analyze_block(
+    records: list[_Line],
+    index: int,
+    sanitize: bool,
+) -> tuple[str, str, str, list[str], dict[str, str], int]:
+    """Return kind, rip, method, sample frames, registers, line span."""
+    # A stack block can contain interleaved timestamped info lines before the
+    # frames (for example [Scan.cpp] module symbol scans). The block ends at
+    # the invoke error line, the dump-writing line, or the next Call stack.
+    j = index + 1
+    kind = "other"
+    while j < len(records):
+        rec = records[j]
+        if rec.ts is not None:
+            msg = rec.msg.strip()
+            if msg == "Call stack:":
+                break
+            if msg.startswith(INVOKE_PREFIX):
+                kind = "invoke"
+                break
+            if "Attempting to write dump" in msg:
+                kind = "global_crash"
+                break
+            if msg.startswith(INTERNAL_INVOKE_PREFIX):
+                break
+        j += 1
+
+    if kind == "other":
+        lookback = [
+            r.msg for r in records[max(0, index - 60) : index] if r.ts is not None
+        ]
+        if any(m.startswith("Exception occurred:") for m in lookback[-45:]):
+            kind = "global_crash"
+
+    stack_raw = [r.raw for r in records[index + 1 : j]]
+    block_text = "\n".join(stack_raw)
+    tdb_names = TDB_IN_STACK_RE.findall(block_text)
+    method = tdb_names[0].strip() if tdb_names else "unknown"
+    frames = _extract_frames(stack_raw)
+    if sanitize:
+        frames = [sanitize_text(f) for f in frames]
+    registers = _register_block_before(records, index)
+    rip = _rip_from_registers(registers)
+    return kind, rip, method, frames, registers, j - index
+
+
+def analyze_bytes(
+    data: bytes,
+    source_name: str = "<memory>",
+    source_path: str = "",
+    sanitize: bool = True,
+) -> AnalysisResult:
+    text = data.decode("utf-8-sig", errors="replace")
+    raw_lines = _split_lines(text)
+    records = _parse_records(raw_lines)
+
+    ref_records = [r for r in records if r.ts is not None]
+    levels = Counter(r.level for r in ref_records if r.level)
+    info_records = [r for r in ref_records if r.level == "info"]
+    timed = [r for r in ref_records if r.dt is not None]
+
+    first = timed[0] if timed else None
+    last = timed[-1] if timed else None
+    duration = None
+    if first and last and first.dt and last.dt:
+        duration = round((last.dt - first.dt).total_seconds(), 3)
+
+    meta = LogMeta(
+        source_path=sanitize_text(source_path) if sanitize else source_path,
+        source_name=source_name,
+        sha256=_sha256(data),
+        size_bytes=len(data),
+        total_lines=len(raw_lines),
+        non_empty_lines=sum(1 for line in raw_lines if line.strip()),
+        reframework_lines=len(ref_records),
+        first_timestamp=first.ts if first else None,
+        last_timestamp=last.ts if last else None,
+        duration_seconds=duration,
+        level_counts=dict(sorted(levels.items())),
+        first_info_timestamp=info_records[0].ts if info_records else None,
+        last_info_timestamp=info_records[-1].ts if info_records else None,
+        info_line_count=len(info_records),
+    )
+
+    result = AnalysisResult(meta=meta)
+    warnings: list[str] = []
+
+    if not ref_records:
+        warnings.append(
+            "No [REFramework] log lines were found. This file does not look like a "
+            "REFramework log, or the log is empty."
+        )
+
+    call_stack_indices = [
+        i for i, r in enumerate(records) if r.ts is not None and r.msg.strip() == "Call stack:"
+    ]
+
+    group_state: dict[tuple[str, str, str], dict] = {}
+    invoke_spans: list[int] = []
+
+    for i in call_stack_indices:
+        kind, rip, method, frames, registers, span = _analyze_block(
+            records, i, sanitize
+        )
+        key = (kind, rip, method)
+        state = group_state.get(key)
+        ts = records[i].ts
+        if state is None:
+            state = {
+                "kind": kind,
+                "rip": rip,
+                "method": method,
+                "count": 0,
+                "first": ts,
+                "last": ts,
+                "frames": frames,
+                "registers": registers,
+                "spans": [],
+            }
+            group_state[key] = state
+        state["count"] += 1
+        state["last"] = ts
+        state["spans"].append(span)
+        if kind == "invoke":
+            invoke_spans.append(span)
+
+    groups: list[FaultGroup] = []
+    for key, state in sorted(
+        group_state.items(), key=lambda kv: (-kv[1]["count"], kv[0][1], kv[0][2])
+    ):
+        spans = state["spans"]
+        groups.append(
+            FaultGroup(
+                kind=state["kind"],
+                rip=state["rip"],
+                method=state["method"],
+                count=state["count"],
+                first_seen=state["first"],
+                last_seen=state["last"],
+                sample_frames=state["frames"],
+                registers=state["registers"],
+                avg_block_lines=round(sum(spans) / len(spans), 1) if spans else 0.0,
+                min_block_lines=min(spans) if spans else 0,
+                max_block_lines=max(spans) if spans else 0,
+            )
+        )
+
+    result.call_stack_total = len(call_stack_indices)
+    result.kind_counts = dict(Counter(g.kind for g in groups for _ in range(g.count)))
+    result.fault_groups = groups
+    if invoke_spans:
+        result.avg_invoke_block_lines = round(sum(invoke_spans) / len(invoke_spans), 1)
+        result.median_invoke_block_lines = round(statistics.median(invoke_spans), 1)
+
+    # Non-dump signals in time order.
+    invoke_error_methods: Counter[str] = Counter()
+    managed_types: Counter[str] = Counter()
+    suppressed: dict[str, dict] = {}
+    scripts: dict[str, dict] = {}
+    global_events: list[dict] = []
+
+    for idx, rec in enumerate(records):
+        if rec.ts is None:
+            continue
+        msg = rec.msg.strip()
+
+        if msg.startswith(INVOKE_PREFIX):
+            result.invoke_errors += 1
+            invoke_error_methods[msg[len(INVOKE_PREFIX) :].strip()] += 1
+
+        elif msg.startswith(INTERNAL_INVOKE_PREFIX):
+            result.managed_exceptions += 1
+            etype = "unknown"
+            for nxt in records[idx + 1 : idx + 3]:
+                if nxt.ts is None:
+                    continue
+                m = EXCEPTION_NAME_RE.match(nxt.msg.strip())
+                if m:
+                    etype = m.group(1).strip()
+                    break
+            managed_types[etype] += 1
+
+        elif msg.startswith("VMContext: Caught exception"):
+            result.vmcontext_caught += 1
+
+        else:
+            m = SUPPRESSED_RE.match(msg)
+            if m:
+                rip = m.group(1).lower()
+                st = suppressed.setdefault(
+                    rip, {"rip": rip, "count": 0, "first": rec.ts, "last": rec.ts}
+                )
+                st["count"] += 1
+                st["last"] = rec.ts
+
+            m = SCRIPT_RE.match(msg)
+            if m:
+                path = m.group(1).strip()
+                if sanitize:
+                    path = sanitize_text(path)
+                st = scripts.setdefault(
+                    path, {"path": path, "count": 0, "first": rec.ts, "last": rec.ts}
+                )
+                st["count"] += 1
+                st["last"] = rec.ts
+
+            m = EXCEPTION_CODE_RE.match(msg)
+            if m:
+                # Find the RIP and primary TDB method from the nearest crash dump.
+                event_rip = "unknown"
+                for nxt in records[idx + 1 : idx + 6]:
+                    rm = REGISTER_RE.match((nxt.msg or "").strip())
+                    if rm and rm.group(1) == "RIP":
+                        event_rip = rm.group(2).lower()
+                        break
+                method = "unknown"
+                for g in groups:
+                    if g.kind == "global_crash" and g.rip == event_rip:
+                        method = g.method
+                        break
+                global_events.append(
+                    {
+                        "timestamp": rec.ts,
+                        "code": m.group(1).lower(),
+                        "rip": event_rip,
+                        "method": method,
+                    }
+                )
+
+    result.invoke_error_methods = dict(
+        sorted(invoke_error_methods.items(), key=lambda kv: (-kv[1], kv[0]))
+    )
+    result.managed_exception_types = dict(
+        sorted(managed_types.items(), key=lambda kv: (-kv[1], kv[0]))
+    )
+    result.suppressed_repeats = [
+        SuppressedRepeat(
+            rip=s["rip"], count=s["count"], first_seen=s["first"], last_seen=s["last"]
+        )
+        for s in sorted(suppressed.values(), key=lambda s: (-s["count"], s["rip"]))
+    ]
+    result.suppressed_total = sum(s["count"] for s in suppressed.values())
+    result.scripts = [
+        ScriptRun(
+            path=s["path"],
+            first_seen=s["first"],
+            last_seen=s["last"],
+            loads=s["count"],
+        )
+        for s in sorted(scripts.values(), key=lambda s: (s["first"] or "", s["path"]))
+    ]
+    result.global_exceptions = [
+        GlobalException(
+            timestamp=e["timestamp"], code=e["code"], rip=e["rip"], method=e["method"]
+        )
+        for e in sorted(global_events, key=lambda e: e["timestamp"] or "")
+    ]
+
+    # Signals that help humans read the report.
+    if result.call_stack_total == 0 and result.invoke_errors == 0:
+        warnings.append("No Call stack dumps or invoke errors were found in this log.")
+
+    if result.invoke_errors and result.vmcontext_caught == 0:
+        detail = ""
+        if meta.last_info_timestamp:
+            detail = f" The last [info] line is at {meta.last_info_timestamp}."
+        warnings.append(
+            f"{result.invoke_errors} invoke error line(s) were found, but no "
+            "\"VMContext: Caught exception\" info lines are present. The translator's "
+            "info messages were probably filtered by the log level." + detail
+        )
+
+    if info_records and last and last.dt and info_records[-1].dt:
+        gap = (last.dt - info_records[-1].dt).total_seconds()
+        if gap > 10:
+            warnings.append(
+                f"[info] lines stop at {info_records[-1].ts}, {gap:.1f}s before the end "
+                f"of the log ({last.ts}). Info-level messages after that point may be "
+                "missing because of the configured log level."
+            )
+
+    unsuppressed = result.invoke_errors - result.suppressed_total
+    if unsuppressed > result.kind_counts.get("invoke", 0):
+        warnings.append(
+            f"{result.invoke_errors} invoke error line(s) exist, but only "
+            f"{result.kind_counts.get('invoke', 0)} invoke dump block(s) and "
+            f"{result.suppressed_total} suppression line(s) were found. The log may be "
+            "truncated or partially filtered."
+        )
+
+    unknown_rip = sum(g.count for g in groups if g.rip == "unknown")
+    if unknown_rip:
+        warnings.append(
+            f"{unknown_rip} dump(s) had no RIP register line before the Call stack; "
+            "their faulting address is unknown."
+        )
+
+    result.warnings = warnings
+    return result
+
+
+def analyze_file(path: str, sanitize: bool = True) -> AnalysisResult:
+    with io.open(path, "rb") as f:
+        data = f.read()
+    return analyze_bytes(
+        data,
+        source_name=os.path.basename(path),
+        source_path=os.path.abspath(path),
+        sanitize=sanitize,
+    )

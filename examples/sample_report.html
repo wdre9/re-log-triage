@@ -1,0 +1,123 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>REFramework log triage — sample.log</title>
+<style>
+:root{--bg:#f6f7f9;--card:#fff;--ink:#17202a;--muted:#5b6775;--line:#dfe4ea;--accent:#1f6feb;--accent-soft:#e8f0ff;--red:#b42318;--red-soft:#fef0ee;--amber:#8a5a00;--amber-soft:#fff6df;--green:#176b3a;--green-soft:#eaf7ef;--code:#f2f4f7;--radius:12px}
+@media (prefers-color-scheme:dark){:root{--bg:#0f1419;--card:#161d26;--ink:#e7ecf2;--muted:#9aa7b6;--line:#2a3441;--accent:#6aa5ff;--accent-soft:#18263b;--red:#ff8f84;--red-soft:#361c1a;--amber:#f2c56b;--amber-soft:#33280f;--green:#7ddba3;--green-soft:#15301f;--code:#0c1117}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.55 "Segoe UI",system-ui,-apple-system,"Helvetica Neue",Arial,"Microsoft YaHei",sans-serif}
+.wrap{max-width:1120px;margin:0 auto;padding:28px 18px 48px}
+header.top{display:flex;flex-direction:column;gap:8px;margin-bottom:22px}
+.eyebrow{font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:var(--accent);font-weight:700}
+h1{font-size:28px;line-height:1.2;margin:0}
+h2{font-size:19px;margin:28px 0 10px}
+h3{font-size:16px;margin:18px 0 8px}
+.sub{color:var(--muted);word-break:break-word}
+code{font:12.5px/1.45 Consolas,"Cascadia Mono",ui-monospace,SFMono-Regular,Menlo,monospace;background:var(--code);padding:1px 5px;border-radius:5px;word-break:break-word}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin:14px 0 6px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:12px 14px}
+.card .num{font-size:24px;font-weight:700;line-height:1.15;font-variant-numeric:tabular-nums}
+.card .lbl{font-size:12px;color:var(--muted);margin-top:3px}
+.panel{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:14px 16px;margin:10px 0}
+.signals{border-left:4px solid var(--amber);background:var(--amber-soft)}
+.signals ul{margin:6px 0 0;padding-left:20px}
+.meta{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:6px 18px;margin:0}
+.meta div{color:var(--muted);word-break:break-word}
+.meta b{color:var(--ink);font-weight:600}
+table{width:100%;border-collapse:collapse;font-size:13.5px}
+th,td{text-align:left;padding:8px 9px;border-bottom:1px solid var(--line);vertical-align:top}
+th{font-size:12px;color:var(--muted);text-transform:uppercase;letter-spacing:.04em;font-weight:700}
+td.num,th.num{text-align:right;font-variant-numeric:tabular-nums}
+tr:last-child td{border-bottom:0}
+.table-wrap{overflow-x:auto;border:1px solid var(--line);border-radius:var(--radius);background:var(--card)}
+.badge{display:inline-block;font-size:11.5px;font-weight:700;padding:2px 7px;border-radius:999px;white-space:nowrap}
+.k-invoke{background:var(--amber-soft);color:var(--amber)}
+.k-global_crash{background:var(--red-soft);color:var(--red)}
+.k-other{background:var(--accent-soft);color:var(--accent)}
+.bar{height:5px;background:var(--line);border-radius:99px;margin-top:5px;overflow:hidden}
+.bar span{display:block;height:100%;background:var(--accent);border-radius:99px}
+.toolbar{display:flex;gap:10px;align-items:center;margin:8px 0 10px;flex-wrap:wrap}
+.toolbar input{flex:1;min-width:220px;padding:8px 11px;border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--ink);font:inherit}
+.toolbar .hint{font-size:12.5px;color:var(--muted)}
+details{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:9px 12px;margin:8px 0}
+details summary{cursor:pointer;font-weight:600;word-break:break-word}
+details[open] summary{margin-bottom:8px}
+pre{background:var(--code);padding:10px 12px;border-radius:8px;overflow-x:auto;font:12px/1.5 Consolas,"Cascadia Mono",ui-monospace,monospace;white-space:pre;}
+.regs{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0 10px}
+.regs code{font-size:12px}
+.small{font-size:12.5px;color:var(--muted)}
+.delta-pos{color:var(--red);font-weight:700}
+.delta-neg{color:var(--green);font-weight:700}
+.delta-zero{color:var(--muted)}
+.two{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:12px}
+footer{margin-top:32px;color:var(--muted);font-size:12px;border-top:1px solid var(--line);padding-top:12px}
+@media(max-width:640px){h1{font-size:23px}.wrap{padding:18px 12px 36px}.card .num{font-size:21px}}
+</style>
+</head>
+<body>
+<div class="wrap">
+<header class="top">
+<div class="eyebrow">re-log-triage 0.1.0 · REFramework log report</div>
+<h1>REFramework Log Triage</h1>
+<div class="sub"><code>sample.log</code> · SHA-256 <code>1e485d44e508776c…</code> · 3,679 bytes</div>
+</header>
+<div class="cards"><div class="card"><div class="num">4</div><div class="lbl">Call stack dumps</div></div><div class="card"><div class="num">3</div><div class="lbl">Invoke dump blocks</div></div><div class="card"><div class="num">1</div><div class="lbl">Global crash blocks</div></div><div class="card"><div class="num">4</div><div class="lbl">Invoke errors</div></div><div class="card"><div class="num">1</div><div class="lbl">Suppressed repeats</div></div><div class="card"><div class="num">1</div><div class="lbl">Managed exceptions</div></div><div class="card"><div class="num">3</div><div class="lbl">Unique fault groups</div></div><div class="card"><div class="num">30.5s</div><div class="lbl">Session length</div></div></div>
+<div class="panel"><div class="meta"><div><b>Lines</b> · 62 total, 55 non-empty, 7 blank</div><div><b>Session</b> · 2026-01-02 10:00:00.000 → 2026-01-02 10:00:30.500</div><div><b>Log levels</b> · debug=1, error=37, info=3</div><div><b>Info lines</b> · 3 (last: 2026-01-02 10:00:04.000)</div><div><b>Invoke dump size</b> · avg 7.3 lines, median 8</div><div><b>SHA-256</b> · <code>1e485d44e508776ccbe5ea3e7d598b577b889aef825d5bbc47748b1d1ced7797</code></div></div></div>
+<div class="panel signals"><b>Signals</b><ul>
+<li>[info] lines stop at 2026-01-02 10:00:04.000, 26.5s before the end of the log (2026-01-02 10:00:30.500). Info-level messages after that point may be missing because of the configured log level.</li>
+</ul></div>
+<h2>Fault groups</h2>
+<div class="toolbar"><input id="group-filter" type="search" placeholder="Filter by method, RIP or kind…" aria-label="Filter fault groups"><span class="hint" id="group-count">3 / 3 shown</span></div><div class="table-wrap"><table id="group-table"><thead><tr><th class="num">Dumps</th><th class="num">Share</th><th>Kind</th><th>Faulting RIP</th><th>Method (primary TDB)</th><th class="num">Avg lines</th><th>First seen</th><th>Last seen</th></tr></thead><tbody><tr data-search="invoke aaaa0001 0xaaaa0001 foo.bar invoke (translator)"><td class="num"><b>2</b><div class="bar"><span style="width:100.0%"></span></div></td><td class="num">50.0%</td><td><span class="badge k-invoke">invoke (translator)</span></td><td><code>0xaaaa0001</code></td><td><code>Foo.bar</code></td><td class="num">8.5</td><td>2026-01-02 10:00:01.000</td><td>2026-01-02 10:00:02.000</td></tr><tr data-search="invoke bbbb0002 0xbbbb0002 system.collections.generic.dictionary`2&lt;system.int32,foo&gt;..ctor invoke (translator)"><td class="num"><b>1</b><div class="bar"><span style="width:50.0%"></span></div></td><td class="num">25.0%</td><td><span class="badge k-invoke">invoke (translator)</span></td><td><code>0xbbbb0002</code></td><td><code>System.Collections.Generic.Dictionary`2&lt;System.Int32,Foo&gt;..ctor</code></td><td class="num">5</td><td>2026-01-02 10:00:03.000</td><td>2026-01-02 10:00:03.000</td></tr><tr data-search="global_crash deadbeef 0xdeadbeef crash.method global unhandled exception"><td class="num"><b>1</b><div class="bar"><span style="width:50.0%"></span></div></td><td class="num">25.0%</td><td><span class="badge k-global_crash">global unhandled exception</span></td><td><code>0xdeadbeef</code></td><td><code>Crash.method</code></td><td class="num">9</td><td>2026-01-02 10:00:20.000</td><td>2026-01-02 10:00:20.000</td></tr></tbody></table></div>
+<h2>Global unhandled exceptions</h2>
+<div class="table-wrap"><table><thead><tr><th>Timestamp</th><th>Exception code</th><th>RIP</th><th>Primary TDB</th></tr></thead><tbody>
+<tr><td>2026-01-02 10:00:20.000</td><td><code>0xc0000005</code></td><td><code>0xdeadbeef</code></td><td><code>Crash.method</code></td></tr>
+</tbody></table></div>
+<h2>Managed exceptions</h2>
+<div class="panel"><div class="table-wrap"><table><thead><tr><th>Exception type</th><th class="num">Count</th></tr></thead><tbody>
+<tr><td><code>System.Collections.Generic.KeyNotFoundException</code></td><td class="num">1</td></tr>
+</tbody></table></div></div>
+<h2>Suppressed duplicate dumps</h2>
+<div class="table-wrap"><table><thead><tr><th class="num">Suppressed lines</th><th>Faulting RIP</th><th>First seen</th><th>Last seen</th></tr></thead><tbody>
+<tr><td class="num">1</td><td><code>0xaaaa0001</code></td><td>2026-01-02 10:00:04.000</td><td>2026-01-02 10:00:04.000</td></tr>
+</tbody></table></div>
+<h2>Invoke error methods</h2>
+<div class="table-wrap"><table><thead><tr><th class="num">Invoke errors</th><th>Method</th></tr></thead><tbody>
+<tr><td class="num">3</td><td><code>Foo.bar</code></td></tr>
+<tr><td class="num">1</td><td><code>System.Collections.Generic.Dictionary`2&lt;System.Int32,Foo&gt;..ctor</code></td></tr>
+</tbody></table></div>
+<h2>Scripts observed</h2>
+<div class="table-wrap"><table><thead><tr><th class="num">Loads</th><th>First seen</th><th>Last seen</th><th>Path</th></tr></thead><tbody>
+<tr><td class="num">1</td><td>2026-01-02 10:00:00.000</td><td>2026-01-02 10:00:00.000</td><td><code>C:\Users\&lt;USER&gt;\Games\RE4\reframework\autorun\test.lua</code></td></tr>
+</tbody></table></div>
+<h2>Fault details</h2>
+<details><summary>1. <code>Foo.bar</code> — 2 dump(s), invoke (translator), RIP <code>0xaaaa0001</code></summary><div class="small">First seen 2026-01-02 10:00:01.000 · last seen 2026-01-02 10:00:02.000 · average block 8.5 lines (8–9)</div><div class="regs"><code>RIP=0xaaaa0001</code><code>RCX=0</code><code>RDX=1234</code></div><pre>igTreeNode_StrStr0 (C:\Users\&lt;USER&gt;\Games\RE4\reframework\dinput8.dll + 0x1111)
+Foo::bar (C:\Users\&lt;USER&gt;\Games\RE4\DD2.exe + 0x2222)</pre></details>
+<details><summary>2. <code>System.Collections.Generic.Dictionary`2&lt;System.Int32,Foo&gt;..ctor</code> — 1 dump(s), invoke (translator), RIP <code>0xbbbb0002</code></summary><div class="small">First seen 2026-01-02 10:00:03.000 · last seen 2026-01-02 10:00:03.000 · average block 5 lines (5–5)</div><div class="regs"><code>RIP=0xbbbb0002</code><code>RCX=0</code></div><pre>System.Collections.Generic.Dictionary`2&lt;System.Int32,Foo&gt;..ctor (C:\Users\&lt;USER&gt;\Games\RE4\DD2.exe + 0x3333)</pre></details>
+<details><summary>3. <code>Crash.method</code> — 1 dump(s), global unhandled exception, RIP <code>0xdeadbeef</code></summary><div class="small">First seen 2026-01-02 10:00:20.000 · last seen 2026-01-02 10:00:20.000 · average block 9 lines (9–9)</div><div class="regs"><code>RIP=0xdeadbeef</code><code>RCX=1</code></div><pre>SomeSymbol (C:\Users\&lt;USER&gt;\Games\RE4\DD2.exe + 0x5f45)
+Unknown symbol (C:\Users\&lt;USER&gt;\Games\RE4\DD2.exe + 0x9999)</pre></details>
+<footer>Generated offline by re-log-triage 0.1.0 at 2026-12-18 03:58 UTC. Numbers are computed directly from the log file; no symbols, game process or network service were used. Paths are sanitised unless --no-sanitize was passed.</footer>
+</div>
+<script>
+(function(){
+  var input=document.getElementById('group-filter');
+  if(input){
+    input.addEventListener('input',function(){
+      var q=input.value.trim().toLowerCase();
+      var rows=document.querySelectorAll('#group-table tbody tr');
+      var shown=0;
+      rows.forEach(function(r){
+        var ok=!q||(r.getAttribute('data-search')||'').indexOf(q)!==-1;
+        r.style.display=ok?'':'none';
+        if(ok)shown++;
+      });
+      var c=document.getElementById('group-count');
+      if(c)c.textContent=shown+' / '+rows.length+' shown';
+    });
+  }
+})();
+</script>
+</body>
+</html>
