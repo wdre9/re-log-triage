@@ -690,7 +690,7 @@ def render_comparison_markdown(cmp: ComparisonResult) -> str:
                 out.append("")
                 for c in items:
                     line = f"- {md_code(c.suite)}: {md_code(c.name)}"
-                    if c.change == "still_failing":
+                    if c.change in ("still_failing", "skipped"):
                         line += f" ({c.before} → {c.after})"
                         if c.after_detail:
                             line += f" — {clip_detail(c.after_detail)}"
@@ -1024,6 +1024,10 @@ def render_comparison_summary(cmp: ComparisonResult) -> str:
                     line = f"  {TEST_CHANGE_LABELS[change]}: {c.suite}: {c.name}"
                     if c.change == "still_failing":
                         line += f" ({c.before} -> {c.after})"
+                    elif c.change == "skipped":
+                        line += f" ({c.before} -> {c.after})"
+                        if c.after_detail:
+                            line += f" -- {clip_detail(c.after_detail, 120)}"
                     lines.append(line)
         else:
             lines.append("Test changes: none")

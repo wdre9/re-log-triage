@@ -4,7 +4,7 @@ Offline triage reports for REFramework logs. Point it at `re2_framework_log.txt`
 
 REFramework asks users to upload the whole log, but a single log can contain hundreds of repeated `Call stack:` dumps. `re-log-triage` separates the noise from the signal without running the game or sending anything over the network.
 
-Status: **v0.4.0** — validated against real REFramework logs from RE4, Dragons Dogma 2, the in-game `rftest` suites and a real `reframework_crash.dmp`.
+Status: **v0.5.0** — validated against real REFramework logs from RE4, Dragons Dogma 2, the in-game `rftest` suites, real `reframework_crash.dmp` files and a 5-run RE4 experiment for REFramework PR #1923.
 
 ## What it does
 
@@ -30,7 +30,9 @@ Status: **v0.4.0** — validated against real REFramework logs from RE4, Dragons
 - Sanitises user names in paths (`C:\Users\<name>` → `C:\Users\<USER>`) by default.
 - Renders Markdown, a single-file HTML report (no external assets) or JSON.
 - Prints a plain-text evidence card with `--summary`: no headings, bullets, bold markers or backticks, intended for pasting into issue comments or PR descriptions (a backtick inside a .NET generic name such as ``Dictionary`2`` is printed as an apostrophe so it cannot start a code span).
-- `compare` mode diffs two logs (before/after a patch): line counts, dumps, invoke errors, suppressed lines, per-fault-group changes, and test-suite results (test counts plus per-test changes: fixed, pending resolved, new failure, regressed, still failing, added, removed), with an optional plain-text summary.
+- `compare` mode diffs two logs (before/after a patch): line counts, dumps, invoke errors, suppressed lines, per-fault-group changes, and test-suite results (test counts plus per-test changes: fixed, pending resolved, now skipped, new failure, regressed, still failing, added, removed), with an optional plain-text summary. A `FAIL`/`PENDING` test that becomes `SKIP` is reported as "Now skipped" together with the skip reason.
+- **Multi-run evidence matrix**: `matrix` takes several logs or run folders and prints one table: run label, game / TDB version, REFramework core build, dump count and top fault, test totals with per-suite breakdown (`29/0/0/0`), failing or pending tests, crash-dump fault summary and log cross-check, and signals. A folder uses `re2_framework_log.txt` inside it; a sibling `reframework_crash.dmp` is attached automatically. `--label` names each row; Markdown, HTML, JSON and plain-text `--summary` outputs are available.
+- A run whose log ends with unresolved pending tests and no clean shutdown line is flagged as an abrupt termination (for example a silent CoreCLR failfast) with a hint to check the Windows Application event log.
 
 ## Install
 
@@ -67,6 +69,10 @@ re-log-triage analyze --dump reframework_crash.dmp --summary
 re-log-triage compare before.txt after.txt --before-metrics before.json --after-metrics after.json --md diff.md --html diff.html
 re-log-triage compare before.txt after.txt --summary
 
+# Summarize several runs (log files or run folders) in one evidence matrix
+re-log-triage matrix run-master run-pr run-pr-probe --label "RE4 master" --label "RE4 PR" --label "RE4 PR probe" --summary
+re-log-triage matrix run-master run-pr --md matrix.md --html matrix.html --json matrix.json
+
 # Keep original paths in a private report
 re-log-triage analyze re2_framework_log.txt --no-sanitize --html private.html
 ```
@@ -101,6 +107,8 @@ See [`examples/sample_report.md`](examples/sample_report.md) and [`examples/samp
 | Module categories | `game_exe` (largest non-Windows `.exe`), `reframework` (`dinput8.dll` or `REFramework*.dll` outside `plugins`), `plugin` (under `reframework\plugins\`), `game_dir` (inside the game exe's folder, including subfolders), `system` (under `%SystemRoot%`), `other` (anywhere else, e.g. Steam overlay or vendor DLLs), `unmapped`. |
 | Log cross-check | Compares the dump exception code/address with the last `Exception occurred:` block in the log: `match`, `mismatch`, `no-log-exception` or `no-dump-exception`. |
 | Sidecar metrics | Scalar leaves flattened from a JSON file (80 leaves max, depth 5, lists longer than 8 items skipped). `compare` builds deltas only for numeric values present on either side; booleans and strings are shown in single-log reports but not turned into deltas. |
+| Matrix tests column | `passed/failed/skipped/pending` totals across all suites of that run, followed by the suite name (single suite) or the number of suites; the `## Details` section lists each suite's own `pass/fail/skip/pending`. |
+| Now skipped | In `compare`, a test whose status changes from `FAIL` or `PENDING` to `SKIP`; the skip detail is shown next to it. |
 
 ## Validation and regression
 
@@ -161,6 +169,17 @@ These logs are local test artifacts and are not committed; only the small synthe
 - Real `reframework_crash.dmp` (2,120,003 bytes, 174 modules): `0xc0000005` at `0x7ffeec3d5764` (thread 24756) in `dinput8.dll + 0x4b5764` (REFramework core); 26 non-system modules including plugin `FirstNatives.dll`; parsed and rendered offline, alone and alongside a log.
 - Repeated-fault probe (`probe-baseline` → `probe-pr1921`) with their `probe.json` files: sidecar deltas `errors 21 → 21`, `loop_ms 11 → 0`, `probe_ms 8 → 8` next to the 21 → 1 dump change.
 
+### RE4 multi-run matrix checks (v0.5.0)
+
+A five-run RE4 experiment for REFramework PR #1923 (weak `ManagedObject` finalizer) was summarized with `matrix`:
+
+- master `csharp-api` with the PR test: 27 passed, 2 pending, no clean shutdown line → flagged as abrupt termination;
+- PR `csharp-api` with the PR test: 28 passed, 1 failed (`VirtualQuery` precondition on RE4);
+- PR `csharp-api` with a header-page `VirtualProtect` probe: 29 passed, 0 failed, 0 skipped;
+- master `csharp-api` with the same probe: 27 passed, 2 pending, no dump and no shutdown line → flagged as abrupt termination; the Windows `.NET Runtime` event shows `get_ref_count(ManagedObject*) ← Internal_Finalize ← Finalize ← GC.RunFinalizers` (`0xc0000005`).
+
+One additional faithful-order probe run crashed a game thread inside the protected page range (`re4.exe + 0x3acc678`), which is why the README recommends treating page-protection probes as evidence for a single run, not as a stable CI test. The run folders are local artifacts and are not committed.
+
 ## Privacy
 
 - Everything runs locally; no network calls, no telemetry, no symbol downloads.
@@ -168,7 +187,10 @@ These logs are local test artifacts and are not committed; only the small synthe
 - The source path itself is sanitised in reports; the SHA-256 is included so two people can confirm they analysed the same file.
 - Logs can still contain game paths, script names, Steam library paths and mod names. Read a report before posting it publicly.
 
-## Limitations (v0.4)
+## Limitations (v0.5)
+
+- `matrix` auto-attaches only a sibling file named exactly `reframework_crash.dmp`; other dump names need `analyze --dump`. It does not read sidecar metrics or Windows event logs; the abrupt-termination signal only tells you where to look.
+- The abrupt-termination signal fires only when tests are still pending/unresolved, there is no clean shutdown line, and no REFramework `Exception occurred:` block exists; a crash with a REF dump or no tests keeps its normal signals.
 
 - Text heuristics, not a debugger: it does not load PDBs, symbolise addresses, walk crash dump stacks or inspect a running game.
 - Crash dump support reads the header, `SystemInfo`, `Exception` and `ModuleList` streams of a `MiniDumpNormal` dump (`reframework_crash.dmp`). It does not read thread contexts, memory or stack memory; the faulting location is module + offset, not a source line. Other dump types and 32-bit dumps are untested.
@@ -195,6 +217,7 @@ src/re_log_triage/
   parser.py          log parsing, environment/plugins, event digest, fault classification
   minidump.py        offline MiniDumpNormal parser and log<->dump correlation
   sidecar.py         JSON sidecar flattening for probe/test metrics
+  matrix.py          multi-run evidence matrix (table + renderers)
   compare.py         before/after metrics, group diffs, test and sidecar diffs
   render_markdown.py Markdown reports and plain-text summaries
   render_html.py     self-contained HTML reports
@@ -206,6 +229,7 @@ tests/
   test_real_patterns.py
   test_rftest.py
   test_enrich.py
+  test_matrix.py
 scripts/
   verify_evidence_logs.py
 examples/

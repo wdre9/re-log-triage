@@ -675,7 +675,7 @@ def render_comparison_html(cmp: ComparisonResult) -> str:
                 )
                 for c in items:
                     extra = ""
-                    if c.change == "still_failing":
+                    if c.change in ("still_failing", "skipped"):
                         extra = f" ({esc(c.before)} → {esc(c.after)})"
                         if c.after_detail:
                             extra += f" — {esc(clip_detail(c.after_detail))}"

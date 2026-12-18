@@ -46,8 +46,9 @@ def _build_parser() -> argparse.ArgumentParser:
         description=(
             "Offline triage for REFramework logs: environment and plugin fingerprint, "
             "Call stack dump groups, error/warning digest, [rftest] suite results, "
-            "crash dump correlation, sidecar metrics, and before/after comparison "
-            "in Markdown, single-file HTML, JSON or a plain-text evidence card."
+            "crash dump correlation, sidecar metrics, before/after comparison and a "
+            "multi-run evidence matrix in Markdown, single-file HTML, JSON or a "
+            "plain-text evidence card."
         ),
     )
     parser.add_argument(
@@ -108,6 +109,31 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     add_common(p_compare)
 
+    p_matrix = sub.add_parser(
+        "matrix",
+        help="summarize several logs or run folders in one evidence table",
+    )
+    p_matrix.add_argument(
+        "paths",
+        nargs="+",
+        help=(
+            "log files or run folders (a folder uses re2_framework_log.txt inside; a "
+            "sibling reframework_crash.dmp is attached automatically)"
+        ),
+    )
+    p_matrix.add_argument(
+        "--label",
+        action="append",
+        metavar="TEXT",
+        help="row label for each input, in the same order as the paths (repeatable)",
+    )
+    p_matrix.add_argument(
+        "--no-auto-dump",
+        action="store_true",
+        help="do not attach a sibling reframework_crash.dmp automatically",
+    )
+    add_common(p_matrix)
+
     return parser
 
 
@@ -157,6 +183,34 @@ def _emit_comparison(args: argparse.Namespace, cmp: ComparisonResult) -> int:
         wrote = True
     if not wrote:
         sys.stdout.write(render_comparison_markdown(cmp))
+    return 0
+
+
+def _emit_matrix(args: argparse.Namespace, matrix) -> int:
+    from .matrix import (
+        render_matrix_html,
+        render_matrix_markdown,
+        render_matrix_summary,
+    )
+
+    wrote = False
+    if args.summary:
+        sys.stdout.write(render_matrix_summary(matrix))
+        wrote = True
+    if args.md:
+        _write_text(args.md, render_matrix_markdown(matrix))
+        print(f"Wrote Markdown: {args.md}", file=sys.stderr)
+        wrote = True
+    if args.html:
+        _write_text(args.html, render_matrix_html(matrix))
+        print(f"Wrote HTML: {args.html}", file=sys.stderr)
+        wrote = True
+    if args.json_path:
+        _write_json(args.json_path, matrix.to_dict())
+        print(f"Wrote JSON: {args.json_path}", file=sys.stderr)
+        wrote = True
+    if not wrote:
+        sys.stdout.write(render_matrix_markdown(matrix))
     return 0
 
 
@@ -215,6 +269,26 @@ def main(argv: Optional[list[str]] = None) -> int:
             parser.error(str(exc))
         cmp = compare_analyses(before, after)
         return _emit_comparison(args, cmp)
+
+    if args.command == "matrix":
+        from .matrix import build_matrix
+
+        labels = args.label or []
+        if labels and len(labels) != len(args.paths):
+            parser.error("--label must be given once per input path")
+        for path in args.paths:
+            if not os.path.exists(path):
+                parser.error(f"input not found: {path}")
+        try:
+            matrix = build_matrix(
+                args.paths,
+                labels=labels or None,
+                sanitize=sanitize,
+                auto_dump=not args.no_auto_dump,
+            )
+        except (OSError, MinidumpError, ValueError) as exc:
+            parser.error(str(exc))
+        return _emit_matrix(args, matrix)
 
     parser.error("unknown command")
     return 2

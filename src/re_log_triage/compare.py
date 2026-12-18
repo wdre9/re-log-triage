@@ -18,6 +18,7 @@ from .models import (
 TEST_CHANGE_LABELS = {
     "fixed": "Fixed (FAIL -> PASS)",
     "resolved": "Pending resolved (PENDING -> PASS)",
+    "skipped": "Now skipped (FAIL/PENDING -> SKIP)",
     "new_failure": "New failing tests",
     "regressed": "Regressed (PASS -> FAIL/PENDING)",
     "still_failing": "Still failing",
@@ -28,6 +29,7 @@ TEST_CHANGE_LABELS = {
 TEST_CHANGE_ORDER = [
     "fixed",
     "resolved",
+    "skipped",
     "new_failure",
     "regressed",
     "still_failing",
@@ -58,6 +60,8 @@ def _classify_change(before: str | None, after: str | None) -> str | None:
         if before == "FAIL":
             return "still_failing"
         return "regressed" if before == "PASS" else "new_failure"
+    if after == "SKIP":
+        return "skipped" if before in ("FAIL", "PENDING") else "changed"
     return "changed"
 
 

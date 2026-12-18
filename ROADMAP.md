@@ -2,6 +2,13 @@
 
 This file records what was deliberately left for later. Nothing here is promised for a specific release; items move into code only when a real triage task needs them.
 
+## Done in v0.5.0
+
+- `matrix` subcommand: summarize several logs or run folders in one Markdown/HTML/JSON/plain-text table (environment, dumps, top fault, test totals and per-suite breakdown, failing/pending tests, crash-dump fault + cross-check, signals). Folders use `re2_framework_log.txt` and auto-attach a sibling `reframework_crash.dmp`; `--label` names rows; `--no-auto-dump` disables auto-detection.
+- `compare` classifies `FAIL`/`PENDING` → `SKIP` as "Now skipped (FAIL/PENDING -> SKIP)" and shows the skip detail in Markdown/HTML/summary.
+- Abrupt-termination signal: unresolved pending tests + no clean shutdown line + no REFramework `Exception occurred:` block → warning that the process may have hit a silent CoreCLR failfast, pointing at the Windows Application event log.
+- Fixtures and tests: `tests/test_matrix.py` (matrix build/render/CLI, skipped classification, abrupt-termination warning); local verification on the 5-run RE4 PR #1923 experiment.
+
 ## Done in v0.4.0
 
 - Environment and plugin fingerprint: startup header (`Commit hash`, `Tag`, `Branch`, `Build date/time`, `Game name`, module base/size, game path, `TDB Version`, Windows version) and a plugin table (`loaded` / `skipped` / `present`, skip reason, required version, path).
@@ -27,9 +34,9 @@ This file records what was deliberately left for later. Nothing here is promised
 
 ## Todo (deferred)
 
-### 1. Bundle / directory mode
+### 1. Issue bundle extras
 
-One issue can have several files: `re2_framework_log.txt`, `re2_framework_log.prev.txt`, `reframework_crash.dmp`, `re2_fw_config.txt`, `reframework_revision.txt`, plugin/script listings and probe JSON. Today each option is passed by hand (`--dump`, `--metrics`). A `bundle <dir>` command could auto-discover these, pair the current log with the dump and sidecar JSON, and emit one issue-ready report (plus a prev-log vs current-log comparison when both exist). Deferred until the manual flags become the bottleneck.
+`matrix` already takes run folders and attaches a sibling `reframework_crash.dmp`. Still deferred: auto-discovering `re2_framework_log.prev.txt`, `re2_fw_config.txt`, `reframework_revision.txt` and probe JSON inside an issue upload, pairing current vs prev logs automatically, and attaching sidecar metrics per matrix row. Deferred until the remaining manual flags become the bottleneck.
 
 ### 2. Optional external stack walking / symbolication
 

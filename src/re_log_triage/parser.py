@@ -900,6 +900,24 @@ def analyze_bytes(
             "their faulting address is unknown."
         )
 
+    unresolved_pending = sum(s.pending for s in result.test_suites)
+    clean_shutdown = any(
+        "The game shuts down" in line or "shuts down (TerminateScene)" in line
+        for line in raw_lines
+    )
+    if (
+        unresolved_pending
+        and not clean_shutdown
+        and not result.global_exceptions
+        and result.kind_counts.get("global_crash", 0) == 0
+    ):
+        warnings.append(
+            f"{unresolved_pending} test(s) are still pending/unresolved and the log has "
+            "no clean shutdown line; the process may have been terminated abruptly (for "
+            "example a silent CoreCLR failfast). Check the Windows Application event log "
+            "(.NET Runtime / Application Error) for an unhandled exception stack."
+        )
+
     result.warnings = warnings
     return result
 
