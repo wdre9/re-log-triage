@@ -1,0 +1,6 @@
+[2026-12-18 16:46:20.000] [REFramework] [info] [Plugin] [rftest] csharp: starting
+[2026-12-18 16:46:21.000] [REFramework] [info] [Plugin] [rftest] csharp: FAIL Test A -- expected 0, got 32
+[2026-12-18 16:46:21.100] [REFramework] [info] [Plugin] [rftest] csharp: FAIL Test B -- pending: waiting for other tests
+[2026-12-18 16:46:21.200] [REFramework] [info] [Plugin] [rftest] csharp: PASS Test C -- 30 calls
+[2026-12-18 16:46:21.250] [REFramework] [info] [Plugin] [rftest] csharp: PASS Test E -- old test only in before
+[2026-12-18 16:46:21.300] [REFramework] [info] [Plugin] [rftest] csharp: DONE pass=2 fail=2 skip=0 (results written)

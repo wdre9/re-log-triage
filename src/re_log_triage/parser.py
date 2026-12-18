@@ -23,6 +23,9 @@ from .models import (
     LogMeta,
     ScriptRun,
     SuppressedRepeat,
+    TestCase,
+    TestSuiteResult,
+    test_totals,
 )
 from .sanitize import sanitize_text
 
@@ -47,6 +50,13 @@ SUPPRESSED_RE = re.compile(
 SCRIPT_RE = re.compile(r"^\[ScriptState\] Running script (.+)$")
 EXCEPTION_NAME_RE = re.compile(r"^Exception name:\s*(.+)$")
 EXCEPTION_CODE_RE = re.compile(r"^Exception occurred:\s*([0-9A-Fa-f]+)")
+# In-game test suites print results through REFramework's logger, either from a
+# Lua suite ("[rftest] api: ...") or from the test plugin ("[Plugin] [rftest]
+# csharp: ...").
+RFTEST_EVENT_RE = re.compile(
+    r"^(?:\[Plugin\]\s+)?\[rftest\]\s+(\S+):\s+(PASS|FAIL|SKIP|DONE)\s+(.*)$"
+)
+RFTEST_DONE_RE = re.compile(r"^pass=(\d+)\s+fail=(\d+)\s+skip=(\d+)\b")
 
 KIND_LABELS = {
     "invoke": "invoke (translator)",
@@ -156,6 +166,70 @@ def _hex_id(value: str) -> str:
 
 def format_hex(value: str) -> str:
     return _hex_id(value)
+
+
+def _record_rftest(
+    msg: str,
+    suites: dict[str, dict],
+    cases: dict[str, dict[tuple[str, str], dict]],
+    sanitize: bool,
+) -> None:
+    """Track one ``[rftest]`` outcome line: last write per test name wins."""
+    m = RFTEST_EVENT_RE.match(msg)
+    if not m:
+        return
+    suite = m.group(1)
+    kind = m.group(2)
+    rest = m.group(3).strip()
+    if sanitize:
+        suite = sanitize_text(suite)
+    state = suites.get(suite)
+    if state is None:
+        state = {
+            "done_pass": None,
+            "done_fail": None,
+            "done_skip": None,
+            "done_snapshots": 0,
+            "pending_resolved": 0,
+        }
+        suites[suite] = state
+        cases[suite] = {}
+
+    if kind == "DONE":
+        dm = RFTEST_DONE_RE.match(rest)
+        if not dm:
+            return
+        state["done_pass"] = int(dm.group(1))
+        state["done_fail"] = int(dm.group(2))
+        state["done_skip"] = int(dm.group(3))
+        state["done_snapshots"] += 1
+        return
+
+    if " -- " in rest:
+        name, detail = rest.split(" -- ", 1)
+    else:
+        name, detail = rest, ""
+    name = name.strip()
+    detail = detail.strip()
+    if sanitize:
+        name = sanitize_text(name)
+        detail = sanitize_text(detail)
+    # Suites that need several frames first log a placeholder FAIL with a
+    # "pending:" reason and overwrite it with the real result later.
+    status = "PENDING" if kind == "FAIL" and detail.startswith("pending:") else kind
+    entry = cases[suite].get((suite, name))
+    if entry is None:
+        cases[suite][(suite, name)] = {
+            "suite": suite,
+            "name": name,
+            "status": status,
+            "detail": detail,
+        }
+        return
+    if entry["status"] == "PENDING" and status == "PASS":
+        state["pending_resolved"] += 1
+    entry["status"] = status
+    entry["detail"] = detail
 
 
 def _analyze_block(
@@ -325,6 +399,8 @@ def analyze_bytes(
     suppressed: dict[str, dict] = {}
     scripts: dict[str, dict] = {}
     global_events: list[dict] = []
+    rftest_suites: dict[str, dict] = {}
+    rftest_cases: dict[str, dict[tuple[str, str], dict]] = {}
 
     for idx, rec in enumerate(records):
         if rec.ts is None:
@@ -349,6 +425,9 @@ def analyze_bytes(
 
         elif msg.startswith("VMContext: Caught exception"):
             result.vmcontext_caught += 1
+
+        elif msg.startswith("[rftest] ") or msg.startswith("[Plugin] [rftest] "):
+            _record_rftest(msg, rftest_suites, rftest_cases, sanitize)
 
         else:
             m = SUPPRESSED_RE.match(msg)
@@ -423,9 +502,74 @@ def analyze_bytes(
         for e in sorted(global_events, key=lambda e: e["timestamp"] or "")
     ]
 
+    built_suites: list[TestSuiteResult] = []
+    for suite, state in rftest_suites.items():
+        items = list(rftest_cases[suite].values())
+        status_counts = Counter(item["status"] for item in items)
+        passed = status_counts.get("PASS", 0)
+        failed = status_counts.get("FAIL", 0)
+        skipped = status_counts.get("SKIP", 0)
+        pending = status_counts.get("PENDING", 0)
+        match: Optional[bool] = None
+        if state["done_snapshots"]:
+            match = (
+                state["done_pass"] == passed
+                and state["done_fail"] == failed + pending
+                and state["done_skip"] == skipped
+            )
+        built_suites.append(
+            TestSuiteResult(
+                suite=suite,
+                passed=passed,
+                failed=failed,
+                skipped=skipped,
+                pending=pending,
+                pending_resolved=state["pending_resolved"],
+                done_pass=state["done_pass"],
+                done_fail=state["done_fail"],
+                done_skip=state["done_skip"],
+                done_snapshots=state["done_snapshots"],
+                counts_match_done=match,
+                tests=[
+                    TestCase(
+                        suite=item["suite"],
+                        name=item["name"],
+                        status=item["status"],
+                        detail=item["detail"],
+                    )
+                    for item in items
+                ],
+            )
+        )
+    result.test_suites = built_suites
+
     # Signals that help humans read the report.
     if result.call_stack_total == 0 and result.invoke_errors == 0:
-        warnings.append("No Call stack dumps or invoke errors were found in this log.")
+        if result.test_suites:
+            totals = test_totals(result.test_suites)
+            warnings.append(
+                "No Call stack dumps or invoke errors were found in this log, but "
+                f"rftest suite results are present ({len(result.test_suites)} suite(s): "
+                f"{totals['passed']:,} passed, {totals['failed']:,} failed, "
+                f"{totals['skipped']:,} skipped, {totals['pending']:,} pending unresolved)."
+            )
+        else:
+            warnings.append("No Call stack dumps or invoke errors were found in this log.")
+    elif result.test_suites:
+        warnings.append(
+            "This log also contains rftest suite results; Call stack dumps in a test "
+            "run may be triggered on purpose by one of the tests."
+        )
+
+    for suite in result.test_suites:
+        if suite.counts_match_done is False:
+            warnings.append(
+                f"Suite '{suite.suite}': the last DONE line reports pass={suite.done_pass} "
+                f"fail={suite.done_fail} skip={suite.done_skip}, but the parsed test lines "
+                f"give {suite.passed} passed, {suite.failed} failed, {suite.pending} pending "
+                f"and {suite.skipped} skipped. The log may be truncated, or a test was "
+                "renamed between writes."
+            )
 
     if result.invoke_errors and result.vmcontext_caught == 0:
         detail = ""

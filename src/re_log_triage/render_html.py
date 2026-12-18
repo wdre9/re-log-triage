@@ -7,9 +7,10 @@ from datetime import datetime, timezone
 from typing import Optional
 
 from . import __version__
-from .models import AnalysisResult, ComparisonResult, FaultGroup
+from .compare import TEST_CHANGE_LABELS, TEST_CHANGE_ORDER
+from .models import AnalysisResult, ComparisonResult, FaultGroup, test_totals
 from .parser import KIND_LABELS, format_hex
-from .render_markdown import BLOCK_SIZE_DEFINITION, fmt_duration
+from .render_markdown import BLOCK_SIZE_DEFINITION, clip_detail, fmt_duration
 
 CSS = """
 :root{--bg:#f6f7f9;--card:#fff;--ink:#17202a;--muted:#5b6775;--line:#dfe4ea;--accent:#1f6feb;--accent-soft:#e8f0ff;--red:#b42318;--red-soft:#fef0ee;--amber:#8a5a00;--amber-soft:#fff6df;--green:#176b3a;--green-soft:#eaf7ef;--code:#f2f4f7;--radius:12px}
@@ -182,6 +183,16 @@ def _fault_table(result: AnalysisResult) -> str:
     )
 
 
+def _suite_counts_text(suite) -> str:
+    text = (
+        f"{suite.passed} passed, {suite.failed} failed, "
+        f"{suite.skipped} skipped, {suite.pending} pending"
+    )
+    if suite.pending_resolved:
+        text += f", {suite.pending_resolved} pending resolved"
+    return text
+
+
 def render_analysis_html(result: AnalysisResult) -> str:
     m = result.meta
     parts: list[str] = []
@@ -204,6 +215,10 @@ def render_analysis_html(result: AnalysisResult) -> str:
         _stat(f"{len(result.fault_groups):,}", "Unique fault groups"),
         _stat(fmt_duration(m.duration_seconds), "Session length"),
     ]
+    if result.test_suites:
+        totals = test_totals(result.test_suites)
+        cards.append(_stat(f"{totals['passed']:,}", "Tests passed"))
+        cards.append(_stat(f"{totals['failed'] + totals['pending']:,}", "Tests failed / pending"))
     parts.append('<div class="cards">' + "".join(cards) + "</div>")
 
     levels = ", ".join(f"{k}={v:,}" for k, v in m.level_counts.items()) or "none"
@@ -227,6 +242,70 @@ def render_analysis_html(result: AnalysisResult) -> str:
         for w in result.warnings:
             parts.append(f"<li>{esc(w)}</li>")
         parts.append("</ul></div>")
+
+    if result.test_suites:
+        totals = test_totals(result.test_suites)
+        parts.append("<h2>Test suites</h2>")
+        parts.append(
+            '<div class="panel">'
+            f"<b>{len(result.test_suites)} suite(s)</b> · {totals['passed']:,} passed · "
+            f"{totals['failed']:,} failed · {totals['skipped']:,} skipped · "
+            f"{totals['pending']:,} pending unresolved"
+            + (
+                f" · {totals['pending_resolved']:,} pending resolved"
+                if totals["pending_resolved"]
+                else ""
+            )
+            + "</div>"
+        )
+        parts.append(
+            '<div class="table-wrap"><table><thead><tr><th>Suite</th>'
+            '<th class="num">Passed</th><th class="num">Failed</th>'
+            '<th class="num">Skipped</th><th class="num">Pending</th>'
+            '<th class="num">Pending resolved</th><th>Last DONE</th>'
+            "<th>Matches DONE</th></tr></thead><tbody>"
+        )
+        for s in result.test_suites:
+            if s.done_snapshots:
+                last_done = (
+                    f"pass={s.done_pass} fail={s.done_fail} skip={s.done_skip} "
+                    f"({s.done_snapshots} snapshot(s))"
+                )
+            else:
+                last_done = "—"
+            match = "—" if s.counts_match_done is None else ("yes" if s.counts_match_done else "no")
+            parts.append(
+                f"<tr><td>{code(s.suite)}</td>"
+                f'<td class="num">{s.passed:,}</td><td class="num">{s.failed:,}</td>'
+                f'<td class="num">{s.skipped:,}</td><td class="num">{s.pending:,}</td>'
+                f'<td class="num">{s.pending_resolved:,}</td>'
+                f"<td>{esc(last_done)}</td><td>{esc(match)}</td></tr>"
+            )
+        parts.append("</tbody></table></div>")
+        parts.append(
+            '<p class="small">Test states are the last outcome logged per test name '
+            "(pending entries overwritten by a later PASS are counted as pending resolved, "
+            "not as failures).</p>"
+        )
+        for title, status in (
+            ("Failed tests", "FAIL"),
+            ("Unresolved pending tests", "PENDING"),
+            ("Skipped tests", "SKIP"),
+        ):
+            items = [
+                (suite.suite, case)
+                for suite in result.test_suites
+                for case in suite.by_status(status)
+            ]
+            if not items:
+                continue
+            parts.append(f'<div class="panel"><b>{esc(title)} ({len(items):,})</b><ul>')
+            for suite_name, case in items[:50]:
+                detail = f" — {esc(clip_detail(case.detail))}" if case.detail else ""
+                parts.append(f"<li>{code(suite_name)}: {code(case.name)}{detail}</li>")
+            if len(items) > 50:
+                parts.append(f"<li>… {len(items) - 50:,} more in the JSON output</li>")
+            parts.append("</ul></div>")
 
     parts.append("<h2>Fault groups</h2>")
     if result.fault_groups:
@@ -303,7 +382,8 @@ def _delta_html(row) -> str:
         return '<span class="delta-zero">—</span>'
     if row.delta == 0:
         return '<span class="delta-zero">0</span>'
-    cls = "delta-pos" if row.delta > 0 else "delta-neg"
+    up_is_good = row.key == "tests_passed"
+    cls = ("delta-neg" if row.delta > 0 else "delta-pos") if up_is_good else ("delta-pos" if row.delta > 0 else "delta-neg")
     text = f"{row.delta:+,g}" if not float(row.delta).is_integer() else f"{int(row.delta):+,}"
     if row.delta_pct is not None:
         text += f" ({row.delta_pct:+.1f}%)"
@@ -326,6 +406,7 @@ def render_comparison_html(cmp: ComparisonResult) -> str:
             f"{esc(fmt_duration(res.meta.duration_seconds))}</div></div>"
         )
     parts.append("</div>")
+    parts.append("</header>")
 
     parts.append("<h2>Metrics</h2>")
     parts.append('<div class="table-wrap"><table><thead><tr><th>Metric</th><th class="num">Before</th><th class="num">After</th><th class="num">Delta</th></tr></thead><tbody>')
@@ -337,6 +418,45 @@ def render_comparison_html(cmp: ComparisonResult) -> str:
             f'<td class="num">{_delta_html(row)}</td></tr>'
         )
     parts.append("</tbody></table></div>")
+
+    if b.test_suites or a.test_suites:
+        parts.append("<h2>Test results: before vs after</h2>")
+        bmap = {s.suite: s for s in b.test_suites}
+        amap = {s.suite: s for s in a.test_suites}
+        suite_names = list(bmap.keys()) + [n for n in amap.keys() if n not in bmap]
+        parts.append(
+            '<div class="table-wrap"><table><thead><tr><th>Suite</th>'
+            "<th>Before</th><th>After</th></tr></thead><tbody>"
+        )
+        for name in suite_names:
+            bs = bmap.get(name)
+            as_ = amap.get(name)
+            parts.append(
+                f"<tr><td>{code(name)}</td>"
+                f"<td>{esc(_suite_counts_text(bs)) if bs else '—'}</td>"
+                f"<td>{esc(_suite_counts_text(as_)) if as_ else '—'}</td></tr>"
+            )
+        parts.append("</tbody></table></div>")
+
+        if cmp.test_changes:
+            parts.append("<h3>Test changes</h3>")
+            for change in TEST_CHANGE_ORDER:
+                items = [c for c in cmp.test_changes if c.change == change]
+                if not items:
+                    continue
+                parts.append(
+                    f'<div class="panel"><b>{esc(TEST_CHANGE_LABELS[change])} ({len(items):,})</b><ul>'
+                )
+                for c in items:
+                    extra = ""
+                    if c.change == "still_failing":
+                        extra = f" ({esc(c.before)} → {esc(c.after)})"
+                        if c.after_detail:
+                            extra += f" — {esc(clip_detail(c.after_detail))}"
+                    parts.append(f"<li>{code(c.suite)}: {code(c.name)}{extra}</li>")
+                parts.append("</ul></div>")
+        else:
+            parts.append('<div class="panel">No per-test status changes.</div>')
 
     parts.append("<h2>Fault groups: before vs after</h2>")
     if cmp.groups:

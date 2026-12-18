@@ -1,0 +1,15 @@
+[2026-12-18 17:23:29.384] [REFramework] [info] [Plugin] [rftest] csharp: starting
+[2026-12-18 17:23:29.400] [REFramework] [info] [rftest] api: starting (game re4, REFramework  21.09.2026)
+[2026-12-18 17:23:29.426] [REFramework] [info] [rftest] regression: SKIP a string written into a two-dimensional string array is stored -- no System.String[,] instance known in this game
+[2026-12-18 17:23:29.887] [REFramework] [info] [Plugin] [rftest] csharp: DONE pass=1 fail=2 skip=0 (results written)
+[2026-12-18 17:23:29.900] [REFramework] [info] [rftest] api: PASS sdk.hook: args, return value, SKIP_ORIGINAL, hook storage
+[2026-12-18 17:23:29.910] [REFramework] [info] [Plugin] [rftest] csharp: FAIL Callback(UpdateBehavior, Pre) fires -- pending: no UpdateBehavior callback yet
+[2026-12-18 17:23:29.920] [REFramework] [info] [Plugin] [rftest] csharp: FAIL finalizing a released ManagedObject does not read unmapped native memory -- pending: waiting for other tests before testing released ManagedObject finalization
+[2026-12-18 17:23:29.930] [REFramework] [info] [Plugin] [rftest] csharp: PASS ValueType address stays fixed across compacting GC -- 0 of 32 ValueTypes moved across compacting GC
+[2026-12-18 17:23:29.940] [REFramework] [info] [Plugin] [rftest] csharp: PASS callback path check -- log C:\Users\alice\AppData\Local\re2_framework_log.txt
+[2026-12-18 17:23:30.100] [REFramework] [info] [Plugin] [rftest] csharp: PASS Callback(UpdateBehavior, Pre) fires -- 30 calls
+[2026-12-18 17:23:30.101] [REFramework] [info] [Plugin] [rftest] csharp: DONE pass=3 fail=1 skip=0 (results written)
+[2026-12-18 17:23:30.200] [REFramework] [info] [rftest] api: PASS ValueType System.Enum calls stay correct under load (2000 per frame, 30 frames)
+[2026-12-18 17:23:30.300] [REFramework] [info] [rftest] api: DONE pass=2 fail=0 skip=0 (results written)
+[2026-12-18 17:23:30.400] [REFramework] [info] [rftest] regression: PASS require inside a coroutine that is collected afterwards -- 300 coroutines, each collected right after its require, in 12 frames
+[2026-12-18 17:23:30.500] [REFramework] [info] [rftest] regression: DONE pass=1 fail=0 skip=1 (results written)

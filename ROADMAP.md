@@ -2,6 +2,13 @@
 
 This file records what was deliberately left for later. Nothing here is promised for a specific release; items move into code only when a real triage task needs them.
 
+## Done in v0.3.0
+
+- `[rftest]` test-suite results: parse Lua and plugin suite lines (`[rftest] api: ...`, `[Plugin] [rftest] csharp: ...`), keep the last outcome per test name, track `pending:` entries until a later `PASS` (pending resolved), check final states against the last `DONE` snapshot, and render a Test suites section in Markdown/HTML plus lines in the plain-text summary.
+- Test-aware `compare`: suite before/after counts, test metrics, and per-test changes (fixed, pending resolved, new failure, regressed, still failing, added, removed) in Markdown/HTML/summary/JSON; plain logs without `[rftest]` output keep the old report shape.
+- Signals for test logs: a zero-dump test log no longer says "no signal", a fault block next to suite output carries a caution note, and a `DONE`/state mismatch is reported.
+- Fixtures and tests: `rftest_run.log`, `rftest_before.log`, `rftest_after.log`, `tests/test_rftest.py`; verified locally against 11 real RE4 test logs (including runner `summary.json` cross-checks).
+
 ## Done in v0.2.0
 
 - Plain-text evidence card: `analyze --summary` and `compare --summary` print text with no Markdown headings, bullets, bold markers or backticks.

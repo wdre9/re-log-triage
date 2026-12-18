@@ -60,12 +60,12 @@ footer{margin-top:32px;color:var(--muted);font-size:12px;border-top:1px solid va
 <body>
 <div class="wrap">
 <header class="top">
-<div class="eyebrow">re-log-triage 0.2.0 · REFramework log report</div>
+<div class="eyebrow">re-log-triage 0.3.0 · REFramework log report</div>
 <h1>REFramework Log Triage</h1>
-<div class="sub"><code>sample.log</code> · SHA-256 <code>1e485d44e508776c…</code> · 3,679 bytes</div>
+<div class="sub"><code>sample.log</code> · SHA-256 <code>df6a6c1b169ba951…</code> · 3,741 bytes</div>
 </header>
 <div class="cards"><div class="card"><div class="num">4</div><div class="lbl">Call stack dumps</div></div><div class="card"><div class="num">3</div><div class="lbl">Invoke dump blocks</div></div><div class="card"><div class="num">1</div><div class="lbl">Global crash blocks</div></div><div class="card"><div class="num">4</div><div class="lbl">Invoke errors</div></div><div class="card"><div class="num">1</div><div class="lbl">Suppressed repeats</div></div><div class="card"><div class="num">1</div><div class="lbl">Managed exceptions</div></div><div class="card"><div class="num">3</div><div class="lbl">Unique fault groups</div></div><div class="card"><div class="num">30.5s</div><div class="lbl">Session length</div></div></div>
-<div class="panel"><div class="meta"><div><b>Lines</b> · 62 total, 55 non-empty, 7 blank</div><div><b>Session</b> · 2026-01-02 10:00:00.000 → 2026-01-02 10:00:30.500</div><div><b>Log levels</b> · debug=1, error=37, info=3</div><div><b>Info lines</b> · 3 (last: 2026-01-02 10:00:04.000)</div><div><b>Invoke dump size</b> · avg 7.3 lines, median 8</div><div><b>SHA-256</b> · <code>1e485d44e508776ccbe5ea3e7d598b577b889aef825d5bbc47748b1d1ced7797</code></div></div></div>
+<div class="panel"><div class="meta"><div><b>Lines</b> · 62 total, 55 non-empty, 7 blank</div><div><b>Session</b> · 2026-01-02 10:00:00.000 → 2026-01-02 10:00:30.500</div><div><b>Log levels</b> · debug=1, error=37, info=3</div><div><b>Info lines</b> · 3 (last: 2026-01-02 10:00:04.000)</div><div><b>Invoke dump size</b> · avg 7.3 lines, median 8</div><div><b>SHA-256</b> · <code>df6a6c1b169ba9519e0d4db2dc615ceb119e6cb5d60d7bb1c543015283f86dbd</code></div></div></div>
 <div class="panel signals"><b>Signals</b><ul>
 <li>[info] lines stop at 2026-01-02 10:00:04.000, 26.5s before the end of the log (2026-01-02 10:00:30.500). Info-level messages after that point may be missing because of the configured log level.</li>
 </ul></div>
@@ -98,7 +98,7 @@ Foo::bar (C:\Users\&lt;USER&gt;\Games\RE4\DD2.exe + 0x2222)</pre></details>
 <details><summary>2. <code>System.Collections.Generic.Dictionary`2&lt;System.Int32,Foo&gt;..ctor</code> — 1 dump(s), invoke (translator), RIP <code>0xbbbb0002</code></summary><div class="small">First seen 2026-01-02 10:00:03.000 · last seen 2026-01-02 10:00:03.000 · average block 5 lines (5–5)</div><div class="regs"><code>RIP=0xbbbb0002</code><code>RCX=0</code></div><pre>System.Collections.Generic.Dictionary`2&lt;System.Int32,Foo&gt;..ctor (C:\Users\&lt;USER&gt;\Games\RE4\DD2.exe + 0x3333)</pre></details>
 <details><summary>3. <code>Crash.method</code> — 1 dump(s), global unhandled exception, RIP <code>0xdeadbeef</code></summary><div class="small">First seen 2026-01-02 10:00:20.000 · last seen 2026-01-02 10:00:20.000 · average block 9 lines (9–9)</div><div class="regs"><code>RIP=0xdeadbeef</code><code>RCX=1</code></div><pre>SomeSymbol (C:\Users\&lt;USER&gt;\Games\RE4\DD2.exe + 0x5f45)
 Unknown symbol (C:\Users\&lt;USER&gt;\Games\RE4\DD2.exe + 0x9999)</pre></details>
-<footer>Generated offline by re-log-triage 0.2.0 at 2026-12-18 07:20 UTC. Numbers are computed directly from the log file; no symbols, game process or network service were used. Paths are sanitised unless --no-sanitize was passed.</footer>
+<footer>Generated offline by re-log-triage 0.3.0 at 2026-12-18 10:07 UTC. Numbers are computed directly from the log file; no symbols, game process or network service were used. Paths are sanitised unless --no-sanitize was passed.</footer>
 </div>
 <script>
 (function(){

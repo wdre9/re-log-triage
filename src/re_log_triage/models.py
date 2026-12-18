@@ -64,6 +64,48 @@ class GlobalException:
 
 
 @dataclass
+class TestCase:
+    """Final state of one ``[rftest]`` test case (last write wins)."""
+
+    suite: str
+    name: str
+    status: str  # PASS, FAIL, SKIP or PENDING (a FAIL logged as "pending: ...")
+    detail: str = ""
+
+
+@dataclass
+class TestSuiteResult:
+    """Aggregated ``[rftest]`` results for one suite."""
+
+    suite: str
+    passed: int = 0
+    failed: int = 0
+    skipped: int = 0
+    pending: int = 0
+    pending_resolved: int = 0
+    done_pass: Optional[int] = None
+    done_fail: Optional[int] = None
+    done_skip: Optional[int] = None
+    done_snapshots: int = 0
+    counts_match_done: Optional[bool] = None
+    tests: list[TestCase] = field(default_factory=list)
+
+    def by_status(self, status: str) -> list[TestCase]:
+        return [t for t in self.tests if t.status == status]
+
+
+def test_totals(suites: list[TestSuiteResult]) -> dict[str, int]:
+    """Sum the final test counts over all suites."""
+    return {
+        "passed": sum(s.passed for s in suites),
+        "failed": sum(s.failed for s in suites),
+        "skipped": sum(s.skipped for s in suites),
+        "pending": sum(s.pending for s in suites),
+        "pending_resolved": sum(s.pending_resolved for s in suites),
+    }
+
+
+@dataclass
 class AnalysisResult:
     meta: LogMeta
     call_stack_total: int = 0
@@ -78,6 +120,7 @@ class AnalysisResult:
     vmcontext_caught: int = 0
     global_exceptions: list[GlobalException] = field(default_factory=list)
     scripts: list[ScriptRun] = field(default_factory=list)
+    test_suites: list[TestSuiteResult] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
     avg_invoke_block_lines: Optional[float] = None
     median_invoke_block_lines: Optional[float] = None
@@ -108,6 +151,19 @@ class GroupDelta:
 
 
 @dataclass
+class TestCaseDelta:
+    """Status change of one test case between the two logs."""
+
+    suite: str
+    name: str
+    before: Optional[str]
+    after: Optional[str]
+    change: str  # see TEST_CHANGE_LABELS in compare.py
+    before_detail: str = ""
+    after_detail: str = ""
+
+
+@dataclass
 class ComparisonResult:
     before: AnalysisResult
     after: AnalysisResult
@@ -115,6 +171,7 @@ class ComparisonResult:
     groups: list[GroupDelta] = field(default_factory=list)
     new_groups: list[GroupDelta] = field(default_factory=list)
     removed_groups: list[GroupDelta] = field(default_factory=list)
+    test_changes: list[TestCaseDelta] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -124,4 +181,5 @@ class ComparisonResult:
             "groups": [asdict(g) for g in self.groups],
             "new_groups": [asdict(g) for g in self.new_groups],
             "removed_groups": [asdict(g) for g in self.removed_groups],
+            "test_changes": [asdict(c) for c in self.test_changes],
         }

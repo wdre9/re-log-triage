@@ -1,9 +1,9 @@
 {
   "meta": {
-    "source_path": "C:\\Users\\<USER>\\.qwenworkcn\\workspace\\2026-12-17\\mwnqf9mv1xczmjuo\\outputs\\re-log-triage\\tests\\fixtures\\sample.log",
+    "source_path": "E:\\Dev\\re-log-triage\\tests\\fixtures\\sample.log",
     "source_name": "sample.log",
-    "sha256": "1e485d44e508776ccbe5ea3e7d598b577b889aef825d5bbc47748b1d1ced7797",
-    "size_bytes": 3679,
+    "sha256": "df6a6c1b169ba9519e0d4db2dc615ceb119e6cb5d60d7bb1c543015283f86dbd",
+    "size_bytes": 3741,
     "total_lines": 62,
     "non_empty_lines": 55,
     "reframework_lines": 41,
@@ -121,6 +121,7 @@
       "loads": 1
     }
   ],
+  "test_suites": [],
   "warnings": [
     "[info] lines stop at 2026-01-02 10:00:04.000, 26.5s before the end of the log (2026-01-02 10:00:30.500). Info-level messages after that point may be missing because of the configured log level."
   ],

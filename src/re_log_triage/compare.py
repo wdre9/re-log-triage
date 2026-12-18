@@ -4,7 +4,68 @@ from __future__ import annotations
 
 from collections import OrderedDict
 
-from .models import AnalysisResult, ComparisonResult, GroupDelta, MetricRow
+from .models import (
+    AnalysisResult,
+    ComparisonResult,
+    GroupDelta,
+    MetricRow,
+    TestCaseDelta,
+    test_totals,
+)
+
+# Display order and labels for per-test changes between two logs.
+TEST_CHANGE_LABELS = {
+    "fixed": "Fixed (FAIL -> PASS)",
+    "resolved": "Pending resolved (PENDING -> PASS)",
+    "new_failure": "New failing tests",
+    "regressed": "Regressed (PASS -> FAIL/PENDING)",
+    "still_failing": "Still failing",
+    "added": "Added tests",
+    "removed": "Removed tests",
+    "changed": "Other status changes",
+}
+TEST_CHANGE_ORDER = [
+    "fixed",
+    "resolved",
+    "new_failure",
+    "regressed",
+    "still_failing",
+    "added",
+    "removed",
+    "changed",
+]
+
+
+def _classify_change(before: str | None, after: str | None) -> str | None:
+    if before == after:
+        return None
+    if before is None:
+        return "new_failure" if after in ("FAIL", "PENDING") else "added"
+    if after is None:
+        return "removed"
+    if after == "PASS":
+        if before == "FAIL":
+            return "fixed"
+        if before == "PENDING":
+            return "resolved"
+        return "changed"
+    if after == "FAIL":
+        if before in ("FAIL", "PENDING"):
+            return "still_failing"
+        return "regressed" if before == "PASS" else "new_failure"
+    if after == "PENDING":
+        if before == "FAIL":
+            return "still_failing"
+        return "regressed" if before == "PASS" else "new_failure"
+    return "changed"
+
+
+def _test_case_map(result: AnalysisResult) -> OrderedDict:
+    cases: OrderedDict = OrderedDict()
+    for suite in result.test_suites:
+        for case in suite.tests:
+            cases[(case.suite, case.name)] = case
+    return cases
 
 
 def _pct(before: float, after: float) -> float | None:
@@ -113,6 +174,46 @@ def compare_analyses(before: AnalysisResult, after: AnalysisResult) -> Compariso
     new_groups = [g for g in groups if g.before == 0 and g.after > 0]
     removed_groups = [g for g in groups if g.before > 0 and g.after == 0]
 
+    test_changes: list[TestCaseDelta] = []
+    if before.test_suites or after.test_suites:
+        bt = test_totals(before.test_suites)
+        at = test_totals(after.test_suites)
+        metrics.extend(
+            [
+                _row("tests_passed", "Tests passed", bt["passed"], at["passed"]),
+                _row("tests_failed", "Tests failed", bt["failed"], at["failed"]),
+                _row(
+                    "tests_pending",
+                    "Tests pending unresolved",
+                    bt["pending"],
+                    at["pending"],
+                ),
+                _row("tests_skipped", "Tests skipped", bt["skipped"], at["skipped"]),
+            ]
+        )
+        bmap = _test_case_map(before)
+        amap = _test_case_map(after)
+        keys = list(bmap.keys()) + [k for k in amap.keys() if k not in bmap]
+        for key in keys:
+            bcase = bmap.get(key)
+            acase = amap.get(key)
+            bstatus = bcase.status if bcase else None
+            astatus = acase.status if acase else None
+            change = _classify_change(bstatus, astatus)
+            if change is None:
+                continue
+            test_changes.append(
+                TestCaseDelta(
+                    suite=key[0],
+                    name=key[1],
+                    before=bstatus,
+                    after=astatus,
+                    change=change,
+                    before_detail=bcase.detail if bcase else "",
+                    after_detail=acase.detail if acase else "",
+                )
+            )
+
     return ComparisonResult(
         before=before,
         after=after,
@@ -120,4 +221,5 @@ def compare_analyses(before: AnalysisResult, after: AnalysisResult) -> Compariso
         groups=groups,
         new_groups=new_groups,
         removed_groups=removed_groups,
+        test_changes=test_changes,
     )

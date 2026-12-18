@@ -1,0 +1,6 @@
+[2026-12-18 16:51:20.000] [REFramework] [info] [Plugin] [rftest] csharp: starting
+[2026-12-18 16:51:21.000] [REFramework] [info] [Plugin] [rftest] csharp: FAIL Test B -- 16 MiB array remained mapped after 120 frames
+[2026-12-18 16:51:21.100] [REFramework] [info] [Plugin] [rftest] csharp: PASS Test A -- 0 of 32 ValueTypes moved
+[2026-12-18 16:51:21.200] [REFramework] [info] [Plugin] [rftest] csharp: PASS Test C -- 30 calls
+[2026-12-18 16:51:21.250] [REFramework] [info] [Plugin] [rftest] csharp: PASS Test D -- new test only in after
+[2026-12-18 16:51:21.300] [REFramework] [info] [Plugin] [rftest] csharp: DONE pass=3 fail=1 skip=0 (results written)

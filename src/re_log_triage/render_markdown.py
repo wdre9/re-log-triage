@@ -6,7 +6,8 @@ from datetime import datetime, timezone
 from typing import Optional
 
 from . import __version__
-from .models import AnalysisResult, ComparisonResult, FaultGroup
+from .compare import TEST_CHANGE_LABELS, TEST_CHANGE_ORDER
+from .models import AnalysisResult, ComparisonResult, FaultGroup, TestSuiteResult, test_totals
 from .parser import KIND_LABELS, format_hex
 
 MD_LIMIT_FRAMES = 10
@@ -62,6 +63,91 @@ def fmt_pct(value: Optional[float]) -> str:
         return "—"
     sign = "+" if value > 0 else ""
     return f"{sign}{value:.1f}%"
+
+
+def clip_detail(value: str, limit: int = 400) -> str:
+    """Collapse whitespace and cap a test detail for readable reports."""
+    text = " ".join(str(value).split())
+    if len(text) <= limit:
+        return text
+    return text[: limit - 3].rstrip() + "..."
+
+
+def _suite_counts(suite: TestSuiteResult) -> str:
+    text = (
+        f"{suite.passed} passed, {suite.failed} failed, "
+        f"{suite.skipped} skipped, {suite.pending} pending"
+    )
+    if suite.pending_resolved:
+        text += f", {suite.pending_resolved} pending resolved"
+    return text
+
+
+def _suite_last_done(suite: TestSuiteResult) -> str:
+    if not suite.done_snapshots:
+        return "—"
+    return f"pass={suite.done_pass} fail={suite.done_fail} skip={suite.done_skip} ({suite.done_snapshots} snapshot(s))"
+
+
+def _test_status_items(result: AnalysisResult, status: str) -> list[tuple[str, object]]:
+    return [
+        (suite.suite, case)
+        for suite in result.test_suites
+        for case in suite.by_status(status)
+    ]
+
+
+def _render_test_suites_md(result: AnalysisResult) -> list[str]:
+    totals = test_totals(result.test_suites)
+    out: list[str] = []
+    out.append("## Test suites")
+    out.append("")
+    out.append(
+        f"rftest output found: {len(result.test_suites)} suite(s), "
+        f"**{totals['passed']:,}** passed, **{totals['failed']:,}** failed, "
+        f"{totals['skipped']:,} skipped, {totals['pending']:,} pending unresolved"
+        + (
+            f" ({totals['pending_resolved']:,} pending entr"
+            + ("y" if totals["pending_resolved"] == 1 else "ies")
+            + " later resolved to PASS)."
+            if totals["pending_resolved"]
+            else "."
+        )
+    )
+    out.append("")
+    out.append(
+        "| Suite | Passed | Failed | Skipped | Pending | Pending resolved | Last DONE | Matches DONE |"
+    )
+    out.append("|---|---:|---:|---:|---:|---:|---|---|")
+    for s in result.test_suites:
+        match = "—" if s.counts_match_done is None else ("yes" if s.counts_match_done else "no")
+        out.append(
+            f"| {md_code(s.suite)} | {s.passed:,} | {s.failed:,} | {s.skipped:,} | "
+            f"{s.pending:,} | {s.pending_resolved:,} | {_suite_last_done(s)} | {match} |"
+        )
+    out.append("")
+    out.append(
+        "Test states are the last outcome logged per test name (pending entries that "
+        "were overwritten by a later PASS are counted as pending resolved, not as failures)."
+    )
+    out.append("")
+    for title, status in (
+        ("Failed tests", "FAIL"),
+        ("Unresolved pending tests", "PENDING"),
+        ("Skipped tests", "SKIP"),
+    ):
+        items = _test_status_items(result, status)
+        if not items:
+            continue
+        out.append(f"**{title} ({len(items):,}):**")
+        out.append("")
+        for suite_name, case in items[:50]:
+            detail = f" — {clip_detail(case.detail)}" if case.detail else ""
+            out.append(f"- {md_code(suite_name)}: {md_code(case.name)}{detail}")
+        if len(items) > 50:
+            out.append(f"- … {len(items) - 50:,} more in the JSON output")
+        out.append("")
+    return out
 
 
 def _group_kind(kind: str) -> str:
@@ -147,6 +233,13 @@ def render_analysis_markdown(result: AnalysisResult) -> str:
             f"- Info lines: {m.info_line_count:,} (first {m.first_info_timestamp}, "
             f"last {m.last_info_timestamp})"
         )
+    if result.test_suites:
+        totals = test_totals(result.test_suites)
+        out.append(
+            f"- Test suites: {len(result.test_suites)} suite(s) — "
+            f"{totals['passed']:,} passed, {totals['failed']:,} failed, "
+            f"{totals['skipped']:,} skipped, {totals['pending']:,} pending unresolved"
+        )
     out.append("")
     if result.warnings:
         out.append("## Signals")
@@ -154,6 +247,9 @@ def render_analysis_markdown(result: AnalysisResult) -> str:
         for warning in result.warnings:
             out.append(f"- {warning}")
         out.append("")
+
+    if result.test_suites:
+        out.extend(_render_test_suites_md(result))
 
     out.append("## Fault groups")
     out.append("")
@@ -289,6 +385,42 @@ def render_comparison_markdown(cmp: ComparisonResult) -> str:
             f"{fmt_pct(row.delta_pct)} |"
         )
     out.append("")
+    if b.test_suites or a.test_suites:
+        out.append("## Test results: before vs after")
+        out.append("")
+        bmap = {s.suite: s for s in b.test_suites}
+        amap = {s.suite: s for s in a.test_suites}
+        suite_names = list(bmap.keys()) + [n for n in amap.keys() if n not in bmap]
+        out.append("| Suite | Before | After |")
+        out.append("|---|---|---|")
+        for name in suite_names:
+            bs = bmap.get(name)
+            as_ = amap.get(name)
+            out.append(
+                f"| {md_code(name)} | {_suite_counts(bs) if bs else '—'} | "
+                f"{_suite_counts(as_) if as_ else '—'} |"
+            )
+        out.append("")
+        if cmp.test_changes:
+            out.append("### Test changes")
+            out.append("")
+            for change in TEST_CHANGE_ORDER:
+                items = [c for c in cmp.test_changes if c.change == change]
+                if not items:
+                    continue
+                out.append(f"**{TEST_CHANGE_LABELS[change]} ({len(items):,}):**")
+                out.append("")
+                for c in items:
+                    line = f"- {md_code(c.suite)}: {md_code(c.name)}"
+                    if c.change == "still_failing":
+                        line += f" ({c.before} → {c.after})"
+                        if c.after_detail:
+                            line += f" — {clip_detail(c.after_detail)}"
+                    out.append(line)
+                out.append("")
+        else:
+            out.append("No per-test status changes.")
+            out.append("")
     out.append("## Fault groups: before vs after")
     out.append("")
     if cmp.groups:
@@ -376,6 +508,29 @@ def render_analysis_summary(result: AnalysisResult) -> str:
         f"{result.suppressed_total:,}; {exc}"
     )
     lines.append(f"Unique fault groups: {len(result.fault_groups):,}")
+    if result.test_suites:
+        totals = test_totals(result.test_suites)
+        lines.append(
+            f"Test suites: {len(result.test_suites)} suite(s), {totals['passed']:,} passed, "
+            f"{totals['failed']:,} failed, {totals['skipped']:,} skipped, "
+            f"{totals['pending']:,} pending unresolved"
+        )
+        for s in result.test_suites:
+            lines.append(f"  {s.suite}: {_suite_counts(s)}")
+        for label, status in (
+            ("Failed tests", "FAIL"),
+            ("Unresolved pending tests", "PENDING"),
+            ("Skipped tests", "SKIP"),
+        ):
+            items = _test_status_items(result, status)
+            if not items:
+                continue
+            lines.append(f"  {label} ({len(items):,}):")
+            for suite_name, case in items[:20]:
+                detail = f" -- {clip_detail(case.detail)}" if case.detail else ""
+                lines.append(f"    {suite_name}: {case.name}{detail}")
+            if len(items) > 20:
+                lines.append(f"    ... {len(items) - 20:,} more in the full report")
     if result.fault_groups:
         lines.append("")
         lines.append("Fault groups:")
@@ -435,6 +590,29 @@ def render_comparison_summary(cmp: ComparisonResult) -> str:
                 change += f", {fmt_pct(row.delta_pct)}"
             change += ")"
         lines.append(f"  {row.label}: {bv} to {av}{change}")
+    if b.test_suites or a.test_suites:
+        lines.append("")
+        lines.append("Test suites:")
+        bmap = {s.suite: s for s in b.test_suites}
+        amap = {s.suite: s for s in a.test_suites}
+        for name in list(bmap.keys()) + [n for n in amap.keys() if n not in bmap]:
+            bs = bmap.get(name)
+            as_ = amap.get(name)
+            lines.append(
+                f"  {name}: {_suite_counts(bs) if bs else 'not present'}"
+                f" -> {_suite_counts(as_) if as_ else 'not present'}"
+            )
+        if cmp.test_changes:
+            lines.append("Test changes:")
+            for change in TEST_CHANGE_ORDER:
+                items = [c for c in cmp.test_changes if c.change == change]
+                for c in items:
+                    line = f"  {TEST_CHANGE_LABELS[change]}: {c.suite}: {c.name}"
+                    if c.change == "still_failing":
+                        line += f" ({c.before} -> {c.after})"
+                    lines.append(line)
+        else:
+            lines.append("Test changes: none")
     if cmp.groups:
         lines.append("")
         lines.append("Fault group changes:")

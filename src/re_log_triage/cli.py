@@ -44,8 +44,9 @@ def _build_parser() -> argparse.ArgumentParser:
         prog="re-log-triage",
         description=(
             "Offline triage for REFramework logs: classify Call stack dumps by RIP and "
-            "TDB method, count suppressed repeats and managed exceptions, and produce "
-            "Markdown / single-file HTML reports."
+            "TDB method, track [rftest] suite results and per-test changes, count "
+            "suppressed repeats and managed exceptions, and produce Markdown / "
+            "single-file HTML reports."
         ),
     )
     parser.add_argument(
