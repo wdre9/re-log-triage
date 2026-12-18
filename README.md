@@ -4,14 +4,14 @@ Offline triage reports for REFramework logs. Point it at `re2_framework_log.txt`
 
 REFramework asks users to upload the whole log, but a single log can contain hundreds of repeated `Call stack:` dumps. `re-log-triage` separates the noise from the signal without running the game or sending anything over the network.
 
-Status: **v0.6.1** — validated against real REFramework logs from RE4, Dragons Dogma 2, the in-game `rftest` suites, real `reframework_crash.dmp` files, real Windows Application events from a CoreCLR finalizer crash and a 5-run RE4 experiment for REFramework PR #1923.
+Status: **v0.6.2** — validated against real REFramework logs from RE4, Dragons Dogma 2, the in-game `rftest` suites, real `reframework_crash.dmp` files, real Windows Application events from a CoreCLR finalizer crash and a 5-run RE4 experiment for REFramework PR #1923.
 
 ## What it does
 
 - Counts total, non-empty and blank lines, session time span and log-level distribution.
 - **Environment and plugin fingerprint**: reads the startup header (`Commit hash`, `Tag`, `Branch`, `Build date/time`, `Commits past tag`, `Game name`, module base/size, game path, `TDB Version`, Windows version) and the `[PluginLoader]` lines: every plugin with `loaded` / `skipped` status, skip reason (for example `Access is denied.`), required version and path.
 - **Error and warning digest**: every other `[error]` / `[warning]` line (outside register dumps, invoke errors, managed exceptions and test results) is grouped by component tag (`[JSON]`, `[Scan.cpp:3101]`, `[MyMod]`, `[Plugin] [X]`, or `general` for unlabelled lines) and a normalised signature (`0x...` → `0xADDR`, digit runs → `N`), with count, first/last timestamp and example. Known-benign lines (RE4's repeated `[IntegrityCheckBypass]: Could not find ...` fallback messages) are listed separately as known noise. A zero-dump log with actionable events now points at the digest instead of looking empty.
-- **Crash dump correlation**: `analyze log --dump reframework_crash.dmp` (or `analyze --dump ...` without a log) parses the `MiniDumpNormal` dump with the standard library: exception code, address and thread, the faulting module with offset and category (game exe, REFramework core `dinput8.dll`, REFramework plugin, DLL in the game folder, Windows system DLL, third-party module, or unmapped), the non-system modules loaded at crash (plugins, overlays, wrappers), and a cross-check against the last `Exception occurred:` block in the log. A fault inside an REFramework plugin is called out as a signal.
+- **Crash dump correlation**: `analyze log --dump reframework_crash.dmp` (or `analyze --dump ...` without a log) parses the `MiniDumpNormal` dump with the standard library: exception code, address and thread, the decoded exception kind (for `0xc0000005`: read/write/execute, plus "null pointer" when the data address is below 0x10000, with the raw exception parameters and data address), the x64 general-purpose registers of the crashing thread's saved context (RIP, RSP, RBP, RAX–R15) with a note when that context RIP differs from the exception address (for example when it points into `ntdll.dll` exception dispatching), the faulting module with offset and category (game exe, REFramework core `dinput8.dll`, REFramework plugin, DLL in the game folder, Windows system DLL, third-party module, or unmapped), the non-system modules loaded at crash (plugins, overlays, wrappers), and a cross-check against the last `Exception occurred:` block in the log (RIP, code and, when both sides name the same module, its base address). A fault inside an REFramework plugin is called out as a signal.
 - **Sidecar metrics**: `--metrics probe.json` attaches scalar values written by a probe or test script (JSON only; nested dicts become dotted keys, small lists become `key[0]`, large lists are skipped, capped at 80 leaves per file). `compare` pairs them with `--before-metrics` / `--after-metrics` and shows numeric deltas next to the log metrics.
 - Global unhandled exceptions also record the `Module: <base> <path>` line that REFramework prints next to the crash dump.
 - Finds every `Call stack:` dump and groups it by kind, faulting RIP and method:
@@ -114,7 +114,9 @@ See [`examples/sample_report.md`](examples/sample_report.md) and [`examples/samp
 | Environment | Values taken verbatim from the REFramework startup header lines. Missing values stay empty (`unknown` in prose). |
 | Plugin status | `loaded` from `[PluginLoader] Loaded <path>`, `skipped` from `[PluginLoader] Skipping <path>: <reason>`, `present` when a plugin is only referenced by a version line or `Initializing`. Required version comes from `<name> requires version <x>`. |
 | Actionable / known-noise event groups | Error/warning lines grouped by first bracket tag (skipping the outer `[Plugin]` tag) and normalised message pattern. `is_noise` is true only for signatures matching an explicit known-benign rule (currently the seven RE4 `IntegrityCheckBypass` "Could not find ..." fallback messages). |
-| Crash dump exception / faulting module | `MINIDUMP_EXCEPTION_STREAM` values (`ExceptionCode`, `ExceptionAddress`, `ThreadId`). The faulting module is the module whose `[BaseOfImage, BaseOfImage + SizeOfImage)` range contains the address; offset is `address - base`. |
+| Crash dump exception / faulting module | `MINIDUMP_EXCEPTION_STREAM` values (`ExceptionCode`, `ExceptionAddress`, `ThreadId`, `NumberParameters`, `ExceptionInformation[0..n)`). `exception_kind` decodes common codes; for `0xc0000005`, parameter 0 selects read/write/execute (0/1/8), parameter 1 is the data address (`exception_access_address`), and an address below `0x10000` adds "null pointer". The faulting module is the module whose `[BaseOfImage, BaseOfImage + SizeOfImage)` range contains the address; offset is `address - base`. |
+| Crashing-thread registers | x64 `CONTEXT` referenced by the `ThreadList` entry whose `ThreadId` equals the exception thread id (requires the AMD64 context flag). Registers are stored as `0x`-prefixed hex strings; `registers["rip"]` is compared with `ExceptionAddress` and `context_note` explains a difference (for example `ntdll.dll + 0xa1864` while the thread is inside the exception dispatcher). |
+| Module base cross-check | When the log's `Module:` line names the same file as the dump faulting module and both bases are known, `module_base_check` is `match` (added to the note) or `mismatch` (the correlation becomes `mismatch` with a warning, since the same RIP in a module loaded at a different base means different launches). |
 | Module categories | `game_exe` (largest non-Windows `.exe`), `reframework` (`dinput8.dll` or `REFramework*.dll` outside `plugins`), `plugin` (under `reframework\plugins\`), `game_dir` (inside the game exe's folder, including subfolders), `system` (under `%SystemRoot%`), `other` (anywhere else, e.g. Steam overlay or vendor DLLs), `unmapped`. |
 | Log cross-check | Compares the dump exception code/address with the last `Exception occurred:` block in the log: `match`, `mismatch`, `no-log-exception` or `no-dump-exception`. |
 | Sidecar metrics | Scalar leaves flattened from a JSON file (80 leaves max, depth 5, lists longer than 8 items skipped). `compare` builds deltas only for numeric values present on either side; booleans and strings are shown in single-log reports but not turned into deltas. |
@@ -209,7 +211,7 @@ One additional faithful-order probe run crashed a game thread inside the protect
 - The source path itself is sanitised in reports; the SHA-256 is included so two people can confirm they analysed the same file.
 - Logs can still contain game paths, script names, Steam library paths and mod names. Read a report before posting it publicly.
 
-## Limitations (v0.6.1)
+## Limitations (v0.6.2)
 
 - `--stackwalk` is optional and external: `minidump-stackwalk` is not bundled and the integration is validated against the documented stable JSON schema with a fixture plus a mocked runner (the binary was not installed on the test machine). Symbolication only works when symbol files or a symbol server are reachable; the built-in reader remains the zero-dependency path.
 
@@ -218,7 +220,7 @@ One additional faithful-order probe run crashed a game thread inside the protect
 - The abrupt-termination signal fires only when tests are still pending/unresolved, there is no clean shutdown line, and no REFramework `Exception occurred:` block exists; a crash with a REF dump or no tests keeps its normal signals.
 
 - Text heuristics, not a debugger: it does not load PDBs, symbolise addresses, walk crash dump stacks or inspect a running game.
-- Crash dump support reads the header, `SystemInfo`, `Exception` and `ModuleList` streams of a `MiniDumpNormal` dump (`reframework_crash.dmp`). It does not read thread contexts, memory or stack memory; the faulting location is module + offset, not a source line. Other dump types and 32-bit dumps are untested.
+- Crash dump support reads the header, `SystemInfo`, `Exception`, `ThreadList`, `ModuleList` streams of a `MiniDumpNormal` dump (`reframework_crash.dmp`). It reads only the crashing thread's saved x64 `CONTEXT` (no stack memory, no other threads' memory); the faulting location is module + offset, not a source line. Registers may describe the exception dispatcher instead of the faulting instruction when the saved context RIP differs from the exception address (the report says so explicitly); 32-bit/ARM dumps and non-`MiniDumpNormal` dumps are untested. On a real RE4 `reframework_crash.dmp` the context RIP was `ntdll.dll + 0xa1864` while the exception address was `dinput8.dll + 0x4b5764`.
 - Event digest grouping is heuristic: component = first bracket tag (the second tag when the first is `[Plugin]`), signature replaces `0x...` with `0xADDR` and digit runs with `N` (single digits inside names such as `RE4` are kept). Known-noise rules are deliberately few and explicit; a plugin's warning-level line can be benign (for example `[Requisitions][Saves] snapshot stored ...`) and is still listed as actionable.
 - Sidecar metrics only flatten scalar values from JSON (not CSV/TOML, not time-series arrays); at most 80 leaves per file, depth 5, lists longer than 8 items skipped. `compare` builds numeric deltas by key name, so before/after sidecars should use the same key names.
 - Only understands log lines printed by REFramework (`[REFramework] [level] ...`). Other loggers and future format changes may need parser updates.
@@ -259,6 +261,7 @@ tests/
   test_matrix.py
   test_win_events.py
   test_stackwalk.py
+  test_dump_detail.py
 scripts/
   verify_evidence_logs.py
 examples/

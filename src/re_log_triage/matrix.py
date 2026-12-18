@@ -119,8 +119,9 @@ def _row_from_result(
                 where = "unmapped address (no module)"
             else:
                 where = "unknown module"
+            kind = f" ({dump.exception_kind})" if dump.exception_kind else ""
             crash_dump = (
-                f"{dump.source_name}: 0x{dump.exception_code} at 0x{dump.exception_address} "
+                f"{dump.source_name}: 0x{dump.exception_code}{kind} at 0x{dump.exception_address} "
                 f"in {where}; log cross-check: {dump.log_match}"
             )
         else:

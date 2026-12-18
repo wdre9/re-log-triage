@@ -258,10 +258,24 @@ def _crash_dump_html(dump: CrashDumpInfo) -> str:
     bits.append(f"{dump.module_count:,} module(s)")
     meta.append("<div><b>Dump</b> · " + ", ".join(bits) + "</div>")
     if dump.exception_address:
-        exc = f"{code('0x' + dump.exception_code)} at {code('0x' + dump.exception_address)}"
+        exc = code("0x" + dump.exception_code)
+        if dump.exception_kind and dump.exception_kind != dump.exception_code:
+            exc += f" — {esc(dump.exception_kind)}"
+        exc += f" at {code('0x' + dump.exception_address)}"
         if dump.exception_thread_id is not None:
             exc += f" (thread {dump.exception_thread_id})"
+        if dump.exception_access_address:
+            exc += f"; data address {code(dump.exception_access_address)}"
         meta.append(f"<div><b>Exception</b> · {exc}</div>")
+        if dump.exception_parameters:
+            meta.append(
+                "<div><b>Exception parameters</b> · "
+                + ", ".join(
+                    f"#{i} {code(value)}"
+                    for i, value in enumerate(dump.exception_parameters, start=1)
+                )
+                + "</div>"
+            )
         if dump.faulting_module:
             meta.append(
                 f"<div><b>Faulting module</b> · {code(dump.faulting_module)} + "
@@ -277,6 +291,16 @@ def _crash_dump_html(dump: CrashDumpInfo) -> str:
         meta.append("<div><b>Exception</b> · the dump has no exception stream</div>")
     if dump.log_note:
         meta.append(f"<div><b>Log cross-check</b> · {esc(dump.log_note)}</div>")
+    if dump.registers:
+        meta.append(
+            "<div><b>Registers</b> · "
+            + ", ".join(
+                f"{esc(name.upper())} {code(value)}" for name, value in dump.registers.items()
+            )
+            + "</div>"
+        )
+        if dump.context_note:
+            meta.append(f"<div><b>Context note</b> · {esc(dump.context_note)}</div>")
     if dump.plugins:
         meta.append(
             "<div><b>Plugins loaded at crash</b> · "

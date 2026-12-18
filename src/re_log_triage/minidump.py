@@ -19,9 +19,37 @@ from .models import AnalysisResult, CrashDumpInfo, DumpModule
 from .sanitize import sanitize_text
 
 MDMP_SIGNATURE = 0x504D444D
+STREAM_THREAD_LIST = 3
 STREAM_MODULE_LIST = 4
 STREAM_EXCEPTION = 6
 STREAM_SYSTEM_INFO = 7
+
+# Offsets of the general purpose registers in an x64 CONTEXT structure.
+_X64_CONTEXT_FLAG = 0x00100000
+_X64_CONTEXT_MIN_SIZE = 0x100
+_X64_REGISTER_OFFSETS = {
+    "rax": 0x78, "rcx": 0x80, "rdx": 0x88, "rbx": 0x90,
+    "rsp": 0x98, "rbp": 0xA0, "rsi": 0xA8, "rdi": 0xB0,
+    "r8": 0xB8, "r9": 0xC0, "r10": 0xC8, "r11": 0xD0,
+    "r12": 0xD8, "r13": 0xE0, "r14": 0xE8, "r15": 0xF0,
+    "rip": 0xF8,
+}
+_REGISTER_ORDER = [
+    "rip", "rsp", "rbp", "rax", "rbx", "rcx", "rdx", "rsi", "rdi",
+    "r8", "r9", "r10", "r11", "r12", "r13", "r14", "r15",
+]
+EXCEPTION_CODE_LABELS = {
+    "c0000005": "access violation",
+    "c0000094": "integer divide by zero",
+    "c00000fd": "stack overflow",
+    "c0000409": "stack buffer overrun / fail fast",
+    "c000001d": "illegal instruction",
+    "80000003": "breakpoint",
+    "c0000006": "in-page I/O error",
+    "c0000017": "out of memory",
+}
+_ACCESS_OPERATIONS = {0: "read", 1: "write", 8: "execute"}
+_LOW_ADDRESS_THRESHOLD = 0x10000
 
 ARCH_LABELS = {0: "x86", 9: "x64", 12: "ARM64"}
 CATEGORY_ORDER = {
@@ -124,13 +152,56 @@ def parse_minidump_bytes(
     if STREAM_EXCEPTION in streams:
         rva, size = streams[STREAM_EXCEPTION]
         if size >= 32:
-            tid, _align, code, _eflags, _erec, eaddr, _nparams, _unalign = (
+            tid, _align, code, _eflags, _erec, eaddr, nparams, _unalign = (
                 struct.unpack_from("<IIIIQQII", data, rva)
             )
             dump.exception_thread_id = tid
             dump.exception_code = f"{code:08x}"
             dump.exception_address = f"{eaddr:x}"
             exception_addr = eaddr
+            params: list[int] = []
+            for i in range(min(nparams, 15)):
+                off = rva + 40 + i * 8
+                if off + 8 > rva + size or off + 8 > len(data):
+                    break
+                (value,) = struct.unpack_from("<Q", data, off)
+                params.append(value)
+            dump.exception_parameters = [f"0x{value:x}" for value in params]
+            _apply_exception_kind(dump, dump.exception_code, params)
+
+    # Crashing-thread x64 context (registers), when the dump carries one.
+    if STREAM_THREAD_LIST in streams and dump.exception_thread_id:
+        rva, size = streams[STREAM_THREAD_LIST]
+        if size >= 4:
+            (thread_count,) = struct.unpack_from("<I", data, rva)
+            for i in range(min(thread_count, 4096)):
+                off = rva + 4 + i * 48
+                if off + 48 > rva + size or off + 48 > len(data):
+                    break
+                thread_id, _suspend, _prio_class, _prio = struct.unpack_from(
+                    "<IIII", data, off
+                )
+                if thread_id != dump.exception_thread_id:
+                    continue
+                _stack_start, _stack_size, _stack_rva, ctx_size, ctx_rva = (
+                    struct.unpack_from("<QIIII", data, off + 24)
+                )
+                if (
+                    ctx_rva
+                    and ctx_size >= _X64_CONTEXT_MIN_SIZE
+                    and ctx_rva + ctx_size <= len(data)
+                ):
+                    (flags,) = struct.unpack_from("<I", data, ctx_rva + 0x30)
+                    if flags & _X64_CONTEXT_FLAG:
+                        regs: dict[str, str] = {}
+                        for name in _REGISTER_ORDER:
+                            reg_off = ctx_rva + _X64_REGISTER_OFFSETS[name]
+                            if reg_off + 8 > ctx_rva + ctx_size:
+                                continue
+                            (value,) = struct.unpack_from("<Q", data, reg_off)
+                            regs[name] = f"0x{value:x}"
+                        dump.registers = regs
+                break
 
     raw_modules: list[tuple[int, int, str]] = []
     if STREAM_MODULE_LIST in streams:
@@ -202,7 +273,48 @@ def parse_minidump_bytes(
             dump.faulting_module_base = f"0x{base:x}"
             dump.faulting_module_offset = f"0x{exception_addr - base:x}"
             dump.faulting_category = categories.get(base, "other")
+    ctx_rip = dump.registers.get("rip")
+    if ctx_rip and dump.exception_address:
+        try:
+            rip_int = int(ctx_rip, 16)
+            exc_int = int(dump.exception_address, 16)
+        except ValueError:
+            rip_int = exc_int = -1
+        if rip_int >= 0 and rip_int != exc_int:
+            location = ""
+            for base, image_size, full_path in raw_modules:
+                if base <= rip_int < base + image_size:
+                    location = f" ({_basename(full_path)} + 0x{rip_int - base:x})"
+                    break
+            dump.context_note = (
+                f"The saved thread context RIP {ctx_rip}{location} differs from the "
+                f"exception address {dump.exception_address}; the registers may reflect "
+                "exception dispatching rather than the faulting instruction."
+            )
     return dump
+
+
+def _apply_exception_kind(
+    dump: CrashDumpInfo, code: str, params: list[int]
+) -> None:
+    """Turn the exception code and its parameters into a readable kind."""
+    code = (code or "").lower()
+    label = EXCEPTION_CODE_LABELS.get(code, "")
+    if code == "c0000005" and len(params) >= 2:
+        operation = _ACCESS_OPERATIONS.get(params[0])
+        address = params[1]
+        dump.exception_access_address = f"0x{address:x}"
+        if operation:
+            dump.exception_operation = operation
+        parts = []
+        if operation:
+            parts.append(operation)
+        if address < _LOW_ADDRESS_THRESHOLD:
+            parts.append("null pointer")
+        detail = ", ".join(parts) if parts else f"operation {params[0]}"
+        dump.exception_kind = f"access violation ({detail})"
+        return
+    dump.exception_kind = label
 
 
 def parse_minidump_file(
@@ -241,16 +353,46 @@ def correlate_log_and_dump(result: AnalysisResult, dump: CrashDumpInfo) -> None:
             f"The dump exception ({dump.exception_code} at 0x{dump_rip}) matches "
             "the last 'Exception occurred' block in the log"
         )
+        base_conflict = False
         if dump.faulting_module and last.module_path:
             log_mod = _basename(last.module_path)
             if log_mod.lower() == dump.faulting_module.lower():
-                note += f" (same module {dump.faulting_module})"
+                detail = f"same module {dump.faulting_module}"
+                if last.module_base and dump.faulting_module_base:
+                    try:
+                        log_base = int(last.module_base, 16)
+                        dump_base = int(dump.faulting_module_base, 16)
+                    except ValueError:
+                        log_base = dump_base = -1
+                    if log_base >= 0 and dump_base >= 0:
+                        if log_base == dump_base:
+                            dump.module_base_check = "match"
+                            detail += ", module base matches"
+                        else:
+                            dump.module_base_check = "mismatch"
+                            base_conflict = True
+                            note += (
+                                f" ({detail}); but the log Module: base {last.module_base} "
+                                f"differs from the dump module base {dump.faulting_module_base}"
+                            )
+                if not base_conflict:
+                    note += f" ({detail})"
             else:
                 note += (
                     f"; note: the log's Module line names {log_mod}, while the dump "
                     f"maps the address to {dump.faulting_module}"
                 )
-        dump.log_note = note + "."
+        if base_conflict:
+            dump.log_match = "mismatch"
+            dump.log_note = note + "."
+            result.warnings.append(
+                f"Crash dump {dump.source_name}: log Module: base {last.module_base} "
+                f"differs from dump module base {dump.faulting_module_base} for "
+                f"{dump.faulting_module} although RIP and exception code match; the dump "
+                "and log likely come from different launches."
+            )
+        else:
+            dump.log_note = note + "."
     else:
         dump.log_match = "mismatch"
         reasons = []

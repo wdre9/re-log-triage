@@ -324,13 +324,23 @@ def _render_crash_dump_md(dump: CrashDumpInfo) -> list[str]:
     meta_bits.append(f"{dump.module_count:,} module(s)")
     out.append("- Dump: " + ", ".join(meta_bits))
     if dump.exception_address:
-        exc = (
-            f"- Exception: {md_code('0x' + dump.exception_code)} at "
-            f"{md_code('0x' + dump.exception_address)}"
-        )
+        exc = f"- Exception: {md_code('0x' + dump.exception_code)}"
+        if dump.exception_kind and dump.exception_kind != dump.exception_code:
+            exc += f" — {dump.exception_kind}"
+        exc += f" at {md_code('0x' + dump.exception_address)}"
         if dump.exception_thread_id is not None:
             exc += f" (thread {dump.exception_thread_id})"
+        if dump.exception_access_address:
+            exc += f"; data address {md_code(dump.exception_access_address)}"
         out.append(exc)
+        if dump.exception_parameters:
+            out.append(
+                "- Exception parameters: "
+                + ", ".join(
+                    f"#{i} {md_code(value)}"
+                    for i, value in enumerate(dump.exception_parameters, start=1)
+                )
+            )
         if dump.faulting_module:
             out.append(
                 f"- Faulting module: {md_code(dump.faulting_module)} + "
@@ -348,6 +358,13 @@ def _render_crash_dump_md(dump: CrashDumpInfo) -> list[str]:
         out.append("- Exception: the dump has no exception stream")
     if dump.log_note:
         out.append(f"- Log cross-check: {dump.log_note}")
+    if dump.registers:
+        out.append(
+            "- Registers (crashing thread context): "
+            + ", ".join(f"{name.upper()} {md_code(value)}" for name, value in dump.registers.items())
+        )
+        if dump.context_note:
+            out.append(f"- Context note: {dump.context_note}")
     if dump.plugins:
         out.append(
             "- Plugins loaded at crash: "
@@ -843,10 +860,23 @@ def _render_crash_dump_summary(dump: CrashDumpInfo) -> list[str]:
     bits.append(f"{dump.module_count:,} module(s)")
     lines.append("  Dump: " + ", ".join(bits))
     if dump.exception_address:
-        exc = f"  Exception: 0x{dump.exception_code} at 0x{dump.exception_address}"
+        exc = f"  Exception: 0x{dump.exception_code}"
+        if dump.exception_kind:
+            exc += f" — {dump.exception_kind}"
+        exc += f" at 0x{dump.exception_address}"
         if dump.exception_thread_id is not None:
             exc += f" (thread {dump.exception_thread_id})"
+        if dump.exception_access_address:
+            exc += f", data address {dump.exception_access_address}"
         lines.append(exc)
+        if dump.exception_parameters:
+            lines.append(
+                "  Exception parameters: "
+                + ", ".join(
+                    f"param {i} {value}"
+                    for i, value in enumerate(dump.exception_parameters, start=1)
+                )
+            )
         if dump.faulting_module:
             lines.append(
                 f"  Faulting module: {dump.faulting_module} + {dump.faulting_module_offset} "
@@ -859,6 +889,15 @@ def _render_crash_dump_summary(dump: CrashDumpInfo) -> list[str]:
         lines.append("  Exception: the dump has no exception stream")
     if dump.log_note:
         lines.append(f"  Log cross-check: {dump.log_note}")
+    if dump.registers:
+        key_regs = ["rip", "rsp", "rbp", "rax", "rcx", "rdx", "rsi", "rdi"]
+        shown = [f"{name.upper()} {dump.registers[name]}" for name in key_regs if name in dump.registers]
+        more = len(dump.registers) - len(shown)
+        lines.append(
+            "  Registers: " + " ".join(shown) + (f" (+{more} in the full report)" if more > 0 else "")
+        )
+        if dump.context_note:
+            lines.append(f"  Context note: {dump.context_note}")
     if dump.plugins:
         lines.append("  Plugins loaded at crash: " + ", ".join(dump.plugins))
     sw = dump.stackwalk

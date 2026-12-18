@@ -2,6 +2,12 @@
 
 This file records what was deliberately left for later. Nothing here is promised for a specific release; items move into code only when a real triage task needs them.
 
+## Done in v0.6.2
+
+- Dump deep parse: exception parameters (`ExceptionInformation[0..n)`), decoded exception kind (`access violation (read/write/execute[, null pointer])`, divide-by-zero, stack overflow, illegal instruction, fail fast, breakpoint, in-page I/O error, out of memory), data address for access violations, and the crashing thread's x64 `CONTEXT` registers (RIP, RSP, RBP, RAX–R15) from the `ThreadList` stream. A `context_note` is emitted when the context RIP differs from the exception address; on a real RE4 crash dump the context RIP was `ntdll.dll + 0xa1864` while the exception address was `dinput8.dll + 0x4b5764`.
+- Log cross-check now compares the `Module:` base address with the dump module base when both name the same module (`match` adds a note; `mismatch` downgrades the cross-check to `mismatch` and adds a warning).
+- Markdown/HTML Crash dump sections, plain-text summary and matrix crash column show the kind, parameters, registers and context note. `tests/test_dump_detail.py` builds synthetic dumps with an x64 context; 85 unit tests pass.
+
 ## Done in v0.6.1
 
 - Optional `minidump-stackwalk` integration (`stackwalk.py`): `analyze ... --dump ... --stackwalk [PATH]` runs the external tool with `--json --pretty --no-interactive` (+ `--symbols-url` when given), parses the stable JSON schema defensively (all fields optional) and attaches crashing-thread frames, crash type/address, thread id and loaded-symbol counts to the Crash dump section, `--summary` and JSON. Missing binary / failure / invalid JSON are reported as clear errors; the core remains standard-library only.

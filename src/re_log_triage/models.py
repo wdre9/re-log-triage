@@ -197,6 +197,13 @@ class CrashDumpInfo:
     log_match: str = "not-checked"  # match, mismatch, no-log-exception, no-dump-exception
     log_note: str = ""
     stackwalk: Optional[StackwalkInfo] = None
+    exception_kind: str = ""
+    exception_operation: str = ""  # read, write, execute (for access violations)
+    exception_access_address: str = ""  # data address from ExceptionInformation, 0x-prefixed
+    exception_parameters: list[str] = field(default_factory=list)
+    registers: dict[str, str] = field(default_factory=dict)  # x64 GPRs from the crashing thread context
+    context_note: str = ""  # set when the saved context RIP differs from the exception address
+    module_base_check: str = ""  # match, mismatch or empty when the log has no Module: line
 
 
 @dataclass
