@@ -2,6 +2,11 @@
 
 This file records what was deliberately left for later. Nothing here is promised for a specific release; items move into code only when a real triage task needs them.
 
+## Done in v0.7.0
+
+- Issue bundle extras in `matrix` (auto-enabled, `--no-bundle` disables): `re2_framework_log.prev.txt` previous-run delta summary, `re2_fw_config.txt` settings summary (count, true count, enabled flags), `reframework_revision.txt` first line, and flattened `probe.json` / `*metrics*.json` sidecars (prefixed keys when several). Shown in Markdown/HTML details, plain-text summary and JSON.
+- `tests/test_bundle.py`; 96 unit tests pass. Real check: `re4-original` bundle shows previous-log delta (`actionable groups 5 -> 6`), config `100 setting(s), 21 set to true; enabled flags: LooseFileLoader, LooseTextureLoader`; `probe-baseline` / `probe-pr1921` attach the 10-key `probe.json` sidecar; 1923 runs unchanged.
+
 ## Done in v0.6.3
 
 - Pure-Python stack scan: the crashing thread's recorded stack memory is scanned in 8-byte steps from RSP (or the stack start) for up to 8 KiB; values inside a loaded module with a non-zero, non-page-aligned offset are listed as `StackCandidate` entries (stack offset, value, module, module offset, category), deduplicated, up to 48. Markdown/HTML tables, the plain-text summary and JSON show them with a note that they are heuristics, not a call stack. No external tool or PDBs required.
@@ -55,9 +60,9 @@ This file records what was deliberately left for later. Nothing here is promised
 
 ## Todo (deferred)
 
-### 1. Issue bundle extras
+### 1. Issue bundle extras (done in v0.7.0)
 
-`matrix` already takes run folders and attaches a sibling `reframework_crash.dmp`. Still deferred: auto-discovering `re2_framework_log.prev.txt`, `re2_fw_config.txt`, `reframework_revision.txt` and probe JSON inside an issue upload, pairing current vs prev logs automatically, and attaching sidecar metrics per matrix row. Deferred until the remaining manual flags become the bottleneck.
+`matrix` now auto-discovers `re2_framework_log.prev.txt`, `re2_fw_config.txt`, `reframework_revision.txt`, `probe.json` and `*metrics*.json` next to each log (disable with `--no-bundle`), pairs the previous log for a delta summary and attaches flattened sidecar metrics per row. Still deferred: a full before/after `compare` embedded per row and diffing two configs.
 
 ### 2. Optional external stack walking / symbolication
 

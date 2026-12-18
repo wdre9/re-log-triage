@@ -4,7 +4,7 @@ Offline triage reports for REFramework logs. Point it at `re2_framework_log.txt`
 
 REFramework asks users to upload the whole log, but a single log can contain hundreds of repeated `Call stack:` dumps. `re-log-triage` separates the noise from the signal without running the game or sending anything over the network.
 
-Status: **v0.6.3** — validated against real REFramework logs from RE4, Dragons Dogma 2, the in-game `rftest` suites, real `reframework_crash.dmp` files, real Windows Application events from a CoreCLR finalizer crash and a 5-run RE4 experiment for REFramework PR #1923.
+Status: **v0.7.0** — validated against real REFramework logs from RE4, Dragons Dogma 2, the in-game `rftest` suites, real `reframework_crash.dmp` files, real Windows Application events from a CoreCLR finalizer crash, a 5-run RE4 experiment for REFramework PR #1923 and real issue bundles (`re2_framework_log.prev.txt`, `re2_fw_config.txt`, `probe.json`).
 
 ## What it does
 
@@ -32,7 +32,7 @@ Status: **v0.6.3** — validated against real REFramework logs from RE4, Dragons
 - Renders Markdown, a single-file HTML report (no external assets) or JSON.
 - Prints a plain-text evidence card with `--summary`: no headings, bullets, bold markers or backticks, intended for pasting into issue comments or PR descriptions (a backtick inside a .NET generic name such as ``Dictionary`2`` is printed as an apostrophe so it cannot start a code span).
 - `compare` mode diffs two logs (before/after a patch): line counts, dumps, invoke errors, suppressed lines, per-fault-group changes, and test-suite results (test counts plus per-test changes: fixed, pending resolved, now skipped, new failure, regressed, still failing, added, removed), with an optional plain-text summary. A `FAIL`/`PENDING` test that becomes `SKIP` is reported as "Now skipped" together with the skip reason.
-- **Multi-run evidence matrix**: `matrix` takes several logs or run folders and prints one table: run label, game / TDB version, REFramework core build, dump count and top fault, test totals with per-suite breakdown (`29/0/0/0`), failing or pending tests, crash-dump fault summary and log cross-check, and signals. A folder uses `re2_framework_log.txt` inside it; a sibling `reframework_crash.dmp` is attached automatically. `--label` names each row; Markdown, HTML, JSON and plain-text `--summary` outputs are available.
+- **Multi-run evidence matrix**: `matrix` takes several logs or run folders and prints one table: run label, game / TDB version, REFramework core build, dump count and top fault, test totals with per-suite breakdown (`29/0/0/0`), failing or pending tests, crash-dump fault summary and log cross-check, and signals. A folder uses `re2_framework_log.txt` inside it; a sibling `reframework_crash.dmp` is attached automatically. `--label` names each row; Markdown, HTML, JSON and plain-text `--summary` outputs are available. Issue-bundle companions next to a log are discovered automatically (`--no-bundle` disables this): `re2_framework_log.prev.txt` is analysed as the previous run and summarized as a delta (tests pass/fail/skip/pending, new failures and fixed tests, dumps, actionable error groups, global exceptions, REF commit change); `re2_fw_config.txt` is summarized (settings count, how many are true, enabled flags); `reframework_revision.txt` contributes its first non-empty line; `probe.json` and `*metrics*.json` sidecars are flattened onto the row (keys prefixed with the file name when there are several) with the same path sanitisation as elsewhere.
 - **Optional `minidump-stackwalk` integration**: `analyze log --dump reframework_crash.dmp --stackwalk [PATH]` runs rust-minidump's `minidump-stackwalk --json --pretty --no-interactive` (from PATH or an explicit path) and adds its crashing-thread frames (module, module offset, function, file/line if symbolized, trust level, crash type/address, loaded-symbol counts) to the Crash dump section, `--summary` and JSON. `--symbols-url URL` (repeatable) is forwarded for symbolication through a symbol server; without it stackwalk only unwinds with local/default info. The core stays standard-library only: nothing is invoked unless `--stackwalk` is passed, and a missing binary is reported as a clear error.
 - **Windows event log evidence**: `analyze` and `matrix` accept `--events` (query the local Windows Application log for Event 1026 `.NET Runtime` and Event 1000 `Application Error` through the built-in `wevtutil`, Windows only) or `--events-xml PATH` (apply a `wevtutil qe ... /f:xml` export offline on any platform; repeatable). Crash-like events are matched to the end of the log by application name and time (from 30 seconds before the last log line up to `--event-window` minutes after it, default 5). Event 1026 contributes the managed exception stack (for example `get_ref_count` ← `Internal_Finalize` ← `Finalize` ← `GC.RunFinalizers`); Event 1000 contributes faulting module, version, exception code and offset (for example `coreclr.dll + 0x3596cf`). This is how a silent CoreCLR crash without `reframework_crash.dmp` is explained. Matching events also replace the generic abrupt-termination hint and add a concise evidence line.
 - A run whose log ends with unresolved pending tests and no clean shutdown line is flagged as an abrupt termination (for example a silent CoreCLR failfast) with a hint to check the Windows Application event log.
@@ -84,6 +84,8 @@ re-log-triage compare before.txt after.txt --summary
 # Summarize several runs (log files or run folders) in one evidence matrix
 re-log-triage matrix run-master run-pr run-pr-probe --label "RE4 master" --label "RE4 PR" --label "RE4 PR probe" --summary
 re-log-triage matrix run-master run-pr --md matrix.md --html matrix.html --json matrix.json
+re-log-triage matrix issue-upload-folder --summary   # also picks up prev log, config, revision and probe JSON
+re-log-triage matrix issue-upload-folder --no-bundle --summary   # only the log (+ sibling dump)
 
 # Keep original paths in a private report
 re-log-triage analyze re2_framework_log.txt --no-sanitize --html private.html
@@ -119,6 +121,7 @@ See [`examples/sample_report.md`](examples/sample_report.md) and [`examples/samp
 | Crashing-thread registers | x64 `CONTEXT` referenced by the `ThreadList` entry whose `ThreadId` equals the exception thread id (requires the AMD64 context flag). Registers are stored as `0x`-prefixed hex strings; `registers["rip"]` is compared with `ExceptionAddress` and `context_note` explains a difference (for example `ntdll.dll + 0xa1864` while the thread is inside the exception dispatcher). |
 | Module base cross-check | When the log's `Module:` line names the same file as the dump faulting module and both bases are known, `module_base_check` is `match` (added to the note) or `mismatch` (the correlation becomes `mismatch` with a warning, since the same RIP in a module loaded at a different base means different launches). |
 | Stack scan candidates | Crashing thread `Stack` memory from the `ThreadList` entry, scanned in 8-byte steps from RSP (or the stack start when RSP is outside the recorded stack) for at most `0x2000` bytes. A value is kept when it lies inside a module's `[BaseOfImage, BaseOfImage + SizeOfImage)`, its in-module offset is non-zero and not page-aligned, and the value was not seen before; at most 48 candidates are kept. `stack_offset` is relative to RSP or the scan start. |
+| Bundle companions (matrix) | Files next to the log: `re2_framework_log.prev.txt` (never the log itself), `re2_fw_config.txt`, `reframework_revision.txt` (never the log itself), `probe.json` and any `*.json` whose name contains `metrics`. Config lines are `Key=Value`; blank, `#`/`;` comment and key-less lines are ignored, values equal to `true` (case-insensitive) are counted, and `*_Enabled` keys set to true are listed without the suffix. Previous-log deltas compare test totals, test cases (new failures = now FAIL/PENDING but previously PASS/SKIP/absent; fixed = now PASS but previously FAIL/PENDING), dump count, actionable error groups, global exceptions and the REF commit. |
 | Module categories | `game_exe` (largest non-Windows `.exe`), `reframework` (`dinput8.dll` or `REFramework*.dll` outside `plugins`), `plugin` (under `reframework\plugins\`), `game_dir` (inside the game exe's folder, including subfolders), `system` (under `%SystemRoot%`), `other` (anywhere else, e.g. Steam overlay or vendor DLLs), `unmapped`. |
 | Log cross-check | Compares the dump exception code/address with the last `Exception occurred:` block in the log: `match`, `mismatch`, `no-log-exception` or `no-dump-exception`. |
 | Sidecar metrics | Scalar leaves flattened from a JSON file (80 leaves max, depth 5, lists longer than 8 items skipped). `compare` builds deltas only for numeric values present on either side; booleans and strings are shown in single-log reports but not turned into deltas. |
@@ -213,11 +216,15 @@ One additional faithful-order probe run crashed a game thread inside the protect
 - The source path itself is sanitised in reports; the SHA-256 is included so two people can confirm they analysed the same file.
 - Logs can still contain game paths, script names, Steam library paths and mod names. Read a report before posting it publicly.
 
-## Limitations (v0.6.3)
+### Issue bundle checks (v0.7.0)
+
+- `matrix E:\Dev\rftest-bench\re4-original runs\probe-baseline runs\probe-pr1921 runs\1923-1page-master`: the `re4-original` row attaches `re2_framework_log.prev.txt` ("dumps 0 -> 0; actionable groups 5 -> 6; global exceptions 0 -> 0") and `re2_fw_config.txt` ("100 setting(s), 21 set to true; enabled flags: LooseFileLoader, LooseTextureLoader"); the two probe runs attach the 10-key `probe.json` sidecar; the 1923 run is unchanged (its `summary.json` / `csharp.json` are not treated as sidecars). Markdown/HTML/JSON/summary all render the extras; the plain-text summary contains no Markdown markers.
+
+## Limitations (v0.7.0)
 
 - `--stackwalk` is optional and external: `minidump-stackwalk` is not bundled and the integration is validated against the documented stable JSON schema with a fixture plus a mocked runner (the binary was not installed on the test machine). Symbolication only works when symbol files or a symbol server are reachable; the built-in reader remains the zero-dependency path.
 
-- `matrix` auto-attaches only a sibling file named exactly `reframework_crash.dmp`; other dump names need `analyze --dump`. It does not read sidecar metrics.
+- `matrix` auto-attaches only a sibling file named exactly `reframework_crash.dmp`; other dump names need `analyze --dump`. Bundle discovery is name-based and only looks at the folder containing the log: anything named `*metrics*.json` in that folder is attached as a sidecar, and companion files are not validated beyond being readable (a broken JSON sidecar becomes a signal on the row). Previous-log deltas are one-line summaries, not a full `compare` report; use `compare` on the two logs for per-test and sidecar details. Config summarisation counts `Key=Value` lines only and does not interpret setting semantics.
 - Windows event matching is name + time based: an unrelated crash of the same game exe within the window (or a crash of a process whose name does not start with `Game name`) can be missed or wrongly attached. The window is 30 seconds before to `--event-window` minutes after the last log line; widen it explicitly with `--event-window` when needed. `--events` needs Windows and `wevtutil`; `--events-xml` works everywhere. Only Event 1026 (.NET Runtime) and 1000 (Application Error) are queried; Event 1000 data fields follow the standard 15-field Application Error layout.
 - The abrupt-termination signal fires only when tests are still pending/unresolved, there is no clean shutdown line, and no REFramework `Exception occurred:` block exists; a crash with a REF dump or no tests keeps its normal signals.
 
@@ -264,6 +271,7 @@ tests/
   test_win_events.py
   test_stackwalk.py
   test_dump_detail.py
+  test_bundle.py
 scripts/
   verify_evidence_logs.py
 examples/

@@ -181,6 +181,15 @@ def _build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="do not attach a sibling reframework_crash.dmp automatically",
     )
+    p_matrix.add_argument(
+        "--no-bundle",
+        action="store_true",
+        help=(
+            "do not discover issue-bundle companions next to each log "
+            "(re2_framework_log.prev.txt, re2_fw_config.txt, reframework_revision.txt, "
+            "probe.json / *metrics*.json)"
+        ),
+    )
     add_event_args(p_matrix)
     add_common(p_matrix)
 
@@ -367,6 +376,7 @@ def main(argv: Optional[list[str]] = None) -> int:
                 auto_dump=not args.no_auto_dump,
                 events=events,
                 event_window=args.event_window,
+                auto_bundle=not args.no_bundle,
             )
         except (OSError, MinidumpError, WindowsEventsError, ValueError) as exc:
             parser.error(str(exc))
