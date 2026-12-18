@@ -4,7 +4,17 @@ Offline triage reports for REFramework logs. Point it at `re2_framework_log.txt`
 
 REFramework asks users to upload the whole log, but a single log can contain hundreds of repeated `Call stack:` dumps. `re-log-triage` separates the noise from the signal without running the game or sending anything over the network.
 
-Status: **v0.8.1** — validated against real REFramework logs from RE4, Dragons Dogma 2, the in-game `rftest` suites, real `reframework_crash.dmp` files, real Windows Application events from a CoreCLR finalizer crash, a 5-run RE4 experiment for REFramework PR #1923 and real issue bundles (`re2_framework_log.prev.txt`, `re2_fw_config.txt`, `probe.json`).
+Status: **v0.9.0 — Rust rewrite started** (the Python package remains the reference implementation at 0.8.1 and is validated against real REFramework logs from RE4, Dragons Dogma 2, the in-game `rftest` suites, real `reframework_crash.dmp` files, real Windows Application events from a CoreCLR finalizer crash, a 5-run RE4 experiment for REFramework PR #1923 and real issue bundles).
+
+## Rust rewrite (`rust/`)
+
+The tool is being rewritten in Rust in `rust/` (`re-log-triage-rs`, binary `re-log-triage`), stage by stage, with the Python version kept as the test oracle. **Stage 1 (this release)** ports the analysis core:
+
+- `re-log-triage analyze [LOG] [--dump PATH] [--metrics PATH]... [--summary] [--json PATH] [--no-sanitize]`
+- Log analysis: environment, plugins, Call stack dump blocks and fault groups, invoke errors, managed exceptions, suppressed repeats, scripts, global exceptions, error/warning digest with noise rules, `[rftest]` suites, signal warnings, sidecar metrics.
+- Crash dumps (`MiniDumpNormal`): exception kind/parameters, x64 crashing-thread registers, context note, faulting module/category, module list, stack scan candidates, log cross-check with module-base comparison.
+- Verified byte-identical `--summary` text and deep-equal `--json` against the Python reference on 10 cases (4 fixtures, DD2 reporter log, three RE4 rftest logs, real 2.1 MB RE4 dump, real `re4-original` log+dump bundle); `cargo test --manifest-path rust/Cargo.toml` covers the shared fixtures; CI builds and tests the crate on Ubuntu and Windows.
+- Still in the Python reference only (next Rust stages): Markdown/HTML reports, `compare`, `matrix`, `check`, `--stackwalk`, Windows events, web UI. See `rust/README.md`.
 
 ## What it does
 

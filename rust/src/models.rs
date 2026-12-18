@@ -1,0 +1,293 @@
+//! Data models for re-log-triage (Rust rewrite of the Python reference).
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct LogMeta {
+    pub source_path: String,
+    pub source_name: String,
+    pub sha256: String,
+    pub size_bytes: u64,
+    pub total_lines: usize,
+    pub non_empty_lines: usize,
+    pub reframework_lines: usize,
+    pub first_timestamp: Option<String>,
+    pub last_timestamp: Option<String>,
+    pub duration_seconds: Option<f64>,
+    pub level_counts: std::collections::BTreeMap<String, usize>,
+    pub first_info_timestamp: Option<String>,
+    pub last_info_timestamp: Option<String>,
+    pub info_line_count: usize,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct FaultGroup {
+    pub kind: String,
+    pub rip: String,
+    pub method: String,
+    pub count: usize,
+    pub first_seen: Option<String>,
+    pub last_seen: Option<String>,
+    pub sample_frames: Vec<String>,
+    pub registers: std::collections::BTreeMap<String, String>,
+    pub avg_block_lines: f64,
+    pub min_block_lines: usize,
+    pub max_block_lines: usize,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct SuppressedRepeat {
+    pub rip: String,
+    pub count: usize,
+    pub first_seen: Option<String>,
+    pub last_seen: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct ScriptRun {
+    pub path: String,
+    pub first_seen: Option<String>,
+    pub last_seen: Option<String>,
+    pub loads: usize,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct GlobalException {
+    pub timestamp: Option<String>,
+    pub code: String,
+    pub rip: String,
+    pub method: String,
+    pub module_base: String,
+    pub module_path: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct PluginInfo {
+    pub name: String,
+    pub path: String,
+    pub status: String,
+    pub detail: String,
+    pub required_version: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct EnvironmentInfo {
+    pub commit: String,
+    pub tag: String,
+    pub branch: String,
+    pub build_date: String,
+    pub build_time: String,
+    pub commits_past_tag: String,
+    pub game: String,
+    pub game_module_base: String,
+    pub game_module_size: String,
+    pub game_path: String,
+    pub tdb_version: String,
+    pub os_version: String,
+    pub plugins: Vec<PluginInfo>,
+}
+
+impl EnvironmentInfo {
+    pub fn has_data(&self) -> bool {
+        !(self.commit.is_empty()
+            && self.tag.is_empty()
+            && self.branch.is_empty()
+            && self.build_date.is_empty()
+            && self.game.is_empty()
+            && self.game_path.is_empty()
+            && self.game_module_base.is_empty()
+            && self.tdb_version.is_empty()
+            && self.os_version.is_empty()
+            && self.plugins.is_empty())
+    }
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct LogEventGroup {
+    pub component: String,
+    pub signature: String,
+    pub level: String,
+    pub count: usize,
+    pub example: String,
+    pub first_seen: Option<String>,
+    pub last_seen: Option<String>,
+    pub is_noise: bool,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct SidecarMetrics {
+    pub source: String,
+    pub values: Map<String, Value>,
+    pub truncated: bool,
+    pub skipped: usize,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct DumpModule {
+    pub name: String,
+    pub path: String,
+    pub base: String,
+    pub size: u64,
+    pub category: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct StackFrame {
+    pub index: usize,
+    pub module: String,
+    pub module_offset: String,
+    pub function: String,
+    pub file: String,
+    pub line: Option<u32>,
+    pub trust: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct StackwalkInfo {
+    pub source: String,
+    pub binary: String,
+    pub crash_type: String,
+    pub crash_address: String,
+    pub crashing_thread_id: Option<u32>,
+    pub frames: Vec<StackFrame>,
+    pub module_count: usize,
+    pub loaded_symbols: usize,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct StackCandidate {
+    pub stack_offset: String,
+    pub value: String,
+    pub module: String,
+    pub module_offset: String,
+    pub category: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct CrashDumpInfo {
+    pub source_name: String,
+    pub sha256: String,
+    pub size_bytes: u64,
+    pub exception_code: String,
+    pub exception_address: String,
+    pub exception_thread_id: Option<u32>,
+    pub faulting_module: String,
+    pub faulting_module_path: String,
+    pub faulting_module_base: String,
+    pub faulting_module_offset: String,
+    pub faulting_category: String,
+    pub module_count: usize,
+    pub processor_arch: String,
+    pub os_version: String,
+    pub non_system_modules: Vec<DumpModule>,
+    pub plugins: Vec<String>,
+    pub log_match: String,
+    pub log_note: String,
+    pub stackwalk: Option<StackwalkInfo>,
+    pub exception_kind: String,
+    pub exception_operation: String,
+    pub exception_access_address: String,
+    pub exception_parameters: Vec<String>,
+    pub registers: std::collections::BTreeMap<String, String>,
+    pub context_note: String,
+    pub module_base_check: String,
+    pub stack_candidates: Vec<StackCandidate>,
+    pub stack_scan_note: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct TestCase {
+    pub suite: String,
+    pub name: String,
+    pub status: String,
+    pub detail: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct TestSuiteResult {
+    pub suite: String,
+    pub passed: usize,
+    pub failed: usize,
+    pub skipped: usize,
+    pub pending: usize,
+    pub pending_resolved: usize,
+    pub done_pass: Option<i64>,
+    pub done_fail: Option<i64>,
+    pub done_skip: Option<i64>,
+    pub done_snapshots: usize,
+    pub counts_match_done: Option<bool>,
+    pub tests: Vec<TestCase>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct WindowsEvent {
+    pub provider: String,
+    pub event_id: i64,
+    pub timestamp_utc: String,
+    pub application: String,
+    pub application_path: String,
+    pub faulting_module: String,
+    pub module_version: String,
+    pub exception_code: String,
+    pub fault_offset: String,
+    pub coreclr_version: String,
+    pub dotnet_version: String,
+    pub description: String,
+    pub stack: Vec<String>,
+    pub summary: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct AnalysisResult {
+    pub meta: LogMeta,
+    pub call_stack_total: usize,
+    pub kind_counts: std::collections::BTreeMap<String, usize>,
+    pub fault_groups: Vec<FaultGroup>,
+    pub invoke_errors: usize,
+    pub invoke_error_methods: std::collections::BTreeMap<String, usize>,
+    pub managed_exceptions: usize,
+    pub managed_exception_types: std::collections::BTreeMap<String, usize>,
+    pub suppressed_total: usize,
+    pub suppressed_repeats: Vec<SuppressedRepeat>,
+    pub vmcontext_caught: usize,
+    pub global_exceptions: Vec<GlobalException>,
+    pub scripts: Vec<ScriptRun>,
+    pub test_suites: Vec<TestSuiteResult>,
+    pub environment: EnvironmentInfo,
+    pub event_groups: Vec<LogEventGroup>,
+    pub sidecar: Vec<SidecarMetrics>,
+    pub crash_dump: Option<CrashDumpInfo>,
+    pub windows_events: Vec<WindowsEvent>,
+    pub warnings: Vec<String>,
+    pub avg_invoke_block_lines: Option<f64>,
+    pub median_invoke_block_lines: Option<f64>,
+}
+
+pub fn test_totals(suites: &[TestSuiteResult]) -> (usize, usize, usize, usize, usize) {
+    let mut passed = 0;
+    let mut failed = 0;
+    let mut skipped = 0;
+    let mut pending = 0;
+    let mut resolved = 0;
+    for s in suites {
+        passed += s.passed;
+        failed += s.failed;
+        skipped += s.skipped;
+        pending += s.pending;
+        resolved += s.pending_resolved;
+    }
+    (passed, failed, skipped, pending, resolved)
+}
+
+pub fn dump_category_label(category: &str) -> &str {
+    match category {
+        "game_exe" => "game executable",
+        "game_dir" => "DLL in the game folder",
+        "reframework" => "REFramework core (dinput8.dll)",
+        "plugin" => "REFramework plugin",
+        "system" => "Windows system DLL",
+        "other" => "third-party / outside the game folder",
+        "unmapped" => "not inside any loaded module",
+        _ => "unknown",
+    }
+}

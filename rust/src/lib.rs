@@ -1,0 +1,7 @@
+//! Library target so integration tests can exercise the ported modules.
+pub mod minidump;
+pub mod models;
+pub mod parser;
+pub mod render;
+pub mod sanitize;
+pub mod sidecar;

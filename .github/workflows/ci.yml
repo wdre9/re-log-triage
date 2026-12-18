@@ -23,3 +23,19 @@ jobs:
         run: python -m re_log_triage --help
         env:
           PYTHONPATH: src
+
+  rust:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build and test the Rust rewrite
+        run: cargo test --manifest-path rust/Cargo.toml
+      - name: Build the Rust release binary
+        run: cargo build --release --manifest-path rust/Cargo.toml
+      - name: Check the Rust CLI help
+        run: rust/target/release/re-log-triage${{ runner.os == 'Windows' && '.exe' || '' }} --help

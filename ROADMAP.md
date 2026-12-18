@@ -2,6 +2,14 @@
 
 This file records what was deliberately left for later. Nothing here is promised for a specific release; items move into code only when a real triage task needs them.
 
+## Done in v0.9.0 (Rust rewrite stage 1)
+
+- New Rust crate `rust/` (`re-log-triage-rs` 0.1.0, binary `re-log-triage`, dependencies serde/serde_json/regex/sha2): ported `analyze` for logs, crash dumps and sidecar metrics with `--summary` and `--json`.
+- Modules: `models.rs`, `sanitize.rs`, `sidecar.rs` (order-preserving flatten caps), `parser.rs` (full log parser), `minidump.rs` (MiniDumpNormal exception/registers/modules/stack scan/correlation), `render.rs` (plain-text evidence card), `main.rs` (CLI).
+- Verification: 6 Rust integration tests (`rust/tests/port_tests.rs`); external parity harness `work/auto/rust_parity.py` compares Rust vs Python on 10 cases (env fixture + sample dump + sidecar, rftest before/after/run, DD2 reporter log, 1923-1page-master, 1922-baseline, 1920-full, real 2.1 MB dump alone, re4-original log+dump bundle) -> 10/10 byte-identical summaries and deep-equal JSON.
+- CI adds a `rust` job on ubuntu-latest and windows-latest (`cargo test`, `cargo build --release`, `--help`). Local toolchain kept inside the workspace (no system PATH changes); builds run via the WMI background helper because the sandboxed shell blocks child-process temp deletions.
+- Next Rust stages: Markdown/HTML renderers, compare, matrix, check, stackwalk/Windows events, web UI, release binaries.
+
 ## Done in v0.8.1
 
 - Web UI crash-dump upload: third drag-and-drop / file-picker slot accepts `reframework_crash.dmp` (read as ArrayBuffer, base64-encoded in chunks, sent as optional `dump: {filename, data_base64}` with `/api/analyze` and `/api/compare`; attached to the first log, in compare mode the newer log). Backend decodes with strict base64 validation, caps the dump at 16 MiB (request body cap raised to 64 MiB), parses with the in-process `parse_minidump_bytes` and runs `correlate_log_and_dump`; invalid base64, non-minidump data and non-object dump payloads return JSON 400. `dump: true/false` is returned in the response.

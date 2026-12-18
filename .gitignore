@@ -8,3 +8,5 @@ dist/
 .pytest_cache/
 .idea/
 .vscode/
+rust/target/
+rust/.cargo/
