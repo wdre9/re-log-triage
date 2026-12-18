@@ -2,6 +2,11 @@
 
 This file records what was deliberately left for later. Nothing here is promised for a specific release; items move into code only when a real triage task needs them.
 
+## Done in v0.7.1
+
+- `check` subcommand: CI gate that exits 0 on pass, 1 on failure, 2 on usage errors. Single-log default checks `test-failed,test-pending,suite-mismatch,dump-mismatch`; optional `plugin-fault`, `any-dump`; compare mode (`--before`) defaults `regression,dump-mismatch` with optional `new-fault-groups` and the single checks on the checked log; `--checks` replaces defaults; `--dump`, `--metrics`, `--events`, `--events-xml`, `--event-window` and `--json` supported. Plain-text PASS/FAIL report without Markdown markers.
+- `tests/test_check.py` (12 tests, never-deleted scratch dirs); 108 unit tests pass. Real runs verified: `1923-1page-pr`, `1922-pr`, `1920-full`, `1921-full` exit 0; `1923-baseline`/`1923-1page-master` exit 1 on pending; `1923-pr`/`1922-baseline` exit 1 on failed; `check 1923-1page-pr --before 1923-1page-master` exit 0 with 2 fixed/resolved; `re4-original` bundle with dump exits 0.
+
 ## Done in v0.7.0
 
 - Issue bundle extras in `matrix` (auto-enabled, `--no-bundle` disables): `re2_framework_log.prev.txt` previous-run delta summary, `re2_fw_config.txt` settings summary (count, true count, enabled flags), `reframework_revision.txt` first line, and flattened `probe.json` / `*metrics*.json` sidecars (prefixed keys when several). Shown in Markdown/HTML details, plain-text summary and JSON.

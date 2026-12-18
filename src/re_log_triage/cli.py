@@ -193,6 +193,42 @@ def _build_parser() -> argparse.ArgumentParser:
     add_event_args(p_matrix)
     add_common(p_matrix)
 
+    p_check = sub.add_parser(
+        "check",
+        help="CI gate: exit 0 when the log (or before/after comparison) passes the checks, 1 otherwise",
+    )
+    p_check.add_argument("log", help="log to check (the 'after' log when --before is given)")
+    p_check.add_argument(
+        "--before",
+        metavar="LOG",
+        help="previous log; when given, check regressions of LOG against this log",
+    )
+    p_check.add_argument("--dump", metavar="PATH", help="attach this crash dump to the checked log")
+    p_check.add_argument(
+        "--metrics",
+        action="append",
+        metavar="PATH",
+        help="attach a JSON sidecar metrics file to the checked log (repeatable)",
+    )
+    p_check.add_argument(
+        "--checks",
+        metavar="NAMES",
+        help=(
+            "comma-separated checks to run (default single: test-failed,test-pending,"
+            "suite-mismatch,dump-mismatch; default with --before: regression,dump-mismatch). "
+            "Single checks: test-failed, test-pending, suite-mismatch, dump-mismatch, "
+            "plugin-fault, any-dump. Compare extras: regression, new-fault-groups "
+            "(the single checks are evaluated on the checked log)."
+        ),
+    )
+    p_check.add_argument("--json", dest="json_path", metavar="PATH", help="write check results as JSON to PATH")
+    p_check.add_argument(
+        "--no-sanitize",
+        action="store_true",
+        help="do not replace user names in paths (use for private output only)",
+    )
+    add_event_args(p_check)
+
     return parser
 
 
@@ -381,6 +417,59 @@ def main(argv: Optional[list[str]] = None) -> int:
         except (OSError, MinidumpError, WindowsEventsError, ValueError) as exc:
             parser.error(str(exc))
         return _emit_matrix(args, matrix)
+
+    if args.command == "check":
+        from .check import (
+            DEFAULT_COMPARE,
+            DEFAULT_SINGLE,
+            evaluate_compare,
+            evaluate_single,
+            parse_checks,
+            render_check_text,
+        )
+
+        _check_file(parser, args.log, "log file")
+        if args.before:
+            _check_file(parser, args.before, "before log")
+        if args.dump:
+            _check_file(parser, args.dump, "crash dump")
+        metrics = args.metrics or []
+        for path in metrics:
+            _check_file(parser, path, "metrics file")
+        event_xmls = args.events_xml or []
+        for path in event_xmls:
+            _check_file(parser, path, "events XML")
+        mode = "compare" if args.before else "single"
+        try:
+            checks = (
+                parse_checks(args.checks, mode)
+                if args.checks
+                else (DEFAULT_COMPARE if mode == "compare" else DEFAULT_SINGLE)
+            )
+        except ValueError as exc:
+            parser.error(str(exc))
+        try:
+            after = analyze_file(
+                args.log,
+                sanitize=sanitize,
+                dump_path=args.dump,
+                metrics_paths=metrics,
+            )
+            if args.events or event_xmls:
+                events = load_event_sources(args.events, event_xmls, sanitize=sanitize)
+                attach_windows_events(after, events, window_minutes=args.event_window)
+            if args.before:
+                before = analyze_file(args.before, sanitize=sanitize)
+                result = evaluate_compare(compare_analyses(before, after), checks)
+            else:
+                result = evaluate_single(after, checks)
+        except (OSError, MinidumpError, WindowsEventsError, ValueError) as exc:
+            parser.error(str(exc))
+        sys.stdout.write(render_check_text(result))
+        if args.json_path:
+            _write_json(args.json_path, result.to_dict())
+            print(f"Wrote JSON: {args.json_path}", file=sys.stderr)
+        return 0 if result.passed else 1
 
     parser.error("unknown command")
     return 2
