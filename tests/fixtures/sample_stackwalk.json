@@ -1,0 +1,46 @@
+{
+  "status": "OK",
+  "crash_info": {
+    "type": "EXCEPTION_ACCESS_VIOLATION",
+    "address": "0x000000007ff100001234",
+    "crashing_thread": 4321
+  },
+  "crashing_thread": {
+    "threads_index": 0,
+    "frame_count": 3,
+    "frames": [
+      {
+        "frame": 0,
+        "trust": "context",
+        "module": "my_mod.dll",
+        "module_offset": "0x0000000000001234",
+        "function": "my_mod!boom()",
+        "function_offset": "0x1234"
+      },
+      {
+        "frame": 1,
+        "trust": "cfi",
+        "module": "dinput8.dll",
+        "module_offset": "0x00000000004b5764",
+        "function": "REFrameworkNET::ManagedObject::Internal_Finalize()"
+      },
+      {
+        "frame": 2,
+        "trust": "scan",
+        "module": "coreclr.dll",
+        "module_offset": "0x00000000003596cf",
+        "function": "",
+        "file": "C:\\Users\\alice\\src\\finalizer.cpp",
+        "line": 42
+      }
+    ]
+  },
+  "threads": [
+    {"thread_id": 4321, "thread_name": "main", "frame_count": 1, "frames": []}
+  ],
+  "modules": [
+    {"filename": "my_mod.dll", "loaded_symbols": false, "missing_symbols": true},
+    {"filename": "dinput8.dll", "loaded_symbols": true, "missing_symbols": false},
+    {"filename": "coreclr.dll", "loaded_symbols": true, "missing_symbols": false}
+  ]
+}

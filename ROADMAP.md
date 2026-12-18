@@ -2,6 +2,11 @@
 
 This file records what was deliberately left for later. Nothing here is promised for a specific release; items move into code only when a real triage task needs them.
 
+## Done in v0.6.1
+
+- Optional `minidump-stackwalk` integration (`stackwalk.py`): `analyze ... --dump ... --stackwalk [PATH]` runs the external tool with `--json --pretty --no-interactive` (+ `--symbols-url` when given), parses the stable JSON schema defensively (all fields optional) and attaches crashing-thread frames, crash type/address, thread id and loaded-symbol counts to the Crash dump section, `--summary` and JSON. Missing binary / failure / invalid JSON are reported as clear errors; the core remains standard-library only.
+- Fixtures and tests: `sample_stackwalk.json`, `tests/test_stackwalk.py` (schema parsing, sanitisation, runner argument construction via mocked subprocess, rendering, CLI validation); 76 unit tests pass.
+
 ## Done in v0.6.0
 
 - Windows event log evidence: new `win_events.py` parses `wevtutil qe Application /f:xml` output for Event 1026 (.NET Runtime managed stack) and Event 1000 (Application Error faulting module, version, exception code, offset). `analyze`/`matrix` accept `--events` (live Windows query), `--events-xml` (offline export, repeatable) and `--event-window` (minutes after the log end; 30 s grace before it). Matching events are attached to the report, `--summary` and the matrix "Windows events" column, replace the generic abrupt-termination hint and add a concise evidence warning.

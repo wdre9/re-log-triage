@@ -150,6 +150,33 @@ class DumpModule:
 
 
 @dataclass
+class StackFrame:
+    """One frame from an external stack walker (minidump-stackwalk)."""
+
+    index: int
+    module: str = ""
+    module_offset: str = ""
+    function: str = ""
+    file: str = ""
+    line: Optional[int] = None
+    trust: str = ""
+
+
+@dataclass
+class StackwalkInfo:
+    """Optional crashing-thread backtrace produced by minidump-stackwalk."""
+
+    source: str = "minidump-stackwalk"
+    binary: str = ""
+    crash_type: str = ""
+    crash_address: str = ""
+    crashing_thread_id: Optional[int] = None
+    frames: list[StackFrame] = field(default_factory=list)
+    module_count: int = 0
+    loaded_symbols: int = 0
+
+
+@dataclass
 class CrashDumpInfo:
     source_name: str
     sha256: str
@@ -169,6 +196,7 @@ class CrashDumpInfo:
     plugins: list[str] = field(default_factory=list)
     log_match: str = "not-checked"  # match, mismatch, no-log-exception, no-dump-exception
     log_note: str = ""
+    stackwalk: Optional[StackwalkInfo] = None
 
 
 @dataclass

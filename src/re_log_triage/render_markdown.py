@@ -353,6 +353,31 @@ def _render_crash_dump_md(dump: CrashDumpInfo) -> list[str]:
             "- Plugins loaded at crash: "
             + ", ".join(md_code(name) for name in dump.plugins)
         )
+    sw = dump.stackwalk
+    if sw is not None:
+        crash_bits = []
+        if sw.crash_type:
+            crash_bits.append(md_code(sw.crash_type))
+        if sw.crash_address:
+            crash_bits.append(f"at {md_code(sw.crash_address)}")
+        crash_suffix = (" (" + " ".join(crash_bits) + ")") if crash_bits else ""
+        out.append("")
+        out.append(
+            f"**Stackwalk ({md_code(sw.source)}):** {len(sw.frames)} frame(s) on the crashing "
+            f"thread{crash_suffix}; symbols loaded for {sw.loaded_symbols}/{sw.module_count} module(s)."
+        )
+        if sw.frames:
+            out.append("")
+            out.append("| # | Module | Offset | Function | Trust |")
+            out.append("|---:|---|---|---|---|")
+            for frame in sw.frames[:16]:
+                out.append(
+                    f"| {frame.index} | {md_code(frame.module) if frame.module else '—'} | "
+                    f"{md_code(frame.module_offset) if frame.module_offset else '—'} | "
+                    f"{md_code(frame.function) if frame.function else '—'} | {frame.trust or '—'} |"
+                )
+            if len(sw.frames) > 16:
+                out.append(f"| … | | | {len(sw.frames) - 16} more frame(s) in the JSON output | |")
     if dump.non_system_modules:
         out.append("")
         out.append(
@@ -836,6 +861,23 @@ def _render_crash_dump_summary(dump: CrashDumpInfo) -> list[str]:
         lines.append(f"  Log cross-check: {dump.log_note}")
     if dump.plugins:
         lines.append("  Plugins loaded at crash: " + ", ".join(dump.plugins))
+    sw = dump.stackwalk
+    if sw is not None:
+        bits = [f"{len(sw.frames)} frame(s)"]
+        if sw.crash_type:
+            bits.append(sw.crash_type)
+        if sw.crash_address:
+            bits.append(f"at {sw.crash_address}")
+        lines.append(
+            f"  Stackwalk: {', '.join(bits)} ({sw.loaded_symbols}/{sw.module_count} module(s) with symbols)"
+        )
+        for frame in sw.frames[:8]:
+            label = frame.function or f"{frame.module or '?'} + {frame.module_offset or '?'}"
+            label = _plain_frame(label)
+            mod = f" [{frame.module} + {frame.module_offset}]" if frame.function and frame.module else ""
+            lines.append(f"    frame {frame.index}: {label}{mod} ({frame.trust or '?'})")
+        if len(sw.frames) > 8:
+            lines.append(f"    ... {len(sw.frames) - 8} more frame(s) in the full report")
     if dump.non_system_modules:
         grouped: dict[str, list[str]] = {}
         for module in dump.non_system_modules:

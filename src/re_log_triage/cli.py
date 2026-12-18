@@ -21,6 +21,7 @@ from .render_markdown import (
     render_comparison_markdown,
     render_comparison_summary,
 )
+from .stackwalk import StackwalkError, run_stackwalk
 from .win_events import (
     WindowsEventsError,
     attach_windows_events,
@@ -118,6 +119,22 @@ def _build_parser() -> argparse.ArgumentParser:
         action="append",
         metavar="PATH",
         help="JSON written by a probe/test script to include as sidecar metrics (repeatable)",
+    )
+    p_analyze.add_argument(
+        "--stackwalk",
+        nargs="?",
+        const="auto",
+        metavar="PATH",
+        help=(
+            "run minidump-stackwalk on --dump for crashing-thread frames (PATH optional; "
+            "defaults to searching PATH); requires --dump"
+        ),
+    )
+    p_analyze.add_argument(
+        "--symbols-url",
+        action="append",
+        metavar="URL",
+        help="symbol server URL passed to minidump-stackwalk (repeatable; implies network access)",
     )
     add_event_args(p_analyze)
     add_common(p_analyze)
@@ -271,6 +288,10 @@ def main(argv: Optional[list[str]] = None) -> int:
         event_xmls = args.events_xml or []
         for path in event_xmls:
             _check_file(parser, path, "events XML")
+        if args.symbols_url and not args.stackwalk:
+            parser.error("--symbols-url requires --stackwalk")
+        if args.stackwalk and not args.dump:
+            parser.error("--stackwalk requires --dump")
         try:
             if args.log:
                 result = analyze_file(
@@ -290,7 +311,15 @@ def main(argv: Optional[list[str]] = None) -> int:
                 attach_windows_events(
                     result, events, window_minutes=args.event_window
                 )
-        except (OSError, MinidumpError, WindowsEventsError, ValueError) as exc:
+            if args.stackwalk and result.crash_dump is not None:
+                binary = None if args.stackwalk == "auto" else args.stackwalk
+                result.crash_dump.stackwalk = run_stackwalk(
+                    args.dump,
+                    binary=binary,
+                    symbols_urls=args.symbols_url,
+                    sanitize=sanitize,
+                )
+        except (OSError, MinidumpError, WindowsEventsError, StackwalkError, ValueError) as exc:
             parser.error(str(exc))
         return _emit_analysis(args, result)
 

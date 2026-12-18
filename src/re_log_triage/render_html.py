@@ -287,6 +287,37 @@ def _crash_dump_html(dump: CrashDumpInfo) -> str:
         "<h2>Crash dump</h2>",
         '<div class="panel"><div class="meta">' + "".join(meta) + "</div></div>",
     ]
+    sw = dump.stackwalk
+    if sw is not None:
+        crash_bits = " ".join(
+            x for x in (sw.crash_type, sw.crash_address) if x
+        )
+        parts.append(
+            f'<div class="panel"><b>Stackwalk ({esc(sw.source)})</b> · '
+            f"{len(sw.frames)} frame(s) on the crashing thread"
+            + (f" · {esc(crash_bits)}" if crash_bits else "")
+            + f" · symbols loaded for {sw.loaded_symbols}/{sw.module_count} module(s)"
+        )
+        if sw.frames:
+            parts.append(
+                '<div class="table-wrap"><table><thead><tr><th class="num">#</th>'
+                "<th>Module</th><th>Offset</th><th>Function</th><th>Trust</th>"
+                "</tr></thead><tbody>"
+            )
+            for frame in sw.frames[:16]:
+                parts.append(
+                    f'<tr><td class="num">{frame.index}</td>'
+                    f"<td>{code(frame.module) if frame.module else '—'}</td>"
+                    f"<td>{code(frame.module_offset) if frame.module_offset else '—'}</td>"
+                    f"<td>{code(frame.function) if frame.function else '—'}</td>"
+                    f"<td>{esc(frame.trust or '—')}</td></tr>"
+                )
+            if len(sw.frames) > 16:
+                parts.append(
+                    f'<tr><td colspan="5">… {len(sw.frames) - 16} more frame(s) in the JSON output</td></tr>'
+                )
+            parts.append("</tbody></table></div>")
+        parts.append("</div>")
     if dump.non_system_modules:
         parts.append(
             f'<p class="small">Non-system modules loaded at crash '
