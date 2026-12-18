@@ -16,11 +16,15 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Optional
 
+from .minidump import correlate_log_and_dump, parse_minidump_file
 from .models import (
     AnalysisResult,
+    EnvironmentInfo,
     FaultGroup,
     GlobalException,
+    LogEventGroup,
     LogMeta,
+    PluginInfo,
     ScriptRun,
     SuppressedRepeat,
     TestCase,
@@ -28,6 +32,7 @@ from .models import (
     test_totals,
 )
 from .sanitize import sanitize_text
+from .sidecar import load_sidecar
 
 LOG_RE = re.compile(
     r"^\[(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(?:\.\d+)?)\]\s+"
@@ -57,6 +62,57 @@ RFTEST_EVENT_RE = re.compile(
     r"^(?:\[Plugin\]\s+)?\[rftest\]\s+(\S+):\s+(PASS|FAIL|SKIP|DONE)\s+(.*)$"
 )
 RFTEST_DONE_RE = re.compile(r"^pass=(\d+)\s+fail=(\d+)\s+skip=(\d+)\b")
+
+# Environment / header lines printed at startup.
+HEADER_FIELD_RE = re.compile(
+    r"^(Commit hash|Tag|Branch|Build date|Build time|Commits past tag|Game name|"
+    r"Game Module Addr|Game Module Size|Current game path):\s?(.*)$"
+)
+HEADER_FIELD_KEYS = {
+    "Commit hash": "commit",
+    "Tag": "tag",
+    "Branch": "branch",
+    "Build date": "build_date",
+    "Build time": "build_time",
+    "Commits past tag": "commits_past_tag",
+    "Game name": "game",
+    "Game Module Addr": "game_module_base",
+    "Game Module Size": "game_module_size",
+    "Current game path": "game_path",
+}
+TDB_VERSION_RE = re.compile(r"^\[VM::update_pointers\] TDB Version:\s*(.+)$")
+OS_MAJOR_RE = re.compile(r"^Major Version:\s*(\S+)")
+OS_MINOR_RE = re.compile(r"^Minor Version:\s*(\S+)")
+OS_BUILD_RE = re.compile(r"^Build Number:\s*(\S+)")
+PLUGIN_LOADED_RE = re.compile(r"^\[PluginLoader\] Loaded (.+)$")
+PLUGIN_SKIPPING_RE = re.compile(r"^\[PluginLoader\] Skipping\s+(.+)$")
+PLUGIN_REQUIRES_RE = re.compile(r"^\[PluginLoader\] (\S+) requires version (.+)$")
+PLUGIN_INIT_RE = re.compile(r"^\[PluginLoader\] Initializing (.+?)\.\.\.$")
+MODULE_LINE_RE = re.compile(r"^Module:\s*([0-9A-Fa-f]+)\s+(.+)$")
+
+# Error/warning digest helpers.
+REGISTER_LIKE_RE = re.compile(r"^[A-Za-z0-9 ()]{1,24}:\s*(?:0x)?[0-9A-Fa-f]+\s*$")
+PURE_NUMBER_RE = re.compile(r"^\d+$")
+TAG_PREFIX_RE = re.compile(r"^\[([^\[\]]+)\]\s*")
+HEX_TOKEN_RE = re.compile(r"\b0x[0-9a-fA-F]+\b")
+DIGIT_RUN_RE = re.compile(r"\d+")
+HEX_SENTINEL = "\x00HEX\x00"
+EVENT_STRUCTURAL_PREFIXES = (
+    "Call stack:",
+    "Attempting to write dump",
+    "Exception occurred:",
+    "Exception name:",
+    "Module: ",
+    "VMContext:",
+)
+# Lines that appear in every RE4 launch and do not indicate a problem.
+NOISE_RULES = [
+    re.compile(
+        r"^\[IntegrityCheckBypass\]: Could not find (?:sussy_constant usage!|"
+        r"sussy_result_[2-4]!|conditional_jmp, trying fallback\.|"
+        r"unique_instruction!|stack destroyer!)$"
+    ),
+]
 
 KIND_LABELS = {
     "invoke": "invoke (translator)",
@@ -232,6 +288,168 @@ def _record_rftest(
     entry["detail"] = detail
 
 
+def _plugin_entry(plugins: dict[str, PluginInfo], name: str, sanitize: bool) -> PluginInfo:
+    display = sanitize_text(name) if sanitize else name
+    key = name.lower()
+    if key.endswith(".dll"):
+        key = key[:-4]
+    info = plugins.get(key)
+    if info is None:
+        info = PluginInfo(name=display)
+        plugins[key] = info
+    elif "." in display.lower() and "." not in info.name.lower():
+        info.name = display
+    return info
+
+
+def _record_environment(
+    msg: str,
+    env_state: dict[str, str],
+    plugins: dict[str, PluginInfo],
+    os_parts: dict[str, str],
+    sanitize: bool,
+) -> None:
+    m = HEADER_FIELD_RE.match(msg)
+    if m:
+        key = HEADER_FIELD_KEYS[m.group(1)]
+        value = m.group(2).strip()
+        if value and not env_state.get(key):
+            if sanitize and key == "game_path":
+                value = sanitize_text(value)
+            env_state[key] = value
+        return
+    m = TDB_VERSION_RE.match(msg)
+    if m:
+        env_state.setdefault("tdb_version", m.group(1).strip())
+        return
+    m = PLUGIN_LOADED_RE.match(msg)
+    if m:
+        path = m.group(1).strip()
+        info = _plugin_entry(plugins, re.split(r"[\\/]", path)[-1], sanitize)
+        info.path = sanitize_text(path) if sanitize else path
+        info.status = "loaded"
+        return
+    m = PLUGIN_SKIPPING_RE.match(msg)
+    if m:
+        rest = m.group(1).strip()
+        if ": " in rest:
+            path, reason = rest.rsplit(": ", 1)
+        else:
+            path, reason = rest, ""
+        path = path.strip()
+        reason = reason.strip()
+        info = _plugin_entry(plugins, re.split(r"[\\/]", path)[-1], sanitize)
+        info.path = sanitize_text(path) if sanitize else path
+        info.status = "skipped"
+        info.detail = sanitize_text(reason) if sanitize else reason
+        return
+    m = PLUGIN_REQUIRES_RE.match(msg)
+    if m:
+        _plugin_entry(plugins, m.group(1), sanitize).required_version = (
+            m.group(2).strip()
+        )
+        return
+    m = PLUGIN_INIT_RE.match(msg)
+    if m:
+        _plugin_entry(plugins, m.group(1).strip(), sanitize)
+        return
+    m = OS_MAJOR_RE.match(msg)
+    if m:
+        os_parts.setdefault("major", m.group(1))
+        return
+    m = OS_MINOR_RE.match(msg)
+    if m:
+        os_parts.setdefault("minor", m.group(1))
+        return
+    m = OS_BUILD_RE.match(msg)
+    if m:
+        os_parts.setdefault("build", m.group(1))
+
+
+def _normalize_numbers(text: str) -> str:
+    """Replace digit runs with N while keeping short names like RE4 or DD2."""
+
+    def repl(match: re.Match) -> str:
+        value = match.group(0)
+        if len(value) == 1:
+            start, end = match.start(), match.end()
+            before = text[start - 1] if start > 0 else ""
+            after = text[end] if end < len(text) else ""
+            if before.isalpha() or after.isalpha():
+                return value
+        return "N"
+
+    return DIGIT_RUN_RE.sub(repl, text)
+
+
+def _event_component_body(msg: str) -> tuple[str, str]:
+    tags: list[str] = []
+    rest = msg
+    while len(tags) < 3:
+        m = TAG_PREFIX_RE.match(rest)
+        if not m:
+            break
+        tag = re.sub(r":\d+$", "", m.group(1).strip())
+        if not tag:
+            break
+        tags.append(tag)
+        rest = rest[m.end() :].lstrip(" :-").strip()
+    if tags:
+        if tags[0].lower() == "plugin" and len(tags) > 1:
+            return tags[1], rest or msg
+        return tags[0], rest or msg
+    return "general", msg
+
+
+def _record_event(
+    msg: str,
+    level: str,
+    ts: str,
+    groups: dict[tuple[str, str, str], dict],
+    sanitize: bool,
+) -> None:
+    """Group one non-structural error/warning line into the digest."""
+    lvl = "warning" if level.startswith("warn") else "error"
+    if not msg or PURE_NUMBER_RE.match(msg) or REGISTER_LIKE_RE.match(msg):
+        return
+    if msg.startswith(EVENT_STRUCTURAL_PREFIXES):
+        return
+    if msg.startswith("[PluginLoader] ") and (
+        PLUGIN_LOADED_RE.match(msg)
+        or PLUGIN_SKIPPING_RE.match(msg)
+        or PLUGIN_REQUIRES_RE.match(msg)
+        or PLUGIN_INIT_RE.match(msg)
+    ):
+        return
+    is_noise = any(rx.match(msg) for rx in NOISE_RULES)
+    component, body = _event_component_body(msg)
+    normalized = HEX_TOKEN_RE.sub(HEX_SENTINEL, body)
+    normalized = _normalize_numbers(normalized)
+    signature = " ".join(normalized.split()).replace(HEX_SENTINEL, "0xADDR")[:160]
+    signature = signature or "(empty)"
+    example = " ".join(msg.split())[:300]
+    if sanitize:
+        component = sanitize_text(component)
+        signature = sanitize_text(signature)
+        example = sanitize_text(example)
+    key = (component.lower(), signature, lvl)
+    state = groups.get(key)
+    if state is None:
+        groups[key] = {
+            "component": component,
+            "signature": signature,
+            "level": lvl,
+            "count": 1,
+            "example": example,
+            "first": ts,
+            "last": ts,
+            "is_noise": is_noise,
+        }
+    else:
+        state["count"] += 1
+        state["last"] = ts
+
+
 def _analyze_block(
     records: list[_Line],
     index: int,
@@ -401,6 +619,10 @@ def analyze_bytes(
     global_events: list[dict] = []
     rftest_suites: dict[str, dict] = {}
     rftest_cases: dict[str, dict[tuple[str, str], dict]] = {}
+    env_state: dict[str, str] = {}
+    plugins: dict[str, PluginInfo] = {}
+    os_parts: dict[str, str] = {}
+    event_groups: dict[tuple[str, str, str], dict] = {}
 
     for idx, rec in enumerate(records):
         if rec.ts is None:
@@ -464,14 +686,35 @@ def analyze_bytes(
                     if g.kind == "global_crash" and g.rip == event_rip:
                         method = g.method
                         break
+                module_base = ""
+                module_path = ""
+                for nxt in records[idx + 1 : idx + 800]:
+                    if nxt.ts is None:
+                        continue
+                    nmsg = nxt.msg.strip()
+                    if EXCEPTION_CODE_RE.match(nmsg):
+                        break
+                    mm = MODULE_LINE_RE.match(nmsg)
+                    if mm:
+                        module_base = mm.group(1).lower()
+                        module_path = mm.group(2).strip()
+                        if sanitize:
+                            module_path = sanitize_text(module_path)
+                        break
                 global_events.append(
                     {
                         "timestamp": rec.ts,
                         "code": m.group(1).lower(),
                         "rip": event_rip,
                         "method": method,
+                        "module_base": module_base,
+                        "module_path": module_path,
                     }
                 )
+
+            if rec.level in ("error", "warning", "warn"):
+                _record_event(msg, rec.level, rec.ts, event_groups, sanitize)
+            _record_environment(msg, env_state, plugins, os_parts, sanitize)
 
     result.invoke_error_methods = dict(
         sorted(invoke_error_methods.items(), key=lambda kv: (-kv[1], kv[0]))
@@ -497,10 +740,53 @@ def analyze_bytes(
     ]
     result.global_exceptions = [
         GlobalException(
-            timestamp=e["timestamp"], code=e["code"], rip=e["rip"], method=e["method"]
+            timestamp=e["timestamp"],
+            code=e["code"],
+            rip=e["rip"],
+            method=e["method"],
+            module_base=e["module_base"],
+            module_path=e["module_path"],
         )
         for e in sorted(global_events, key=lambda e: e["timestamp"] or "")
     ]
+
+    built_events = [
+        LogEventGroup(
+            component=state["component"],
+            signature=state["signature"],
+            level=state["level"],
+            count=state["count"],
+            example=state["example"],
+            first_seen=state["first"],
+            last_seen=state["last"],
+            is_noise=state["is_noise"],
+        )
+        for state in event_groups.values()
+    ]
+    built_events.sort(
+        key=lambda g: (g.is_noise, -g.count, g.component.lower(), g.signature)
+    )
+    result.event_groups = built_events
+    os_version = ""
+    if os_parts.get("major") and os_parts.get("build"):
+        os_version = f"{os_parts['major']}.{os_parts.get('minor', '0')}.{os_parts['build']}"
+    elif os_parts.get("major"):
+        os_version = os_parts["major"]
+    result.environment = EnvironmentInfo(
+        commit=env_state.get("commit", ""),
+        tag=env_state.get("tag", ""),
+        branch=env_state.get("branch", ""),
+        build_date=env_state.get("build_date", ""),
+        build_time=env_state.get("build_time", ""),
+        commits_past_tag=env_state.get("commits_past_tag", ""),
+        game=env_state.get("game", ""),
+        game_module_base=env_state.get("game_module_base", ""),
+        game_module_size=env_state.get("game_module_size", ""),
+        game_path=env_state.get("game_path", ""),
+        tdb_version=env_state.get("tdb_version", ""),
+        os_version=os_version,
+        plugins=list(plugins.values()),
+    )
 
     built_suites: list[TestSuiteResult] = []
     for suite, state in rftest_suites.items():
@@ -544,6 +830,7 @@ def analyze_bytes(
     result.test_suites = built_suites
 
     # Signals that help humans read the report.
+    actionable_events = [g for g in result.event_groups if not g.is_noise]
     if result.call_stack_total == 0 and result.invoke_errors == 0:
         if result.test_suites:
             totals = test_totals(result.test_suites)
@@ -552,6 +839,13 @@ def analyze_bytes(
                 f"rftest suite results are present ({len(result.test_suites)} suite(s): "
                 f"{totals['passed']:,} passed, {totals['failed']:,} failed, "
                 f"{totals['skipped']:,} skipped, {totals['pending']:,} pending unresolved)."
+            )
+        elif actionable_events:
+            event_lines = sum(g.count for g in actionable_events)
+            warnings.append(
+                "No Call stack dumps or invoke errors were found in this log, but "
+                f"{len(actionable_events):,} error/warning group(s) "
+                f"({event_lines:,} line(s)) are listed in the error digest."
             )
         else:
             warnings.append("No Call stack dumps or invoke errors were found in this log.")
@@ -610,12 +904,64 @@ def analyze_bytes(
     return result
 
 
-def analyze_file(path: str, sanitize: bool = True) -> AnalysisResult:
+def enrich_analysis(
+    result: AnalysisResult,
+    sanitize: bool = True,
+    dump_path: Optional[str] = None,
+    metrics_paths: Optional[list[str]] = None,
+) -> AnalysisResult:
+    """Attach an optional crash dump and sidecar metrics to an analysis."""
+    if dump_path:
+        dump = parse_minidump_file(dump_path, sanitize=sanitize)
+        result.crash_dump = dump
+        correlate_log_and_dump(result, dump)
+    for metrics_path in metrics_paths or []:
+        result.sidecar.append(load_sidecar(metrics_path, sanitize=sanitize))
+    return result
+
+
+def analyze_file(
+    path: str,
+    sanitize: bool = True,
+    dump_path: Optional[str] = None,
+    metrics_paths: Optional[list[str]] = None,
+) -> AnalysisResult:
     with io.open(path, "rb") as f:
         data = f.read()
-    return analyze_bytes(
+    result = analyze_bytes(
         data,
         source_name=os.path.basename(path),
         source_path=os.path.abspath(path),
         sanitize=sanitize,
     )
+    return enrich_analysis(
+        result, sanitize=sanitize, dump_path=dump_path, metrics_paths=metrics_paths
+    )
+
+
+def analyze_dump_only(
+    dump_path: str,
+    sanitize: bool = True,
+    metrics_paths: Optional[list[str]] = None,
+) -> AnalysisResult:
+    """Analyze a crash dump without a log."""
+    dump = parse_minidump_file(
+        dump_path, sanitize=sanitize, source_name=os.path.basename(dump_path)
+    )
+    abs_path = os.path.abspath(dump_path)
+    meta = LogMeta(
+        source_path=sanitize_text(abs_path) if sanitize else abs_path,
+        source_name=os.path.basename(dump_path),
+        sha256=dump.sha256,
+        size_bytes=dump.size_bytes,
+        total_lines=0,
+        non_empty_lines=0,
+        reframework_lines=0,
+    )
+    result = AnalysisResult(meta=meta, crash_dump=dump)
+    result.warnings.append(
+        "No log was supplied; this report covers the crash dump only."
+    )
+    for metrics_path in metrics_paths or []:
+        result.sidecar.append(load_sidecar(metrics_path, sanitize=sanitize))
+    return result

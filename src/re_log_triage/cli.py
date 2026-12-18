@@ -11,8 +11,9 @@ from typing import Optional
 
 from . import __version__
 from .compare import compare_analyses
+from .minidump import MinidumpError
 from .models import AnalysisResult, ComparisonResult
-from .parser import analyze_file
+from .parser import analyze_dump_only, analyze_file
 from .render_html import render_analysis_html, render_comparison_html
 from .render_markdown import (
     render_analysis_markdown,
@@ -43,10 +44,10 @@ def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="re-log-triage",
         description=(
-            "Offline triage for REFramework logs: classify Call stack dumps by RIP and "
-            "TDB method, track [rftest] suite results and per-test changes, count "
-            "suppressed repeats and managed exceptions, and produce Markdown / "
-            "single-file HTML reports."
+            "Offline triage for REFramework logs: environment and plugin fingerprint, "
+            "Call stack dump groups, error/warning digest, [rftest] suite results, "
+            "crash dump correlation, sidecar metrics, and before/after comparison "
+            "in Markdown, single-file HTML, JSON or a plain-text evidence card."
         ),
     )
     parser.add_argument(
@@ -69,8 +70,23 @@ def _build_parser() -> argparse.ArgumentParser:
             help="do not replace user names in paths (use for private reports only)",
         )
 
-    p_analyze = sub.add_parser("analyze", help="analyze one REFramework log")
-    p_analyze.add_argument("log", help="path to re2_framework_log.txt (or similar)")
+    p_analyze = sub.add_parser(
+        "analyze", help="analyze one REFramework log (or a crash dump with --dump)"
+    )
+    p_analyze.add_argument(
+        "log", nargs="?", help="path to re2_framework_log.txt (or similar)"
+    )
+    p_analyze.add_argument(
+        "--dump",
+        metavar="PATH",
+        help="reframework_crash.dmp to correlate with the log (or to analyze alone)",
+    )
+    p_analyze.add_argument(
+        "--metrics",
+        action="append",
+        metavar="PATH",
+        help="JSON written by a probe/test script to include as sidecar metrics (repeatable)",
+    )
     add_common(p_analyze)
 
     p_compare = sub.add_parser(
@@ -78,14 +94,26 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     p_compare.add_argument("before", help="log from before the change")
     p_compare.add_argument("after", help="log from after the change")
+    p_compare.add_argument(
+        "--before-metrics",
+        action="append",
+        metavar="PATH",
+        help="JSON sidecar metrics for the before log (repeatable)",
+    )
+    p_compare.add_argument(
+        "--after-metrics",
+        action="append",
+        metavar="PATH",
+        help="JSON sidecar metrics for the after log (repeatable)",
+    )
     add_common(p_compare)
 
     return parser
 
 
-def _check_file(parser: argparse.ArgumentParser, path: str) -> None:
+def _check_file(parser: argparse.ArgumentParser, path: str, label: str = "file") -> None:
     if not os.path.isfile(path):
-        parser.error(f"log file not found: {path}")
+        parser.error(f"{label} not found: {path}")
 
 
 def _emit_analysis(args: argparse.Namespace, result: AnalysisResult) -> int:
@@ -144,21 +172,47 @@ def main(argv: Optional[list[str]] = None) -> int:
     sanitize = not getattr(args, "no_sanitize", False)
 
     if args.command == "analyze":
-        _check_file(parser, args.log)
+        metrics = args.metrics or []
+        if not args.log and not args.dump:
+            parser.error("provide a log path, or --dump to analyze a crash dump")
+        for path in metrics:
+            _check_file(parser, path, "metrics file")
+        if args.log:
+            _check_file(parser, args.log, "log file")
+        if args.dump:
+            _check_file(parser, args.dump, "crash dump")
         try:
-            result = analyze_file(args.log, sanitize=sanitize)
-        except OSError as exc:
-            parser.error(f"cannot read {args.log}: {exc}")
+            if args.log:
+                result = analyze_file(
+                    args.log,
+                    sanitize=sanitize,
+                    dump_path=args.dump,
+                    metrics_paths=metrics,
+                )
+            else:
+                result = analyze_dump_only(
+                    args.dump, sanitize=sanitize, metrics_paths=metrics
+                )
+        except (OSError, MinidumpError, ValueError) as exc:
+            parser.error(str(exc))
         return _emit_analysis(args, result)
 
     if args.command == "compare":
-        _check_file(parser, args.before)
-        _check_file(parser, args.after)
+        _check_file(parser, args.before, "before log")
+        _check_file(parser, args.after, "after log")
+        before_metrics = args.before_metrics or []
+        after_metrics = args.after_metrics or []
+        for path in before_metrics + after_metrics:
+            _check_file(parser, path, "metrics file")
         try:
-            before = analyze_file(args.before, sanitize=sanitize)
-            after = analyze_file(args.after, sanitize=sanitize)
-        except OSError as exc:
-            parser.error(f"cannot read log: {exc}")
+            before = analyze_file(
+                args.before, sanitize=sanitize, metrics_paths=before_metrics
+            )
+            after = analyze_file(
+                args.after, sanitize=sanitize, metrics_paths=after_metrics
+            )
+        except (OSError, MinidumpError, ValueError) as exc:
+            parser.error(str(exc))
         cmp = compare_analyses(before, after)
         return _emit_comparison(args, cmp)
 

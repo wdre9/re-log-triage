@@ -61,6 +61,114 @@ class GlobalException:
     code: str
     rip: str
     method: str
+    module_base: str = ""
+    module_path: str = ""
+
+
+@dataclass
+class PluginInfo:
+    name: str
+    path: str = ""
+    status: str = "present"  # loaded, skipped or present (only referenced)
+    detail: str = ""
+    required_version: str = ""
+
+
+@dataclass
+class EnvironmentInfo:
+    commit: str = ""
+    tag: str = ""
+    branch: str = ""
+    build_date: str = ""
+    build_time: str = ""
+    commits_past_tag: str = ""
+    game: str = ""
+    game_module_base: str = ""
+    game_module_size: str = ""
+    game_path: str = ""
+    tdb_version: str = ""
+    os_version: str = ""
+    plugins: list[PluginInfo] = field(default_factory=list)
+
+    def has_data(self) -> bool:
+        return any(
+            [
+                self.commit,
+                self.tag,
+                self.branch,
+                self.build_date,
+                self.game,
+                self.game_path,
+                self.game_module_base,
+                self.tdb_version,
+                self.os_version,
+                self.plugins,
+            ]
+        )
+
+
+@dataclass
+class LogEventGroup:
+    component: str
+    signature: str
+    level: str
+    count: int
+    example: str
+    first_seen: Optional[str] = None
+    last_seen: Optional[str] = None
+    is_noise: bool = False
+
+
+@dataclass
+class SidecarMetrics:
+    """Scalar values flattened from a JSON file written by a test/probe script."""
+
+    source: str
+    values: dict[str, Any] = field(default_factory=dict)
+    truncated: bool = False
+    skipped: int = 0
+
+
+DUMP_CATEGORY_LABELS = {
+    "game_exe": "game executable",
+    "game_dir": "DLL in the game folder",
+    "reframework": "REFramework core (dinput8.dll)",
+    "plugin": "REFramework plugin",
+    "system": "Windows system DLL",
+    "other": "third-party / outside the game folder",
+    "unmapped": "not inside any loaded module",
+}
+
+
+@dataclass
+class DumpModule:
+    name: str
+    path: str
+    base: str
+    size: int
+    category: str
+
+
+@dataclass
+class CrashDumpInfo:
+    source_name: str
+    sha256: str
+    size_bytes: int
+    exception_code: str = ""
+    exception_address: str = ""
+    exception_thread_id: Optional[int] = None
+    faulting_module: str = ""
+    faulting_module_path: str = ""
+    faulting_module_base: str = ""
+    faulting_module_offset: str = ""
+    faulting_category: str = ""
+    module_count: int = 0
+    processor_arch: str = ""
+    os_version: str = ""
+    non_system_modules: list[DumpModule] = field(default_factory=list)
+    plugins: list[str] = field(default_factory=list)
+    log_match: str = "not-checked"  # match, mismatch, no-log-exception, no-dump-exception
+    log_note: str = ""
 
 
 @dataclass
@@ -121,6 +229,10 @@ class AnalysisResult:
     global_exceptions: list[GlobalException] = field(default_factory=list)
     scripts: list[ScriptRun] = field(default_factory=list)
     test_suites: list[TestSuiteResult] = field(default_factory=list)
+    environment: EnvironmentInfo = field(default_factory=EnvironmentInfo)
+    event_groups: list[LogEventGroup] = field(default_factory=list)
+    sidecar: list[SidecarMetrics] = field(default_factory=list)
+    crash_dump: Optional[CrashDumpInfo] = None
     warnings: list[str] = field(default_factory=list)
     avg_invoke_block_lines: Optional[float] = None
     median_invoke_block_lines: Optional[float] = None
@@ -172,6 +284,7 @@ class ComparisonResult:
     new_groups: list[GroupDelta] = field(default_factory=list)
     removed_groups: list[GroupDelta] = field(default_factory=list)
     test_changes: list[TestCaseDelta] = field(default_factory=list)
+    sidecar_deltas: list[MetricRow] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -182,4 +295,5 @@ class ComparisonResult:
             "new_groups": [asdict(g) for g in self.new_groups],
             "removed_groups": [asdict(g) for g in self.removed_groups],
             "test_changes": [asdict(c) for c in self.test_changes],
+            "sidecar_deltas": [asdict(m) for m in self.sidecar_deltas],
         }

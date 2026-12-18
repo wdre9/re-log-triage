@@ -1,0 +1,42 @@
+[2026-12-18 10:00:00.000] [REFramework] [info] Previous log preserved as C:\Users\alice\Games\TestGame\re2_framework_log.prev.txt
+[2026-12-18 10:00:00.001] [REFramework] [info] REFramework entry
+[2026-12-18 10:00:00.001] [REFramework] [info] Commit hash: abcdef1234567890abcdef1234567890abcdef12
+[2026-12-18 10:00:00.001] [REFramework] [info] Tag: v1.2.3
+[2026-12-18 10:00:00.001] [REFramework] [info] Commits past tag: 4
+[2026-12-18 10:00:00.001] [REFramework] [info] Branch: master
+[2026-12-18 10:00:00.001] [REFramework] [info] Build date: 18.12.2026
+[2026-12-18 10:00:00.001] [REFramework] [info] Build time: 09:30
+[2026-12-18 10:00:00.001] [REFramework] [info] Game name: re4
+[2026-12-18 10:00:00.001] [REFramework] [info] Game Module Addr: 7ff7667b0000
+[2026-12-18 10:00:00.001] [REFramework] [info] Game Module Size: e405000
+[2026-12-18 10:00:00.001] [REFramework] [info] Current game path: C:\Users\alice\Games\TestGame
+[2026-12-18 10:00:00.100] [REFramework] [info] Major Version: 10
+[2026-12-18 10:00:00.100] [REFramework] [info] Minor Version: 0
+[2026-12-18 10:00:00.100] [REFramework] [info] Build Number: 22631
+[2026-12-18 10:00:01.000] [REFramework] [info] [VM::update_pointers] TDB Version: 71
+[2026-12-18 10:00:02.000] [REFramework] [info] [PluginLoader] Loaded C:\Users\alice\Games\TestGame\reframework\plugins\good.dll
+[2026-12-18 10:00:02.010] [REFramework] [error] [PluginLoader] Skipping C:\Users\alice\Games\TestGame\reframework\plugins\bad.dll: Access is denied.
+[2026-12-18 10:00:02.020] [REFramework] [info] [PluginLoader] good requires version 1.4.0
+[2026-12-18 10:00:02.030] [REFramework] [info] [PluginLoader] Initializing good...
+[2026-12-18 10:00:03.000] [REFramework] [info] [ScriptState] Running script C:\Users\alice\Games\TestGame\reframework\autorun\probe.lua
+[2026-12-18 10:00:04.000] [REFramework] [error] [Scan.cpp:3101] Failed to find function start for 0x7ff657655c19, cannot resolve instruction
+[2026-12-18 10:00:04.100] [REFramework] [error] [Scan.cpp:3101] Failed to find function start for 0x7ff657655d20, cannot resolve instruction
+[2026-12-18 10:00:04.200] [REFramework] [error] [JSON] Failed to load file EnemyResistanceOverhaul\ch230004.json: parse error at line 1, column 1
+[2026-12-18 10:00:04.300] [REFramework] [error] [JSON] Failed to load file EnemyResistanceOverhaul\ch399991.json: parse error at line 1, column 1
+[2026-12-18 10:00:04.400] [REFramework] [warning] [MyMod] optional config missing
+[2026-12-18 10:00:04.500] [REFramework] [error] [IntegrityCheckBypass]: Could not find sussy_constant usage!
+[2026-12-18 10:00:04.600] [REFramework] [error] [IntegrityCheckBypass]: Could not find sussy_result_2!
+[2026-12-18 10:00:04.700] [REFramework] [error] [IntegrityCheckBypass]: Could not find sussy_result_3!
+[2026-12-18 10:00:04.800] [REFramework] [error] [IntegrityCheckBypass]: Could not find stack destroyer!
+[2026-12-18 10:00:05.000] [REFramework] [info] [rftest] api: PASS log functions accept strings -- 3 rows
+[2026-12-18 10:00:05.100] [REFramework] [info] [rftest] api: DONE pass=1 fail=0 skip=0 (results written)
+[2026-12-18 10:00:10.000] [REFramework] [error] Exception occurred: c0000005
+[2026-12-18 10:00:10.000] [REFramework] [error] RIP (exception record): 7ff100001234
+[2026-12-18 10:00:10.000] [REFramework] [error] RIP: 7ff100001234
+[2026-12-18 10:00:10.000] [REFramework] [error] RSP: 2efc3fdd08
+[2026-12-18 10:00:10.000] [REFramework] [error] Call stack:
+ my_mod!boom [TDB: Foo.bar]
+   C:\Users\alice\Games\TestGame\reframework\plugins\my_mod.dll + 0x1234
+
+[2026-12-18 10:00:10.050] [REFramework] [error] Attempting to write dump to C:\Users\alice\Games\TestGame\reframework_crash.dmp
+[2026-12-18 10:00:10.100] [REFramework] [error] Module: 7ff100000000 C:\Users\alice\Games\TestGame\reframework\plugins\my_mod.dll

@@ -2,6 +2,14 @@
 
 This file records what was deliberately left for later. Nothing here is promised for a specific release; items move into code only when a real triage task needs them.
 
+## Done in v0.4.0
+
+- Environment and plugin fingerprint: startup header (`Commit hash`, `Tag`, `Branch`, `Build date/time`, `Game name`, module base/size, game path, `TDB Version`, Windows version) and a plugin table (`loaded` / `skipped` / `present`, skip reason, required version, path).
+- Error and warning digest: non-dump, non-test error/warning lines grouped by component tag and normalised signature, with counts, first/last timestamps, examples, and explicit known-noise rules for the RE4 `IntegrityCheckBypass` fallback messages; global exceptions now record the `Module:` line too.
+- Crash dump support: pure-standard-library `MiniDumpNormal` parser (`minidump.py`) for exception record, module list and system info; faulting module + offset + category, non-system modules and plugins loaded at crash, log cross-check against the last `Exception occurred:` block, plugin-fault signal, and dump-only analysis (`analyze --dump ...` without a log).
+- Sidecar metrics: `--metrics` for `analyze`, `--before-metrics` / `--after-metrics` for `compare`; JSON scalar flattening with leaf/depth/list caps and numeric deltas in all outputs.
+- Fixtures and tests: `env_and_signals.log`, `sample_crash.dmp`, `sample_metrics.json`, `sample_metrics_after.json`, `tests/test_enrich.py`; verified on real logs (DD2 reporter, RE4 master log, 11 rftest runs) and the real 2.1 MB `reframework_crash.dmp` (174 modules).
+
 ## Done in v0.3.0
 
 - `[rftest]` test-suite results: parse Lua and plugin suite lines (`[rftest] api: ...`, `[Plugin] [rftest] csharp: ...`), keep the last outcome per test name, track `pending:` entries until a later `PASS` (pending resolved), check final states against the last `DONE` snapshot, and render a Test suites section in Markdown/HTML plus lines in the plain-text summary.
@@ -19,15 +27,19 @@ This file records what was deliberately left for later. Nothing here is promised
 
 ## Todo (deferred)
 
-### 1. Optional sidecar metrics from test scripts
+### 1. Bundle / directory mode
 
-During the RE4 CJK glyph test, timings such as `phase_draw` averages and the frames above 2.5 ms came from a script-written `cjk_test_result.json`, not from the REFramework log. A future `--metrics file.json` option could append a metrics section and compare metrics before/after. Deferred until a real task again produces a log plus a separate metrics JSON.
+One issue can have several files: `re2_framework_log.txt`, `re2_framework_log.prev.txt`, `reframework_crash.dmp`, `re2_fw_config.txt`, `reframework_revision.txt`, plugin/script listings and probe JSON. Today each option is passed by hand (`--dump`, `--metrics`). A `bundle <dir>` command could auto-discover these, pair the current log with the dump and sidecar JSON, and emit one issue-ready report (plus a prev-log vs current-log comparison when both exist). Deferred until the manual flags become the bottleneck.
 
-### 2. Multi-log bundle
+### 2. Optional external stack walking / symbolication
 
-One issue can have several logs (before, after, CJK test, smoke run). Today each needs its own `analyze` or `compare` invocation. A directory-level command could produce one combined report. Deferred until this happens often enough to be worth the extra interface.
+The built-in dump reader stops at module + offset. If `minidump-stackwalk` (rust-minidump) or `cdb.exe` is installed, an optional path could shell out for a real stack walk of the crashing thread; the core stays standard-library only. Deferred until module + offset proves insufficient for a real triage.
 
-### 3. Human-friendly frontend
+### 3. GitHub issue attachments / duplicate signature search
+
+A separate online subcommand could fetch `re2_framework_log.txt` / `reframework_crash.dmp` attachments from an issue and search existing issues by crash signature (game, TDB version, exception code, faulting module + offset, top fault group). Keep it out of the offline core and deferred until external users or a batch triage need it.
+
+### 4. Human-friendly frontend
 
 Decision trigger: if after continued use the CLI is mainly driven by scripts/agents and there are still no external CLI users, add a local frontend for humans instead of more CLI flags.
 

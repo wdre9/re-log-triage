@@ -110,7 +110,9 @@
       "timestamp": "2026-01-02 10:00:20.000",
       "code": "c0000005",
       "rip": "deadbeef",
-      "method": "Crash.method"
+      "method": "Crash.method",
+      "module_base": "7ff00000",
+      "module_path": "C:\\Users\\<USER>\\Games\\RE4\\DD2.exe"
     }
   ],
   "scripts": [
@@ -122,6 +124,24 @@
     }
   ],
   "test_suites": [],
+  "environment": {
+    "commit": "",
+    "tag": "",
+    "branch": "",
+    "build_date": "",
+    "build_time": "",
+    "commits_past_tag": "",
+    "game": "",
+    "game_module_base": "",
+    "game_module_size": "",
+    "game_path": "",
+    "tdb_version": "",
+    "os_version": "",
+    "plugins": []
+  },
+  "event_groups": [],
+  "sidecar": [],
+  "crash_dump": null,
   "warnings": [
     "[info] lines stop at 2026-01-02 10:00:04.000, 26.5s before the end of the log (2026-01-02 10:00:30.500). Info-level messages after that point may be missing because of the configured log level."
   ],

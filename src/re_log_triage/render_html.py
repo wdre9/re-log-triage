@@ -8,9 +8,24 @@ from typing import Optional
 
 from . import __version__
 from .compare import TEST_CHANGE_LABELS, TEST_CHANGE_ORDER
-from .models import AnalysisResult, ComparisonResult, FaultGroup, test_totals
+from .models import (
+    DUMP_CATEGORY_LABELS,
+    AnalysisResult,
+    ComparisonResult,
+    CrashDumpInfo,
+    FaultGroup,
+    test_totals,
+)
 from .parser import KIND_LABELS, format_hex
-from .render_markdown import BLOCK_SIZE_DEFINITION, clip_detail, fmt_duration
+from .render_markdown import (
+    BLOCK_SIZE_DEFINITION,
+    clip_detail,
+    env_game_text,
+    env_ref_text,
+    fmt_duration,
+    fmt_scalar,
+    plugins_text,
+)
 
 CSS = """
 :root{--bg:#f6f7f9;--card:#fff;--ink:#17202a;--muted:#5b6775;--line:#dfe4ea;--accent:#1f6feb;--accent-soft:#e8f0ff;--red:#b42318;--red-soft:#fef0ee;--amber:#8a5a00;--amber-soft:#fff6df;--green:#176b3a;--green-soft:#eaf7ef;--code:#f2f4f7;--radius:12px}
@@ -183,6 +198,183 @@ def _fault_table(result: AnalysisResult) -> str:
     )
 
 
+def _dump_category(category: str) -> str:
+    return DUMP_CATEGORY_LABELS.get(category, category or "unknown")
+
+
+def _environment_html(result: AnalysisResult) -> str:
+    env = result.environment
+    meta = [f"<div><b>REFramework</b> · {esc(env_ref_text(env))}</div>"]
+    game_bits = []
+    if env.game:
+        game_bits.append(code(env.game))
+    if env.game_module_base:
+        game_bits.append("module base " + code(env.game_module_base))
+    if env.game_module_size:
+        game_bits.append("size " + code(env.game_module_size))
+    if game_bits:
+        meta.append("<div><b>Game</b> · " + ", ".join(game_bits) + "</div>")
+    if env.game_path:
+        meta.append(f"<div><b>Game path</b> · {code(env.game_path)}</div>")
+    if env.tdb_version:
+        meta.append(f"<div><b>TDB version</b> · {code(env.tdb_version)}</div>")
+    if env.os_version:
+        meta.append(f"<div><b>OS</b> · Windows {code(env.os_version)}</div>")
+    meta.append(f"<div><b>Plugins</b> · {esc(plugins_text(env))}</div>")
+    if result.scripts:
+        meta.append(
+            f"<div><b>Scripts</b> · {len(result.scripts):,} path(s) seen (see Scripts observed)</div>"
+        )
+    parts = [
+        "<h2>Environment</h2>",
+        '<div class="panel"><div class="meta">' + "".join(meta) + "</div></div>",
+    ]
+    if env.plugins:
+        parts.append(
+            '<div class="table-wrap"><table><thead><tr><th>Plugin</th><th>Status</th>'
+            "<th>Required version</th><th>Detail</th></tr></thead><tbody>"
+        )
+        for p in env.plugins:
+            detail = p.detail or (p.path if p.status == "skipped" else "")
+            version = code(p.required_version) if p.required_version else "—"
+            parts.append(
+                f"<tr><td>{code(p.name)}</td><td>{esc(p.status)}</td>"
+                f"<td>{version}</td><td>{code(detail) if detail else '—'}</td></tr>"
+            )
+        parts.append("</tbody></table></div>")
+    return "\n".join(parts)
+
+
+def _crash_dump_html(dump: CrashDumpInfo) -> str:
+    meta = [
+        f"<div><b>File</b> · {code(dump.source_name)} ({dump.size_bytes:,} bytes)</div>",
+        f"<div><b>SHA-256</b> · {code(dump.sha256)}</div>",
+    ]
+    bits = []
+    if dump.processor_arch:
+        bits.append(esc(dump.processor_arch))
+    if dump.os_version:
+        bits.append("Windows " + esc(dump.os_version))
+    bits.append(f"{dump.module_count:,} module(s)")
+    meta.append("<div><b>Dump</b> · " + ", ".join(bits) + "</div>")
+    if dump.exception_address:
+        exc = f"{code('0x' + dump.exception_code)} at {code('0x' + dump.exception_address)}"
+        if dump.exception_thread_id is not None:
+            exc += f" (thread {dump.exception_thread_id})"
+        meta.append(f"<div><b>Exception</b> · {exc}</div>")
+        if dump.faulting_module:
+            meta.append(
+                f"<div><b>Faulting module</b> · {code(dump.faulting_module)} + "
+                f"{code(dump.faulting_module_offset)} — {esc(_dump_category(dump.faulting_category))}</div>"
+                f"<div><b>Faulting path</b> · {code(dump.faulting_module_path)}</div>"
+            )
+        elif dump.faulting_category == "unmapped":
+            meta.append(
+                "<div><b>Faulting module</b> · address is not inside any loaded module "
+                "(bad pointer, JIT code or unmapped memory)</div>"
+            )
+    else:
+        meta.append("<div><b>Exception</b> · the dump has no exception stream</div>")
+    if dump.log_note:
+        meta.append(f"<div><b>Log cross-check</b> · {esc(dump.log_note)}</div>")
+    if dump.plugins:
+        meta.append(
+            "<div><b>Plugins loaded at crash</b> · "
+            + ", ".join(code(name) for name in dump.plugins)
+            + "</div>"
+        )
+    parts = [
+        "<h2>Crash dump</h2>",
+        '<div class="panel"><div class="meta">' + "".join(meta) + "</div></div>",
+    ]
+    if dump.non_system_modules:
+        parts.append(
+            f'<p class="small">Non-system modules loaded at crash '
+            f"({len(dump.non_system_modules):,}):</p>"
+            '<div class="table-wrap"><table><thead><tr><th>Module</th><th>Category</th>'
+            '<th>Base</th><th class="num">Size</th><th>Path</th></tr></thead><tbody>'
+        )
+        for m in dump.non_system_modules[:40]:
+            parts.append(
+                f"<tr><td>{code(m.name)}</td><td>{esc(_dump_category(m.category))}</td>"
+                f"<td>{code(m.base)}</td><td class=\"num\">{m.size:,}</td>"
+                f"<td>{code(m.path)}</td></tr>"
+            )
+        if len(dump.non_system_modules) > 40:
+            parts.append(
+                f'<tr><td colspan="5">… {len(dump.non_system_modules) - 40:,} more in the JSON output</td></tr>'
+            )
+        parts.append("</tbody></table></div>")
+    return "\n".join(parts)
+
+
+def _event_digest_html(result: AnalysisResult) -> str:
+    actionable = [g for g in result.event_groups if not g.is_noise]
+    noise = [g for g in result.event_groups if g.is_noise]
+    parts = [
+        "<h2>Error and warning digest</h2>",
+        '<div class="panel">'
+        f"{len(actionable):,} actionable group(s) ({sum(g.count for g in actionable):,} line(s)) · "
+        f"{len(noise):,} known-noise group(s) ({sum(g.count for g in noise):,} line(s))"
+        '<div class="small">Errors and warnings outside register dumps, invoke errors, managed '
+        "exceptions and test results, grouped by component and message pattern "
+        "(addresses are replaced with 0xADDR and numbers with N).</div></div>",
+    ]
+    if actionable:
+        parts.append(
+            '<div class="table-wrap"><table><thead><tr><th class="num">Lines</th><th>Level</th>'
+            "<th>Component</th><th>Example</th><th>Last seen</th></tr></thead><tbody>"
+        )
+        for g in actionable[:30]:
+            parts.append(
+                f'<tr><td class="num">{g.count:,}</td><td>{esc(g.level)}</td>'
+                f"<td>{code(g.component)}</td><td>{code(clip_detail(g.example, 220))}</td>"
+                f"<td>{esc(g.last_seen or 'unknown')}</td></tr>"
+            )
+        if len(actionable) > 30:
+            parts.append(
+                f'<tr><td colspan="5">… {len(actionable) - 30:,} more group(s) in the JSON output</td></tr>'
+            )
+        parts.append("</tbody></table></div>")
+    else:
+        parts.append('<div class="panel">No actionable error or warning lines were found.</div>')
+    if noise:
+        parts.append(
+            f'<div class="panel"><b>Known noise ({len(noise):,} group(s), '
+            f"{sum(g.count for g in noise):,} line(s))</b><ul>"
+        )
+        for g in noise:
+            parts.append(
+                f"<li>{code(g.component)}: {code(g.signature)} × {g.count:,} ({esc(g.level)})</li>"
+            )
+        parts.append("</ul></div>")
+    return "\n".join(parts)
+
+
+def _sidecar_html(result: AnalysisResult) -> str:
+    parts = ["<h2>Sidecar metrics</h2>"]
+    for sm in result.sidecar:
+        parts.append(f"<h3>{code(sm.source)}</h3>")
+        if sm.values:
+            parts.append(
+                '<div class="table-wrap"><table><thead><tr><th>Key</th><th>Value</th>'
+                "</tr></thead><tbody>"
+            )
+            for key, value in sm.values.items():
+                parts.append(f"<tr><td>{code(key)}</td><td>{esc(fmt_scalar(value))}</td></tr>")
+            parts.append("</tbody></table></div>")
+        else:
+            parts.append('<div class="panel">No scalar values were found in this file.</div>')
+        notes = []
+        if sm.truncated:
+            notes.append("truncated to the first scalar entries")
+        if sm.skipped:
+            notes.append(f"{sm.skipped:,} large/unflattenable item(s) skipped")
+        if notes:
+            parts.append(f'<p class="small">Note: {esc("; ".join(notes))}.</p>')
+    return "\n".join(parts)
+
+
 def _suite_counts_text(suite) -> str:
     text = (
         f"{suite.passed} passed, {suite.failed} failed, "
@@ -237,11 +429,17 @@ def render_analysis_html(result: AnalysisResult) -> str:
     meta_items.append(f"<div><b>SHA-256</b> · {code(m.sha256)}</div>")
     parts.append('<div class="panel"><div class="meta">' + "".join(meta_items) + "</div></div>")
 
+    if result.environment.has_data():
+        parts.append(_environment_html(result))
+
     if result.warnings:
         parts.append('<div class="panel signals"><b>Signals</b><ul>')
         for w in result.warnings:
             parts.append(f"<li>{esc(w)}</li>")
         parts.append("</ul></div>")
+
+    if result.crash_dump:
+        parts.append(_crash_dump_html(result.crash_dump))
 
     if result.test_suites:
         totals = test_totals(result.test_suites)
@@ -306,6 +504,12 @@ def render_analysis_html(result: AnalysisResult) -> str:
             if len(items) > 50:
                 parts.append(f"<li>… {len(items) - 50:,} more in the JSON output</li>")
             parts.append("</ul></div>")
+
+    if result.event_groups:
+        parts.append(_event_digest_html(result))
+
+    if result.sidecar:
+        parts.append(_sidecar_html(result))
 
     parts.append("<h2>Fault groups</h2>")
     if result.fault_groups:
@@ -398,12 +602,17 @@ def render_comparison_html(cmp: ComparisonResult) -> str:
     parts.append("<h1>REFramework Log Comparison</h1>")
     parts.append('<div class="two">')
     for label, res in (("Before", b), ("After", a)):
+        env_line = ""
+        if res.environment.has_data():
+            env = res.environment
+            env_bits = [x for x in (env_ref_text(env), env_game_text(env)) if x]
+            env_line = f'<div class="small">{esc("; ".join(env_bits))}</div>'
         parts.append(
             '<div class="panel"><div class="small">' + esc(label) + "</div>"
             f"<h3>{code(res.meta.source_name)}</h3>"
             f'<div class="small">{res.meta.total_lines:,} lines · '
             f"{esc(res.meta.first_timestamp or '?')} → {esc(res.meta.last_timestamp or '?')} · "
-            f"{esc(fmt_duration(res.meta.duration_seconds))}</div></div>"
+            f"{esc(fmt_duration(res.meta.duration_seconds))}</div>{env_line}</div>"
         )
     parts.append("</div>")
     parts.append("</header>")
@@ -418,6 +627,23 @@ def render_comparison_html(cmp: ComparisonResult) -> str:
             f'<td class="num">{_delta_html(row)}</td></tr>'
         )
     parts.append("</tbody></table></div>")
+
+    if cmp.sidecar_deltas:
+        parts.append("<h2>Sidecar metrics: before vs after</h2>")
+        parts.append(
+            '<div class="table-wrap"><table><thead><tr><th>Metric</th>'
+            '<th class="num">Before</th><th class="num">After</th><th class="num">Delta</th>'
+            "</tr></thead><tbody>"
+        )
+        for row in cmp.sidecar_deltas:
+            bv = "—" if row.before is None else fmt_scalar(row.before)
+            av = "—" if row.after is None else fmt_scalar(row.after)
+            parts.append(
+                f"<tr><td>{code(row.label)}</td>"
+                f'<td class="num">{esc(bv)}</td><td class="num">{esc(av)}</td>'
+                f'<td class="num">{_delta_html(row)}</td></tr>'
+            )
+        parts.append("</tbody></table></div>")
 
     if b.test_suites or a.test_suites:
         parts.append("<h2>Test results: before vs after</h2>")

@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
-from collections import OrderedDict
+from collections import Counter, OrderedDict
 
+from .sidecar import numeric_value
 from .models import (
     AnalysisResult,
     ComparisonResult,
@@ -66,6 +67,23 @@ def _test_case_map(result: AnalysisResult) -> OrderedDict:
         for case in suite.tests:
             cases[(case.suite, case.name)] = case
     return cases
+
+
+def _sidecar_numbers(result: AnalysisResult) -> OrderedDict:
+    rows: list[tuple[str, str, float]] = []
+    counts: Counter[str] = Counter()
+    for metrics in result.sidecar:
+        for key, value in metrics.values.items():
+            number = numeric_value(value)
+            if number is None:
+                continue
+            rows.append((metrics.source, key, number))
+            counts[key] += 1
+    numbers: OrderedDict = OrderedDict()
+    for source, key, number in rows:
+        out_key = f"{source}: {key}" if counts[key] > 1 else key
+        numbers[out_key] = number
+    return numbers
 
 
 def _pct(before: float, after: float) -> float | None:
@@ -214,6 +232,23 @@ def compare_analyses(before: AnalysisResult, after: AnalysisResult) -> Compariso
                 )
             )
 
+    sidecar_deltas: list[MetricRow] = []
+    before_numbers = _sidecar_numbers(before)
+    after_numbers = _sidecar_numbers(after)
+    if before_numbers or after_numbers:
+        keys = list(before_numbers.keys()) + [
+            k for k in after_numbers.keys() if k not in before_numbers
+        ]
+        for key in keys:
+            sidecar_deltas.append(
+                _row(
+                    f"sidecar:{key}",
+                    key,
+                    before_numbers.get(key),
+                    after_numbers.get(key),
+                )
+            )
+
     return ComparisonResult(
         before=before,
         after=after,
@@ -222,4 +257,5 @@ def compare_analyses(before: AnalysisResult, after: AnalysisResult) -> Compariso
         new_groups=new_groups,
         removed_groups=removed_groups,
         test_changes=test_changes,
+        sidecar_deltas=sidecar_deltas,
     )
