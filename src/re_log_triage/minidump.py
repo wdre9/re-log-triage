@@ -15,7 +15,7 @@ import re
 import struct
 from typing import Optional
 
-from .models import AnalysisResult, CrashDumpInfo, DumpModule
+from .models import AnalysisResult, CrashDumpInfo, DumpModule, StackCandidate
 from .sanitize import sanitize_text
 
 MDMP_SIGNATURE = 0x504D444D
@@ -50,6 +50,8 @@ EXCEPTION_CODE_LABELS = {
 }
 _ACCESS_OPERATIONS = {0: "read", 1: "write", 8: "execute"}
 _LOW_ADDRESS_THRESHOLD = 0x10000
+STACK_SCAN_BYTES = 0x2000  # 8 KiB above RSP
+STACK_SCAN_MAX_CANDIDATES = 48
 
 ARCH_LABELS = {0: "x86", 9: "x64", 12: "ARM64"}
 CATEGORY_ORDER = {
@@ -169,7 +171,8 @@ def parse_minidump_bytes(
             dump.exception_parameters = [f"0x{value:x}" for value in params]
             _apply_exception_kind(dump, dump.exception_code, params)
 
-    # Crashing-thread x64 context (registers), when the dump carries one.
+    # Crashing-thread x64 context (registers) and stack memory location.
+    crash_stack: Optional[tuple[int, int, int]] = None
     if STREAM_THREAD_LIST in streams and dump.exception_thread_id:
         rva, size = streams[STREAM_THREAD_LIST]
         if size >= 4:
@@ -183,9 +186,11 @@ def parse_minidump_bytes(
                 )
                 if thread_id != dump.exception_thread_id:
                     continue
-                _stack_start, _stack_size, _stack_rva, ctx_size, ctx_rva = (
+                stack_start, stack_size, stack_rva, ctx_size, ctx_rva = (
                     struct.unpack_from("<QIIII", data, off + 24)
                 )
+                if stack_start and stack_size and stack_rva:
+                    crash_stack = (stack_start, stack_size, stack_rva)
                 if (
                     ctx_rva
                     and ctx_size >= _X64_CONTEXT_MIN_SIZE
@@ -291,7 +296,74 @@ def parse_minidump_bytes(
                 f"exception address {dump.exception_address}; the registers may reflect "
                 "exception dispatching rather than the faulting instruction."
             )
+    if crash_stack is not None:
+        _scan_stack(data, dump, crash_stack, raw_modules, categories)
     return dump
+
+
+def _scan_stack(
+    data: bytes,
+    dump: CrashDumpInfo,
+    crash_stack: tuple[int, int, int],
+    raw_modules: list[tuple[int, int, str]],
+    categories: dict[int, str],
+) -> None:
+    """Scan stack words above RSP for values pointing inside a loaded module.
+
+    This is a heuristic candidate list (return addresses and stale pointers),
+    not a call stack: there is no frame-pointer chain or unwind information.
+    """
+    stack_start, stack_size, stack_rva = crash_stack
+    if stack_rva + stack_size > len(data):
+        size = max(0, len(data) - stack_rva)
+        if size < 8:
+            return
+        stack_size = size
+    rsp: Optional[int] = None
+    raw_rsp = dump.registers.get("rsp")
+    if raw_rsp:
+        try:
+            value = int(raw_rsp, 16)
+        except ValueError:
+            value = -1
+        if stack_start <= value < stack_start + stack_size:
+            rsp = value
+    scan_start = rsp if rsp is not None else stack_start
+    scan_end = min(stack_start + stack_size, scan_start + STACK_SCAN_BYTES)
+    first = stack_start + ((scan_start - stack_start + 7) // 8) * 8
+    seen: set[int] = set()
+    candidates: list[StackCandidate] = []
+    for addr in range(first, scan_end, 8):
+        (value,) = struct.unpack_from("<Q", data, stack_rva + (addr - stack_start))
+        if not value or value in seen:
+            continue
+        for base, image_size, full_path in raw_modules:
+            if base <= value < base + image_size:
+                offset = value - base
+                # Page-aligned offsets are usually base pointers or data, not return addresses.
+                if offset and offset % 0x1000:
+                    seen.add(value)
+                    candidates.append(
+                        StackCandidate(
+                            stack_offset=f"+0x{addr - scan_start:x}",
+                            value=f"0x{value:x}",
+                            module=_basename(full_path),
+                            module_offset=f"0x{offset:x}",
+                            category=categories.get(base, "other"),
+                        )
+                    )
+                break
+        if len(candidates) >= STACK_SCAN_MAX_CANDIDATES:
+            break
+    dump.stack_candidates = candidates
+    if candidates:
+        base_label = "RSP" if rsp is not None else "the stack start (RSP unavailable)"
+        dump.stack_scan_note = (
+            f"Scanned {scan_end - scan_start:,} byte(s) of the crashing thread's stack from "
+            f"{base_label} for 8-byte values pointing inside a loaded module (skipping "
+            "page-aligned offsets and duplicates). These are candidate return addresses or "
+            "pointers, not a call stack."
+        )
 
 
 def _apply_exception_kind(

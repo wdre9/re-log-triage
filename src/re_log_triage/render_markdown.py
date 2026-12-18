@@ -395,6 +395,23 @@ def _render_crash_dump_md(dump: CrashDumpInfo) -> list[str]:
                 )
             if len(sw.frames) > 16:
                 out.append(f"| … | | | {len(sw.frames) - 16} more frame(s) in the JSON output | |")
+    if dump.stack_candidates:
+        out.append("")
+        out.append(
+            f"**Stack scan candidates ({len(dump.stack_candidates)}):** {dump.stack_scan_note}"
+        )
+        out.append("")
+        out.append("| Stack offset | Value | Module | Module offset | Category |")
+        out.append("|---|---|---|---|---|")
+        for c in dump.stack_candidates[:16]:
+            out.append(
+                f"| {md_code(c.stack_offset)} | {md_code(c.value)} | {md_code(c.module)} | "
+                f"{md_code(c.module_offset)} | {_dump_category(c.category)} |"
+            )
+        if len(dump.stack_candidates) > 16:
+            out.append(
+                f"| … | | | {len(dump.stack_candidates) - 16} more candidate(s) in the JSON output | |"
+            )
     if dump.non_system_modules:
         out.append("")
         out.append(
@@ -917,6 +934,20 @@ def _render_crash_dump_summary(dump: CrashDumpInfo) -> list[str]:
             lines.append(f"    frame {frame.index}: {label}{mod} ({frame.trust or '?'})")
         if len(sw.frames) > 8:
             lines.append(f"    ... {len(sw.frames) - 8} more frame(s) in the full report")
+    if dump.stack_candidates:
+        lines.append(
+            f"  Stack scan: {len(dump.stack_candidates)} candidate(s) from stack memory "
+            f"({dump.stack_scan_note})"
+        )
+        for c in dump.stack_candidates[:6]:
+            lines.append(
+                f"    {c.stack_offset} from RSP: {c.module} + {c.module_offset} "
+                f"({_dump_category(c.category)})"
+            )
+        if len(dump.stack_candidates) > 6:
+            lines.append(
+                f"    ... {len(dump.stack_candidates) - 6} more candidate(s) in the full report"
+            )
     if dump.non_system_modules:
         grouped: dict[str, list[str]] = {}
         for module in dump.non_system_modules:

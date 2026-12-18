@@ -23,7 +23,17 @@ MODULE_BASE = 0x7FF100000000
 MODULE_SIZE = 0x10000
 
 
-def build_dump(code=0xC0000005, params=(0, 0, 0), address=RIP, registers=None, tid=4321):
+GAME_BASE = 0x7FF700000000
+
+
+def stack_blob(items, size=0x100):
+    buf = bytearray(size)
+    for offset, value in items:
+        struct.pack_into("<Q", buf, offset, value)
+    return bytes(buf)
+
+
+def build_dump(code=0xC0000005, params=(0, 0, 0), address=RIP, registers=None, tid=4321, stack_bytes=None):
     """Build a minimal 64-bit MiniDumpNormal with exception params and an x64 context."""
     buf = bytearray(32)  # header placeholder
     streams = []
@@ -53,7 +63,11 @@ def build_dump(code=0xC0000005, params=(0, 0, 0), address=RIP, registers=None, t
             struct.pack_into("<Q", context, off, ctx_regs[name])
     ctx_rva = add(bytes(context))
     thread = struct.pack("<IIIIQ", tid, 1, 0x20, 0, 0x1000)
-    thread += struct.pack("<QII", 0x2000, 0, 0)
+    if stack_bytes:
+        stack_rva = add(stack_bytes)
+        thread += struct.pack("<QII", 0x2000, len(stack_bytes), stack_rva)
+    else:
+        thread += struct.pack("<QII", 0x2000, 0, 0)
     thread += struct.pack("<II", len(context), ctx_rva)
     assert len(thread) == 48
     streams.append((3, add(struct.pack("<I", 1) + thread), 4 + 48))
@@ -62,7 +76,7 @@ def build_dump(code=0xC0000005, params=(0, 0, 0), address=RIP, registers=None, t
     names = []
     entries = []
     for base, size, name in [
-        (0x7FF700000000, 0xE405000, r"C:\Games\TestGame\game.exe"),
+        (GAME_BASE, 0xE405000, r"C:\Games\TestGame\game.exe"),
         (MODULE_BASE, MODULE_SIZE, r"C:\Games\TestGame\reframework\plugins\my_mod.dll"),
     ]:
         raw = name.encode("utf-16le")
@@ -179,6 +193,58 @@ class DumpDetailTests(unittest.TestCase):
         for ch in "#*`":
             self.assertNotIn(ch, summary)
         self.assertIn("Context note:", summary)
+
+
+class StackScanTests(unittest.TestCase):
+    def _dump(self, registers=None):
+        items = [
+            (0x20, MODULE_BASE + 0x1234),        # kept: plugin return-address-like value
+            (0x28, MODULE_BASE + 0x0),           # skipped: module base
+            (0x30, MODULE_BASE + 0x2000),        # skipped: page-aligned offset
+            (0x38, GAME_BASE + 0x1500),          # kept: game exe
+            (0x40, MODULE_BASE + 0x1234),        # skipped: duplicate value
+            (0x48, 0x1234),                      # skipped: not inside any module
+            (0x50, MODULE_BASE + 0x3005),        # kept: second plugin candidate
+        ]
+        return parse_minidump_bytes(build_dump(registers=registers, stack_bytes=stack_blob(items)))
+
+    def test_candidates_from_rsp(self):
+        d = self._dump(registers={"rsp": 0x2000})
+        self.assertEqual([c.stack_offset for c in d.stack_candidates], ["+0x20", "+0x38", "+0x50"])
+        self.assertEqual([c.module for c in d.stack_candidates], ["my_mod.dll", "game.exe", "my_mod.dll"])
+        self.assertEqual([c.module_offset for c in d.stack_candidates], ["0x1234", "0x1500", "0x3005"])
+        self.assertEqual([c.category for c in d.stack_candidates], ["plugin", "game_exe", "plugin"])
+        self.assertEqual(d.stack_candidates[0].value, f"0x{MODULE_BASE + 0x1234:x}")
+        self.assertIn("Scanned 256 byte(s)", d.stack_scan_note)
+        self.assertIn("from RSP", d.stack_scan_note)
+        self.assertIn("not a call stack", d.stack_scan_note)
+
+    def test_candidates_when_rsp_outside_stack(self):
+        d = self._dump(registers={"rsp": 0x999999})
+        self.assertEqual([c.stack_offset for c in d.stack_candidates], ["+0x20", "+0x38", "+0x50"])
+        self.assertIn("the stack start (RSP unavailable)", d.stack_scan_note)
+
+    def test_no_stack_memory_no_candidates(self):
+        d = parse_minidump_bytes(build_dump())
+        self.assertEqual(d.stack_candidates, [])
+        self.assertEqual(d.stack_scan_note, "")
+
+    def test_rendering_stack_candidates(self):
+        d = self._dump(registers={"rsp": 0x2000})
+        result = correlate_with_log(d)
+        md = render_analysis_markdown(result)
+        self.assertIn("**Stack scan candidates (3):**", md)
+        self.assertIn("| `+0x20` |", md)
+        self.assertIn("my_mod.dll", md)
+        summary = render_analysis_summary(result)
+        self.assertIn("Stack scan: 3 candidate(s) from stack memory", summary)
+        self.assertIn("+0x20 from RSP: my_mod.dll + 0x1234", summary)
+        self.assertNotIn("more candidate(s) in the full report", summary)
+        for ch in "#*`":
+            self.assertNotIn(ch, summary)
+        html = render_analysis_html(result)
+        self.assertIn("<b>Stack scan candidates (3)</b>", html)
+        self.assertIn("<th>Stack offset</th>", html)
 
 
 if __name__ == "__main__":

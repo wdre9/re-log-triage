@@ -177,6 +177,17 @@ class StackwalkInfo:
 
 
 @dataclass
+class StackCandidate:
+    """A stack word pointing inside a loaded module (scan heuristic, not a call stack)."""
+
+    stack_offset: str  # relative to RSP (or the scan start when RSP is unavailable)
+    value: str
+    module: str = ""
+    module_offset: str = ""
+    category: str = ""
+
+
+@dataclass
 class CrashDumpInfo:
     source_name: str
     sha256: str
@@ -204,6 +215,8 @@ class CrashDumpInfo:
     registers: dict[str, str] = field(default_factory=dict)  # x64 GPRs from the crashing thread context
     context_note: str = ""  # set when the saved context RIP differs from the exception address
     module_base_check: str = ""  # match, mismatch or empty when the log has no Module: line
+    stack_candidates: list[StackCandidate] = field(default_factory=list)
+    stack_scan_note: str = ""
 
 
 @dataclass

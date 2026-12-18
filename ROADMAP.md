@@ -2,6 +2,11 @@
 
 This file records what was deliberately left for later. Nothing here is promised for a specific release; items move into code only when a real triage task needs them.
 
+## Done in v0.6.3
+
+- Pure-Python stack scan: the crashing thread's recorded stack memory is scanned in 8-byte steps from RSP (or the stack start) for up to 8 KiB; values inside a loaded module with a non-zero, non-page-aligned offset are listed as `StackCandidate` entries (stack offset, value, module, module offset, category), deduplicated, up to 48. Markdown/HTML tables, the plain-text summary and JSON show them with a note that they are heuristics, not a call stack. No external tool or PDBs required.
+- `tests/test_dump_detail.py` (StackScanTests) covers the RSP path, the RSP-outside-stack fallback, missing stack memory and rendering; 89 unit tests pass. On the real RE4 dump: 48 candidates reported from 8,192 bytes (top: `ucrtbase.dll + 0x12a55` at RSP+0x20, `ntdll.dll + 0x3c7ba` at RSP+0x40, `dbgcore.dll + 0x22880` at RSP+0x88).
+
 ## Done in v0.6.2
 
 - Dump deep parse: exception parameters (`ExceptionInformation[0..n)`), decoded exception kind (`access violation (read/write/execute[, null pointer])`, divide-by-zero, stack overflow, illegal instruction, fail fast, breakpoint, in-page I/O error, out of memory), data address for access violations, and the crashing thread's x64 `CONTEXT` registers (RIP, RSP, RBP, RAX–R15) from the `ThreadList` stream. A `context_note` is emitted when the context RIP differs from the exception address; on a real RE4 crash dump the context RIP was `ntdll.dll + 0xa1864` while the exception address was `dinput8.dll + 0x4b5764`.

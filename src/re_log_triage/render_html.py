@@ -342,6 +342,26 @@ def _crash_dump_html(dump: CrashDumpInfo) -> str:
                 )
             parts.append("</tbody></table></div>")
         parts.append("</div>")
+    if dump.stack_candidates:
+        parts.append(
+            f'<div class="panel"><b>Stack scan candidates ({len(dump.stack_candidates)})</b> · '
+            f"{esc(dump.stack_scan_note)}</div>"
+        )
+        parts.append(
+            '<div class="table-wrap"><table><thead><tr><th>Stack offset</th><th>Value</th>'
+            "<th>Module</th><th>Module offset</th><th>Category</th></tr></thead><tbody>"
+        )
+        for c in dump.stack_candidates[:16]:
+            parts.append(
+                f"<tr><td>{code(c.stack_offset)}</td><td>{code(c.value)}</td>"
+                f"<td>{code(c.module)}</td><td>{code(c.module_offset)}</td>"
+                f"<td>{esc(_dump_category(c.category))}</td></tr>"
+            )
+        if len(dump.stack_candidates) > 16:
+            parts.append(
+                f'<tr><td colspan="5">… {len(dump.stack_candidates) - 16} more candidate(s) in the JSON output</td></tr>'
+            )
+        parts.append("</tbody></table></div>")
     if dump.non_system_modules:
         parts.append(
             f'<p class="small">Non-system modules loaded at crash '
