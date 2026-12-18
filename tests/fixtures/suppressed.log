@@ -1,0 +1,25 @@
+[2026-02-01 12:00:01.000] [REFramework] [info] VMContext: Caught exception code c0000005
+[2026-02-01 12:00:01.001] [REFramework] [error] RIP: 7ff655d022b7
+[2026-02-01 12:00:01.001] [REFramework] [error] RCX: 0
+[2026-02-01 12:00:01.001] [REFramework] [error] SS: 2b
+[2026-02-01 12:00:01.001] [REFramework] [error] Call stack:
+[2026-02-01 12:00:01.002] [REFramework] [error] 
+ app.Character::get_IsDrawedWeapon [TDB: app.Character.get_IsDrawedWeapon]
+  C:\Users\alice\Games\RE4\DD2.exe + 0x4444
+
+[2026-02-01 12:00:01.010] [REFramework] [error] Exception thrown in REMethodDefinition::invoke for app.Character.get_IsDrawedWeapon
+[2026-02-01 12:00:01.010] [REFramework] [error] 1
+[2026-02-01 12:00:02.000] [REFramework] [info] VMContext: Caught exception code c0000005
+[2026-02-01 12:00:02.000] [REFramework] [error] VMContext: Access violation at RIP 7ff655d022b7 (repeat; suppressing duplicate register/callstack dump)
+[2026-02-01 12:00:02.010] [REFramework] [error] Exception thrown in REMethodDefinition::invoke for app.Character.get_IsDrawedWeapon
+[2026-02-01 12:00:02.010] [REFramework] [error] 1
+[2026-02-01 12:00:03.000] [REFramework] [info] VMContext: Caught exception code c0000005
+[2026-02-01 12:00:03.000] [REFramework] [error] VMContext: Access violation at RIP 7ff655d022b7 (repeat; suppressing duplicate register/callstack dump)
+[2026-02-01 12:00:03.010] [REFramework] [error] Exception thrown in REMethodDefinition::invoke for app.Character.get_IsDrawedWeapon
+[2026-02-01 12:00:03.010] [REFramework] [error] 1
+[2026-02-01 12:00:04.000] [REFramework] [error] Internal game exception thrown in REMethodDefinition::invoke for Foo.baz
+[2026-02-01 12:00:04.000] [REFramework] [error]  Exception name: System.Collections.Generic.KeyNotFoundException
+[2026-02-01 12:00:04.000] [REFramework] [error] 1
+[2026-02-01 12:00:05.000] [REFramework] [error] Internal game exception thrown in REMethodDefinition::invoke for Foo.baz
+[2026-02-01 12:00:05.000] [REFramework] [error]  Exception name: System.InvalidOperationException
+[2026-02-01 12:00:05.000] [REFramework] [error] 1

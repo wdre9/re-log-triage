@@ -9,7 +9,7 @@ from typing import Optional
 from . import __version__
 from .models import AnalysisResult, ComparisonResult, FaultGroup
 from .parser import KIND_LABELS, format_hex
-from .render_markdown import fmt_duration
+from .render_markdown import BLOCK_SIZE_DEFINITION, fmt_duration
 
 CSS = """
 :root{--bg:#f6f7f9;--card:#fff;--ink:#17202a;--muted:#5b6775;--line:#dfe4ea;--accent:#1f6feb;--accent-soft:#e8f0ff;--red:#b42318;--red-soft:#fef0ee;--amber:#8a5a00;--amber-soft:#fff6df;--green:#176b3a;--green-soft:#eaf7ef;--code:#f2f4f7;--radius:12px}
@@ -176,8 +176,9 @@ def _fault_table(result: AnalysisResult) -> str:
         "</div>"
         '<div class="table-wrap"><table id="group-table"><thead><tr>'
         '<th class="num">Dumps</th><th class="num">Share</th><th>Kind</th><th>Faulting RIP</th>'
-        '<th>Method (primary TDB)</th><th class="num">Avg lines</th><th>First seen</th><th>Last seen</th>'
+        '<th>Method (TDB or top frame)</th><th class="num">Avg lines</th><th>First seen</th><th>Last seen</th>'
         "</tr></thead><tbody>" + "".join(rows) + "</tbody></table></div>"
+        f'<p class="small">{esc(BLOCK_SIZE_DEFINITION)}</p>'
     )
 
 
@@ -235,7 +236,7 @@ def render_analysis_html(result: AnalysisResult) -> str:
 
     if result.global_exceptions:
         parts.append("<h2>Global unhandled exceptions</h2>")
-        parts.append('<div class="table-wrap"><table><thead><tr><th>Timestamp</th><th>Exception code</th><th>RIP</th><th>Primary TDB</th></tr></thead><tbody>')
+        parts.append('<div class="table-wrap"><table><thead><tr><th>Timestamp</th><th>Exception code</th><th>RIP</th><th>Method (TDB or top frame)</th></tr></thead><tbody>')
         for e in result.global_exceptions:
             parts.append(
                 f"<tr><td>{esc(e.timestamp or 'unknown')}</td><td>{code(format_hex(e.code))}</td>"
@@ -339,7 +340,7 @@ def render_comparison_html(cmp: ComparisonResult) -> str:
 
     parts.append("<h2>Fault groups: before vs after</h2>")
     if cmp.groups:
-        parts.append('<div class="table-wrap"><table><thead><tr><th>Kind</th><th>Faulting RIP</th><th>Method (primary TDB)</th><th class="num">Before</th><th class="num">After</th><th class="num">Delta</th></tr></thead><tbody>')
+        parts.append('<div class="table-wrap"><table><thead><tr><th>Kind</th><th>Faulting RIP</th><th>Method (TDB or top frame)</th><th class="num">Before</th><th class="num">After</th><th class="num">Delta</th></tr></thead><tbody>')
         for g in cmp.groups:
             if g.delta > 0:
                 dcls, dtext = "delta-pos", f"+{g.delta:,}"

@@ -11,6 +11,14 @@ from .parser import KIND_LABELS, format_hex
 
 MD_LIMIT_FRAMES = 10
 
+BLOCK_SIZE_DEFINITION = (
+    "Block size definition: physical lines from the Call stack: line up to, but not "
+    "including, the terminating Exception thrown in REMethodDefinition::invoke line "
+    "or the Attempting to write dump line. Interleaved info/scan lines and blank lines "
+    "are included. For other blocks, counting stops at the next Call stack: line or "
+    "end of file."
+)
+
 
 def md_code(value: object) -> str:
     """Inline code that survives backticks inside TDB names."""
@@ -151,7 +159,7 @@ def render_analysis_markdown(result: AnalysisResult) -> str:
     out.append("")
     if result.fault_groups:
         out.append(
-            "| Dumps | Share | Kind | Faulting RIP | Method (primary TDB) | Avg lines | First seen | Last seen |"
+            "| Dumps | Share | Kind | Faulting RIP | Method (TDB or top frame) | Avg lines | First seen | Last seen |"
         )
         out.append("|---:|---:|---|---|---|---:|---|---|")
         for g in result.fault_groups:
@@ -163,6 +171,8 @@ def render_analysis_markdown(result: AnalysisResult) -> str:
                 f"{g.last_seen or 'unknown'} |"
             )
         out.append("")
+        out.append(BLOCK_SIZE_DEFINITION)
+        out.append("")
     else:
         out.append("No Call stack dumps were found.")
         out.append("")
@@ -170,7 +180,7 @@ def render_analysis_markdown(result: AnalysisResult) -> str:
     if result.global_exceptions:
         out.append("## Global unhandled exceptions")
         out.append("")
-        out.append("| Timestamp | Exception code | RIP | Primary TDB |")
+        out.append("| Timestamp | Exception code | RIP | Method (TDB or top frame) |")
         out.append("|---|---|---|---|")
         for e in result.global_exceptions:
             out.append(
@@ -282,7 +292,7 @@ def render_comparison_markdown(cmp: ComparisonResult) -> str:
     out.append("## Fault groups: before vs after")
     out.append("")
     if cmp.groups:
-        out.append("| Kind | Faulting RIP | Method (primary TDB) | Before | After | Delta |")
+        out.append("| Kind | Faulting RIP | Method (TDB or top frame) | Before | After | Delta |")
         out.append("|---|---|---|---:|---:|---:|")
         for g in cmp.groups:
             out.append(
@@ -309,3 +319,148 @@ def render_comparison_markdown(cmp: ComparisonResult) -> str:
                 out.append(f"- {label}: {w}")
         out.append("")
     return "\n".join(out).rstrip() + "\n"
+
+
+def _summary_duration(seconds: Optional[float]) -> str:
+    if seconds is None:
+        return "unknown"
+    seconds = float(seconds)
+    if seconds < 60:
+        return f"{seconds:.1f}s"
+    minutes, sec = divmod(int(round(seconds)), 60)
+    if minutes < 60:
+        return f"{minutes}m {sec}s"
+    hours, minutes = divmod(minutes, 60)
+    return f"{hours}h {minutes}m {sec}s"
+
+
+def render_analysis_summary(result: AnalysisResult) -> str:
+    """Return a plain-text evidence card without Markdown symbols.
+
+    The text is meant to be pasted into issue comments or PR descriptions
+    without introducing headings, bullets, bold markers, or backticks.
+    """
+    m = result.meta
+    total = result.call_stack_total
+    lines: list[str] = []
+    lines.append("REFramework log triage summary")
+    lines.append("")
+    lines.append(f"File: {m.source_name}")
+    lines.append(f"SHA-256: {m.sha256}")
+    lines.append(
+        f"Lines: {m.total_lines:,} total, {m.non_empty_lines:,} non-empty, "
+        f"{m.total_lines - m.non_empty_lines:,} blank"
+    )
+    if m.first_timestamp or m.last_timestamp:
+        lines.append(
+            f"Session: {m.first_timestamp or 'unknown'} to {m.last_timestamp or 'unknown'} "
+            f"({_summary_duration(m.duration_seconds)})"
+        )
+    lines.append(
+        f"Call stack dumps: {total:,} total "
+        f"({result.kind_counts.get('invoke', 0):,} invoke/translator, "
+        f"{result.kind_counts.get('global_crash', 0):,} global crash, "
+        f"{result.kind_counts.get('other', 0):,} other)"
+    )
+    if result.avg_invoke_block_lines is not None:
+        lines.append(
+            f"Invoke dump block size: {result.avg_invoke_block_lines:g} lines average, "
+            f"{result.median_invoke_block_lines:g} median"
+        )
+    exc = f"managed exceptions: {result.managed_exceptions:,}"
+    if result.managed_exception_types:
+        top_types = list(result.managed_exception_types.items())[:5]
+        exc += " (" + ", ".join(f"{name} {count:,}" for name, count in top_types) + ")"
+    lines.append(
+        f"Invoke errors: {result.invoke_errors:,}; suppressed repeat lines: "
+        f"{result.suppressed_total:,}; {exc}"
+    )
+    lines.append(f"Unique fault groups: {len(result.fault_groups):,}")
+    if result.fault_groups:
+        lines.append("")
+        lines.append("Fault groups:")
+        for g in result.fault_groups[:12]:
+            noun = "dump" if g.count == 1 else "dumps"
+            lines.append(
+                f"  {g.count:,} {noun}: {_group_kind(g.kind)}, RIP "
+                f"{format_hex(g.rip)}, method {g.method}"
+            )
+        if len(result.fault_groups) > 12:
+            lines.append(f"  ... {len(result.fault_groups) - 12} more group(s) in the full report")
+    if result.global_exceptions:
+        lines.append("")
+        lines.append("Global unhandled exceptions:")
+        for e in result.global_exceptions[:5]:
+            lines.append(
+                f"  {e.timestamp or 'unknown'}: {format_hex(e.code)} at RIP "
+                f"{format_hex(e.rip)}, method {e.method}"
+            )
+    if result.warnings:
+        lines.append("")
+        lines.append("Signals:")
+        for warning in result.warnings:
+            lines.append(f"  {warning}")
+    lines.append("")
+    lines.append(BLOCK_SIZE_DEFINITION)
+    return "\n".join(lines).rstrip() + "\n"
+
+
+def render_comparison_summary(cmp: ComparisonResult) -> str:
+    """Return a plain-text before/after summary without Markdown symbols."""
+    b, a = cmp.before, cmp.after
+    lines: list[str] = []
+    lines.append("REFramework log comparison summary")
+    lines.append("")
+    lines.append(
+        f"Before: {b.meta.source_name} ({b.meta.total_lines:,} total lines, "
+        f"{b.meta.non_empty_lines:,} non-empty)"
+    )
+    lines.append(
+        f"After: {a.meta.source_name} ({a.meta.total_lines:,} total lines, "
+        f"{a.meta.non_empty_lines:,} non-empty)"
+    )
+    lines.append("")
+    lines.append("Metrics:")
+    for row in cmp.metrics:
+        unit = row.unit
+        bv = "n/a" if row.before is None else f"{row.before:,.0f}" if float(row.before).is_integer() else f"{row.before:g}"
+        av = "n/a" if row.after is None else f"{row.after:,.0f}" if float(row.after).is_integer() else f"{row.after:g}"
+        if unit:
+            bv += f" {unit}"
+            av += f" {unit}"
+        change = ""
+        if row.delta is not None:
+            change = f" ({fmt_delta(row.delta, (' ' + unit) if unit else '')}"
+            if row.delta_pct is not None:
+                change += f", {fmt_pct(row.delta_pct)}"
+            change += ")"
+        lines.append(f"  {row.label}: {bv} to {av}{change}")
+    if cmp.groups:
+        lines.append("")
+        lines.append("Fault group changes:")
+        for g in cmp.groups:
+            lines.append(
+                f"  {g.before:,} to {g.after:,} ({fmt_delta(g.delta)}): "
+                f"{g.method}, {_group_kind(g.kind)}, RIP {format_hex(g.rip)}"
+            )
+    if cmp.new_groups:
+        lines.append("")
+        lines.append("New groups after the change:")
+        for g in cmp.new_groups:
+            noun = "dump" if g.after == 1 else "dumps"
+            lines.append(f"  {g.after:,} {noun}: {g.method}, RIP {format_hex(g.rip)}")
+    if cmp.removed_groups:
+        lines.append("")
+        lines.append("Groups only present before the change:")
+        for g in cmp.removed_groups:
+            noun = "dump" if g.before == 1 else "dumps"
+            lines.append(f"  {g.before:,} {noun}: {g.method}, RIP {format_hex(g.rip)}")
+    if b.warnings or a.warnings:
+        lines.append("")
+        lines.append("Signals:")
+        for label, res in (("Before", b), ("After", a)):
+            for warning in res.warnings:
+                lines.append(f"  {label}: {warning}")
+    lines.append("")
+    lines.append(BLOCK_SIZE_DEFINITION)
+    return "\n".join(lines).rstrip() + "\n"

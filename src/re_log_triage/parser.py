@@ -195,10 +195,17 @@ def _analyze_block(
     stack_raw = [r.raw for r in records[index + 1 : j]]
     block_text = "\n".join(stack_raw)
     tdb_names = TDB_IN_STACK_RE.findall(block_text)
-    method = tdb_names[0].strip() if tdb_names else "unknown"
     frames = _extract_frames(stack_raw)
     if sanitize:
         frames = [sanitize_text(f) for f in frames]
+    if tdb_names:
+        method = tdb_names[0].strip()
+    elif frames:
+        # Global crash and other stacks often have no [TDB: ...] annotation.
+        # Use the top frame symbol so the group is still identifiable.
+        method = frames[0].split(" (", 1)[0].strip() or "unknown"
+    else:
+        method = "unknown"
     registers = _register_block_before(records, index)
     rip = _rip_from_registers(registers)
     return kind, rip, method, frames, registers, j - index

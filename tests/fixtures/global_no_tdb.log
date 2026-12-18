@@ -1,0 +1,16 @@
+[2026-02-01 12:00:00.000] [REFramework] [info] [ScriptState] Running script C:\Users\alice\Games\RE4\reframework\autorun\test.lua
+[2026-02-01 12:00:05.000] [REFramework] [error] Exception occurred: c0000005
+[2026-02-01 12:00:05.000] [REFramework] [error] RIP (exception record): 7ff001234567
+[2026-02-01 12:00:05.000] [REFramework] [error] RIP: 7ff001234567
+[2026-02-01 12:00:05.000] [REFramework] [error] RCX: 1
+[2026-02-01 12:00:05.000] [REFramework] [error] Call stack:
+[2026-02-01 12:00:05.001] [REFramework] [error] 
+ SomeTopFrame
+  C:\Users\alice\Games\RE4\DD2.exe + 0x5f45
+
+ Unknown symbol
+  C:\Users\alice\Games\RE4\DD2.exe + 0x9999
+
+[2026-02-01 12:00:05.010] [REFramework] [error] Module: 7ff00000 C:\Users\alice\Games\RE4\DD2.exe
+[2026-02-01 12:00:05.010] [REFramework] [error] Attempting to write dump to C:\Users\alice\Games\RE4\reframework_crash.dmp
+[2026-02-01 12:00:06.000] [REFramework] [debug] done

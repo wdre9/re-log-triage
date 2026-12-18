@@ -1,0 +1,6 @@
+[2026-02-01 10:00:00.000] [REFramework] [info] [ScriptState] Running script C:\Users\alice\Games\RE4\reframework\autorun\cjk_test.lua
+[2026-02-01 10:00:01.000] [REFramework] [info] [CJKFontTest] loaded simhei.ttf as font 0 and font 1
+[2026-02-01 10:00:02.000] [REFramework] [info] [CJKFontTest] phase_draw avg 0.048 ms max 3 ms
+[2026-02-01 10:00:03.000] [REFramework] [info] [CJKFontTest] phase_draw avg 0.050 ms max 4 ms
+[2026-02-01 10:00:04.000] [REFramework] [info] [CJKFontTest] phase_draw avg 0.063 ms max 4 ms
+[2026-02-01 10:00:05.000] [REFramework] [info] [CJKFontTest] done

@@ -14,7 +14,12 @@ from .compare import compare_analyses
 from .models import AnalysisResult, ComparisonResult
 from .parser import analyze_file
 from .render_html import render_analysis_html, render_comparison_html
-from .render_markdown import render_analysis_markdown, render_comparison_markdown
+from .render_markdown import (
+    render_analysis_markdown,
+    render_analysis_summary,
+    render_comparison_markdown,
+    render_comparison_summary,
+)
 
 
 def _write_text(path: str, text: str) -> None:
@@ -53,6 +58,11 @@ def _build_parser() -> argparse.ArgumentParser:
         p.add_argument("--html", metavar="PATH", help="write a single-file HTML report to PATH")
         p.add_argument("--json", dest="json_path", metavar="PATH", help="write machine-readable JSON to PATH")
         p.add_argument(
+            "--summary",
+            action="store_true",
+            help="print a plain-text evidence card to stdout (no Markdown symbols)",
+        )
+        p.add_argument(
             "--no-sanitize",
             action="store_true",
             help="do not replace user names in paths (use for private reports only)",
@@ -78,8 +88,10 @@ def _check_file(parser: argparse.ArgumentParser, path: str) -> None:
 
 
 def _emit_analysis(args: argparse.Namespace, result: AnalysisResult) -> int:
-    sanitize = not args.no_sanitize
     wrote = False
+    if args.summary:
+        sys.stdout.write(render_analysis_summary(result))
+        wrote = True
     if args.md:
         _write_text(args.md, render_analysis_markdown(result))
         print(f"Wrote Markdown: {args.md}", file=sys.stderr)
@@ -99,6 +111,9 @@ def _emit_analysis(args: argparse.Namespace, result: AnalysisResult) -> int:
 
 def _emit_comparison(args: argparse.Namespace, cmp: ComparisonResult) -> int:
     wrote = False
+    if args.summary:
+        sys.stdout.write(render_comparison_summary(cmp))
+        wrote = True
     if args.md:
         _write_text(args.md, render_comparison_markdown(cmp))
         print(f"Wrote Markdown: {args.md}", file=sys.stderr)

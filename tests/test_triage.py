@@ -1,3 +1,5 @@
+import contextlib
+import io
 import json
 import os
 import sys
@@ -17,11 +19,15 @@ from re_log_triage.render_html import (  # noqa: E402
 )
 from re_log_triage.render_markdown import (  # noqa: E402
     render_analysis_markdown,
+    render_analysis_summary,
     render_comparison_markdown,
+    render_comparison_summary,
 )
 from re_log_triage import cli  # noqa: E402
 
-FIXTURE = ROOT / "tests" / "fixtures" / "sample.log"
+FIXTURES = ROOT / "tests" / "fixtures"
+FIXTURE = FIXTURES / "sample.log"
+FIXTURE_SCAN = FIXTURES / "scan_interleaved.log"
 
 
 class ParserTests(unittest.TestCase):
@@ -142,6 +148,8 @@ class RenderAndCliTests(unittest.TestCase):
         self.assertNotIn("alice", md)
         self.assertIn("## Signals", md)
         self.assertIn("## Fault details", md)
+        self.assertIn("Method (TDB or top frame)", md)
+        self.assertIn("Block size definition:", md)
 
     def test_html(self):
         html = render_analysis_html(self.result)
@@ -152,6 +160,27 @@ class RenderAndCliTests(unittest.TestCase):
         self.assertNotIn("https://", html)
         self.assertIn('id="group-filter"', html)
         self.assertIn("Crash.method", html)
+        self.assertIn("Method (TDB or top frame)", html)
+        self.assertIn("Block size definition:", html)
+
+    def test_plain_text_summary(self):
+        scan = analyze_file(str(FIXTURE_SCAN), sanitize=True)
+        text = render_analysis_summary(scan)
+        self.assertTrue(text.startswith("REFramework log triage summary\n"))
+        self.assertIn("Call stack dumps: 1 total", text)
+        self.assertIn("Invoke errors: 1;", text)
+        self.assertIn("Block size definition:", text)
+        self.assertNotIn("#", text)
+        self.assertNotIn("*", text)
+        self.assertNotIn("`", text)
+
+        cmp = compare_analyses(scan, scan)
+        ctext = render_comparison_summary(cmp)
+        self.assertTrue(ctext.startswith("REFramework log comparison summary\n"))
+        self.assertIn("Total lines:", ctext)
+        self.assertNotIn("#", ctext)
+        self.assertNotIn("*", ctext)
+        self.assertNotIn("`", ctext)
 
     def test_compare_rendering(self):
         cmp = compare_analyses(self.result, self.result)
@@ -200,6 +229,27 @@ class RenderAndCliTests(unittest.TestCase):
         with open(cmp_json, encoding="utf-8") as f:
             cmp_payload = json.load(f)
         self.assertEqual(len(cmp_payload["groups"]), 3)
+
+        # --summary prints a plain-text evidence card to stdout.
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = cli.main(["analyze", str(FIXTURE_SCAN), "--summary"])
+        self.assertEqual(code, 0)
+        summary = out.getvalue()
+        self.assertIn("REFramework log triage summary", summary)
+        self.assertNotIn("#", summary)
+        self.assertNotIn("*", summary)
+        self.assertNotIn("`", summary)
+
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = cli.main(
+                ["compare", str(FIXTURE_SCAN), str(FIXTURE_SCAN), "--summary"]
+            )
+        self.assertEqual(code, 0)
+        csummary = out.getvalue()
+        self.assertIn("REFramework log comparison summary", csummary)
+        self.assertNotIn("#", csummary)
 
 
 if __name__ == "__main__":
