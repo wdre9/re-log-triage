@@ -1,179 +1,274 @@
-//! re-log-triage Rust rewrite (stage 1: analyze + crash dump + summary/JSON).
+//! re-log-triage Rust rewrite (stage 2: analyze, compare, check).
 use std::io::Write;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use re_log_triage_rs::{parser, render};
+use re_log_triage_rs::{check, compare, parser, render};
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 fn usage() -> String {
     format!(
         "re-log-triage (Rust rewrite) {VERSION}\n\
-Offline triage for REFramework logs. Stage 1 of the Rust port.\n\n\
-USAGE:\n  re-log-triage analyze [LOG] [OPTIONS]\n  re-log-triage --version\n\n\
-OPTIONS (analyze):\n  --dump PATH        attach a reframework_crash.dmp (or analyze a dump alone without LOG)\n\
+Offline triage for REFramework logs. Stage 2 of the Rust port.\n\n\
+USAGE:\n  re-log-triage analyze [LOG] [OPTIONS]\n  re-log-triage compare BEFORE AFTER [OPTIONS]\n  re-log-triage check LOG [--before OLD] [OPTIONS]\n  re-log-triage --version\n\n\
+ANALYZE OPTIONS:\n  --dump PATH        attach a reframework_crash.dmp (or analyze a dump alone without LOG)\n\
   --metrics PATH     attach a JSON sidecar metrics file (repeatable)\n\
   --summary          print the plain-text evidence card\n\
   --json PATH        write machine-readable JSON to PATH\n\
   --no-sanitize      keep user names in paths\n\n\
-Rust-port status: analyze (log + dump + sidecars) with --summary and --json is ported\n\
-and produces byte-identical summaries and deep-equal JSON against the Python reference\n\
-on the fixtures and real logs in work/auto/rust_parity.py.\n\
-Still in progress (use the Python version for now): Markdown/HTML reports, compare,\n\
-matrix, check, --stackwalk, Windows events, sidecar in compare, and the local web UI.\n"
+COMPARE OPTIONS:\n  --before-metrics PATH / --after-metrics PATH   sidecar metrics (repeatable)\n\
+  --summary, --json PATH, --no-sanitize\n\n\
+CHECK OPTIONS:\n  --before LOG       check regressions of LOG against this older log\n\
+  --dump PATH        attach a crash dump to the checked log\n\
+  --metrics PATH     attach sidecar metrics to the checked log (repeatable)\n\
+  --checks NAMES     comma-separated check names (default single: test-failed,test-pending,\n\
+                     suite-mismatch,dump-mismatch; default with --before: regression,dump-mismatch)\n\
+  --json PATH        write check results as JSON\n\
+  Exit codes: 0 pass, 1 check failed, 2 usage error.\n\n\
+Still in progress (use the Python version for now): Markdown/HTML reports, matrix,\n\
+--stackwalk, Windows events, and the local web UI.\n"
     )
 }
 
-struct Options {
-    log: Option<PathBuf>,
-    dump: Option<PathBuf>,
-    metrics: Vec<String>,
-    summary: bool,
-    json: Option<PathBuf>,
-    no_sanitize: bool,
+fn write_json<T: serde::Serialize>(path: &Path, value: &T) -> Result<(), String> {
+    if let Some(parent) = path.parent() {
+        if !parent.as_os_str().is_empty() {
+            std::fs::create_dir_all(parent).map_err(|e| format!("cannot create {}: {e}", parent.display()))?;
+        }
+    }
+    let text = serde_json::to_string_pretty(value).map_err(|e| format!("JSON serialization failed: {e}"))?;
+    std::fs::File::create(path)
+        .and_then(|mut f| {
+            writeln!(f, "{text}")?;
+            Ok(())
+        })
+        .map_err(|e| format!("cannot write {}: {e}", path.display()))?;
+    eprintln!("Wrote JSON: {}", path.display());
+    Ok(())
 }
 
-fn main() -> ExitCode {
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    if args.is_empty() || args.iter().any(|a| a == "-h" || a == "--help") {
-        print!("{}", usage());
-        return ExitCode::SUCCESS;
+fn value_arg(args: &[String], i: &mut usize, name: &str) -> Result<String, String> {
+    *i += 1;
+    if *i >= args.len() {
+        Err(format!("{name} requires a value"))
+    } else {
+        Ok(args[*i].clone())
     }
-    if args.iter().any(|a| a == "--version" || a == "-V") {
-        println!("re-log-triage-rs {VERSION}");
-        return ExitCode::SUCCESS;
+}
+
+fn require_file(path: &str, label: &str) -> Result<PathBuf, String> {
+    let p = PathBuf::from(path);
+    if !p.is_file() {
+        return Err(format!("{label} not found: {path}"));
     }
-    if args[0] != "analyze" {
-        eprintln!(
-            "re-log-triage: unsupported command '{}' (Rust port stage 1 supports 'analyze' only)",
-            args[0]
-        );
-        return ExitCode::from(2);
-    }
-    let mut opts = Options {
-        log: None,
-        dump: None,
-        metrics: Vec::new(),
-        summary: false,
-        json: None,
-        no_sanitize: false,
-    };
-    let mut i = 1;
+    Ok(p)
+}
+
+fn cmd_analyze(args: &[String]) -> Result<u8, String> {
+    let mut log: Option<PathBuf> = None;
+    let mut dump: Option<PathBuf> = None;
+    let mut metrics: Vec<String> = Vec::new();
+    let mut summary = false;
+    let mut json: Option<PathBuf> = None;
+    let mut sanitize = true;
+    let mut i = 0;
     while i < args.len() {
-        let arg = args[i].clone();
-        let mut take_value = |name: &str| -> Option<String> {
-            i += 1;
-            if i >= args.len() {
-                eprintln!("re-log-triage: {name} requires a value");
-                None
-            } else {
-                Some(args[i].clone())
+        match args[i].as_str() {
+            "--dump" => dump = Some(require_file(&value_arg(args, &mut i, "--dump")?, "crash dump")?),
+            "--metrics" => {
+                let v = value_arg(args, &mut i, "--metrics")?;
+                require_file(&v, "metrics file")?;
+                metrics.push(v);
             }
-        };
-        match arg.as_str() {
-            "--dump" => match take_value("--dump") {
-                Some(v) => opts.dump = Some(PathBuf::from(v)),
-                None => return ExitCode::from(2),
-            },
-            "--metrics" => match take_value("--metrics") {
-                Some(v) => opts.metrics.push(v),
-                None => return ExitCode::from(2),
-            },
-            "--json" => match take_value("--json") {
-                Some(v) => opts.json = Some(PathBuf::from(v)),
-                None => return ExitCode::from(2),
-            },
-            "--summary" => opts.summary = true,
-            "--no-sanitize" => opts.no_sanitize = true,
+            "--json" => json = Some(PathBuf::from(value_arg(args, &mut i, "--json")?)),
+            "--summary" => summary = true,
+            "--no-sanitize" => sanitize = false,
             "--md" | "--html" => {
-                eprintln!(
-                    "re-log-triage: {arg} is not yet ported to the Rust binary; use --summary or --json"
-                );
-                return ExitCode::from(2);
+                return Err(format!("{} is not yet ported to the Rust binary; use --summary or --json", args[i]));
             }
-            other if other.starts_with('-') => {
-                eprintln!("re-log-triage: unknown option '{other}'");
-                return ExitCode::from(2);
-            }
+            other if other.starts_with('-') => return Err(format!("unknown option '{other}'")),
             other => {
-                if opts.log.is_some() {
-                    eprintln!("re-log-triage: unexpected extra argument '{other}'");
-                    return ExitCode::from(2);
+                if log.is_some() {
+                    return Err(format!("unexpected extra argument '{other}'"));
                 }
-                opts.log = Some(PathBuf::from(other));
+                log = Some(require_file(other, "log file")?);
             }
         }
         i += 1;
     }
-    if opts.log.is_none() && opts.dump.is_none() {
-        eprintln!("re-log-triage: provide a log path, or --dump to analyze a crash dump");
-        return ExitCode::from(2);
+    if log.is_none() && dump.is_none() {
+        return Err("provide a log path, or --dump to analyze a crash dump".to_string());
     }
-    let sanitize = !opts.no_sanitize;
-    let result = if let Some(log) = &opts.log {
-        if !log.is_file() {
-            eprintln!("re-log-triage: log file not found: {}", log.display());
-            return ExitCode::from(2);
-        }
-        if let Some(dump) = &opts.dump {
-            if !dump.is_file() {
-                eprintln!("re-log-triage: crash dump not found: {}", dump.display());
-                return ExitCode::from(2);
-            }
-        }
-        parser::analyze_file(log, sanitize, opts.dump.as_deref(), &opts.metrics)
+    let result = if let Some(log) = &log {
+        parser::analyze_file(log, sanitize, dump.as_deref(), &metrics).map_err(|e| e.to_string())?
     } else {
-        let dump = opts.dump.as_ref().unwrap();
-        if !dump.is_file() {
-            eprintln!("re-log-triage: crash dump not found: {}", dump.display());
-            return ExitCode::from(2);
-        }
-        parser::analyze_dump_only(dump, sanitize, &opts.metrics)
-    };
-    let result = match result {
-        Ok(r) => r,
-        Err(err) => {
-            eprintln!("re-log-triage: {err}");
-            return ExitCode::from(2);
-        }
+        parser::analyze_dump_only(dump.as_ref().unwrap(), sanitize, &metrics).map_err(|e| e.to_string())?
     };
     let mut wrote = false;
-    if opts.summary {
+    if summary {
         print!("{}", render::render_analysis_summary(&result));
         wrote = true;
     }
-    if let Some(json_path) = &opts.json {
-        if let Some(parent) = json_path.parent() {
-            if !parent.as_os_str().is_empty() {
-                if let Err(e) = std::fs::create_dir_all(parent) {
-                    eprintln!("re-log-triage: cannot create {}: {e}", parent.display());
-                    return ExitCode::from(2);
-                }
-            }
-        }
-        match serde_json::to_string_pretty(&result) {
-            Ok(text) => match std::fs::File::create(json_path).and_then(|mut f| {
-                writeln!(f, "{text}")?;
-                Ok(())
-            }) {
-                Ok(()) => {
-                    eprintln!("Wrote JSON: {}", json_path.display());
-                    wrote = true;
-                }
-                Err(e) => {
-                    eprintln!("re-log-triage: cannot write {}: {e}", json_path.display());
-                    return ExitCode::from(2);
-                }
-            },
-            Err(e) => {
-                eprintln!("re-log-triage: JSON serialization failed: {e}");
-                return ExitCode::from(2);
-            }
-        }
+    if let Some(path) = &json {
+        write_json(path, &result)?;
+        wrote = true;
     }
     if !wrote {
         print!("{}", render::render_analysis_summary(&result));
     }
-    ExitCode::SUCCESS
+    Ok(0)
+}
+
+fn cmd_compare(args: &[String]) -> Result<u8, String> {
+    let mut before: Option<PathBuf> = None;
+    let mut after: Option<PathBuf> = None;
+    let mut before_metrics: Vec<String> = Vec::new();
+    let mut after_metrics: Vec<String> = Vec::new();
+    let mut summary = false;
+    let mut json: Option<PathBuf> = None;
+    let mut sanitize = true;
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--before-metrics" => {
+                let v = value_arg(args, &mut i, "--before-metrics")?;
+                require_file(&v, "metrics file")?;
+                before_metrics.push(v);
+            }
+            "--after-metrics" => {
+                let v = value_arg(args, &mut i, "--after-metrics")?;
+                require_file(&v, "metrics file")?;
+                after_metrics.push(v);
+            }
+            "--json" => json = Some(PathBuf::from(value_arg(args, &mut i, "--json")?)),
+            "--summary" => summary = true,
+            "--no-sanitize" => sanitize = false,
+            "--md" | "--html" => {
+                return Err(format!("{} is not yet ported to the Rust binary; use --summary or --json", args[i]));
+            }
+            other if other.starts_with('-') => return Err(format!("unknown option '{other}'")),
+            other => {
+                let path = require_file(other, "log file")?;
+                if before.is_none() {
+                    before = Some(path);
+                } else if after.is_none() {
+                    after = Some(path);
+                } else {
+                    return Err(format!("unexpected extra argument '{other}'"));
+                }
+            }
+        }
+        i += 1;
+    }
+    let (Some(before), Some(after)) = (before, after) else {
+        return Err("compare requires BEFORE and AFTER log paths".to_string());
+    };
+    let b = parser::analyze_file(&before, sanitize, None, &before_metrics).map_err(|e| e.to_string())?;
+    let a = parser::analyze_file(&after, sanitize, None, &after_metrics).map_err(|e| e.to_string())?;
+    let cmp = compare::compare_analyses(&b, &a);
+    let mut wrote = false;
+    if summary {
+        print!("{}", render::render_comparison_summary(&cmp));
+        wrote = true;
+    }
+    if let Some(path) = &json {
+        write_json(path, &cmp)?;
+        wrote = true;
+    }
+    if !wrote {
+        print!("{}", render::render_comparison_summary(&cmp));
+    }
+    Ok(0)
+}
+
+fn cmd_check(args: &[String]) -> Result<u8, String> {
+    let mut log: Option<PathBuf> = None;
+    let mut before: Option<PathBuf> = None;
+    let mut dump: Option<PathBuf> = None;
+    let mut metrics: Vec<String> = Vec::new();
+    let mut checks_arg: Option<String> = None;
+    let mut json: Option<PathBuf> = None;
+    let mut sanitize = true;
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--before" => before = Some(require_file(&value_arg(args, &mut i, "--before")?, "before log")?),
+            "--dump" => dump = Some(require_file(&value_arg(args, &mut i, "--dump")?, "crash dump")?),
+            "--metrics" => {
+                let v = value_arg(args, &mut i, "--metrics")?;
+                require_file(&v, "metrics file")?;
+                metrics.push(v);
+            }
+            "--checks" => checks_arg = Some(value_arg(args, &mut i, "--checks")?),
+            "--json" => json = Some(PathBuf::from(value_arg(args, &mut i, "--json")?)),
+            "--no-sanitize" => sanitize = false,
+            other if other.starts_with('-') => return Err(format!("unknown option '{other}'")),
+            other => {
+                if log.is_some() {
+                    return Err(format!("unexpected extra argument '{other}'"));
+                }
+                log = Some(require_file(other, "log file")?);
+            }
+        }
+        i += 1;
+    }
+    let Some(log) = log else {
+        return Err("check requires a log path".to_string());
+    };
+    let mode = if before.is_some() { "compare" } else { "single" };
+    let checks: Vec<String> = match &checks_arg {
+        Some(text) => check::parse_checks(text, mode)?,
+        None => {
+            let defaults: &[&str] = if mode == "compare" { &check::DEFAULT_COMPARE } else { &check::DEFAULT_SINGLE };
+            defaults.iter().map(|s| s.to_string()).collect()
+        }
+    };
+    let after = parser::analyze_file(&log, sanitize, dump.as_deref(), &metrics).map_err(|e| e.to_string())?;
+    let result = if let Some(before_path) = &before {
+        let b = parser::analyze_file(before_path, sanitize, None, &[]).map_err(|e| e.to_string())?;
+        let cmp = compare::compare_analyses(&b, &after);
+        check::evaluate_compare(&cmp, &checks)?
+    } else {
+        check::evaluate_single(&after, &checks)?
+    };
+    print!("{}", check::render_check_text(&result));
+    if let Some(path) = &json {
+        write_json(path, &result)?;
+    }
+    Ok(if result.passed { 0 } else { 1 })
+}
+
+fn run() -> Result<u8, String> {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.is_empty() || args.iter().any(|a| a == "-h" || a == "--help") {
+        print!("{}", usage());
+        return Ok(0);
+    }
+    if args.iter().any(|a| a == "--version" || a == "-V") {
+        println!("re-log-triage-rs {VERSION}");
+        return Ok(0);
+    }
+    match args[0].as_str() {
+        "analyze" => cmd_analyze(&args[1..]),
+        "compare" => cmd_compare(&args[1..]),
+        "check" => cmd_check(&args[1..]),
+        other => Err(format!(
+            "unsupported command '{other}' (Rust port stage 2 supports analyze, compare and check)"
+        )),
+    }
+}
+
+fn main() -> ExitCode {
+    match run() {
+        Ok(code) => ExitCode::from(code),
+        Err(err) => {
+            if err.starts_with("unknown command") || err.contains("not yet ported") {
+                eprintln!("re-log-triage: {err}");
+            } else {
+                eprintln!("re-log-triage: {err}");
+            }
+            ExitCode::from(2)
+        }
+    }
 }

@@ -122,6 +122,63 @@ fn sidecar_flatten_caps_match_reference() {
 }
 
 #[test]
+fn compare_fixture_deltas_and_changes() {
+    let before = analyze_log("rftest_before.log");
+    let after = analyze_log("rftest_after.log");
+    let cmp = re_log_triage_rs::compare::compare_analyses(&before, &after);
+    assert_eq!(cmp.test_changes.len(), 4);
+    let change_of = |name: &str| -> String {
+        cmp.test_changes
+            .iter()
+            .find(|c| c.name == name)
+            .map(|c| c.change.clone())
+            .unwrap_or_default()
+    };
+    assert_eq!(change_of("Test A"), "fixed");
+    assert_eq!(change_of("Test B"), "still_failing");
+    assert_eq!(change_of("Test E"), "removed");
+    assert_eq!(change_of("Test D"), "added");
+    let tests_passed = cmp.metrics.iter().find(|m| m.key == "tests_passed").unwrap();
+    assert_eq!(tests_passed.before, Some(2.0));
+    assert_eq!(tests_passed.after, Some(3.0));
+    assert_eq!(tests_passed.delta, Some(1.0));
+    assert_eq!(tests_passed.delta_pct, Some(50.0));
+    let summary = re_log_triage_rs::render::render_comparison_summary(&cmp);
+    assert!(summary.starts_with("REFramework log comparison summary\n"));
+    assert!(summary.contains("Fixed (FAIL -> PASS): csharp: Test A"));
+    assert!(summary.contains("Tests passed: 2 to 3 (+1, +50.0%)"));
+    for ch in ['#', '*', '`'] {
+        assert!(!summary.contains(ch));
+    }
+}
+
+#[test]
+fn check_gate_conditions_and_compare() {
+    let env = analyze_log("env_and_signals.log");
+    let defaults: Vec<String> = re_log_triage_rs::check::DEFAULT_SINGLE.iter().map(|s| s.to_string()).collect();
+    let pass = re_log_triage_rs::check::evaluate_single(&env, &defaults).unwrap();
+    assert!(pass.passed);
+    assert_eq!(pass.conditions.len(), 4);
+    assert!(re_log_triage_rs::check::render_check_text(&pass).contains("RESULT: PASS (4 condition(s) passed)"));
+    let before = analyze_log("rftest_before.log");
+    let after = analyze_log("rftest_after.log");
+    let fail = re_log_triage_rs::check::evaluate_single(&before, &defaults).unwrap();
+    assert!(!fail.passed);
+    assert_eq!(fail.failed_count, 2);
+    let cmp = re_log_triage_rs::compare::compare_analyses(&before, &after);
+    let checks = vec!["regression".to_string(), "dump-mismatch".to_string()];
+    let gate = re_log_triage_rs::check::evaluate_compare(&cmp, &checks).unwrap();
+    assert!(gate.passed);
+    assert!(gate.conditions[0].detail.contains("fixed/resolved: 1"));
+    let rev = re_log_triage_rs::compare::compare_analyses(&after, &before);
+    let bad = re_log_triage_rs::check::evaluate_compare(&rev, &checks).unwrap();
+    assert!(!bad.passed);
+    assert!(bad.conditions[0].detail.contains("csharp: Test A [PASS -> FAIL]"));
+    assert!(re_log_triage_rs::check::parse_checks("regression", "single").is_err());
+    assert!(re_log_triage_rs::check::parse_checks("bogus", "compare").is_err());
+}
+
+#[test]
 fn summary_has_no_markdown_markers() {
     let r = analyze_log("env_and_signals.log");
     let text = re_log_triage_rs::render::render_analysis_summary(&r);

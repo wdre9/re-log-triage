@@ -279,6 +279,50 @@ pub fn test_totals(suites: &[TestSuiteResult]) -> (usize, usize, usize, usize, u
     (passed, failed, skipped, pending, resolved)
 }
 
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct MetricRow {
+    pub key: String,
+    pub label: String,
+    pub before: Option<f64>,
+    pub after: Option<f64>,
+    pub delta: Option<f64>,
+    pub delta_pct: Option<f64>,
+    pub unit: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct GroupDelta {
+    pub kind: String,
+    pub rip: String,
+    pub method: String,
+    pub before: i64,
+    pub after: i64,
+    pub delta: i64,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct TestCaseDelta {
+    pub suite: String,
+    pub name: String,
+    pub before: Option<String>,
+    pub after: Option<String>,
+    pub change: String,
+    pub before_detail: String,
+    pub after_detail: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct ComparisonResult {
+    pub before: AnalysisResult,
+    pub after: AnalysisResult,
+    pub metrics: Vec<MetricRow>,
+    pub groups: Vec<GroupDelta>,
+    pub new_groups: Vec<GroupDelta>,
+    pub removed_groups: Vec<GroupDelta>,
+    pub test_changes: Vec<TestCaseDelta>,
+    pub sidecar_deltas: Vec<MetricRow>,
+}
+
 pub fn dump_category_label(category: &str) -> &str {
     match category {
         "game_exe" => "game executable",

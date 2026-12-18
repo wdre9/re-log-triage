@@ -88,6 +88,14 @@ pub fn flatten_scalars(payload: &Value) -> (Map<String, Value>, bool, usize) {
     (state.values, state.truncated, state.skipped)
 }
 
+pub fn numeric_value(value: &Value) -> Option<f64> {
+    match value {
+        Value::Bool(_) => None,
+        Value::Number(n) => n.as_f64().filter(|f| f.is_finite()),
+        _ => None,
+    }
+}
+
 pub fn load_sidecar(path: &Path, sanitize: bool) -> Result<SidecarMetrics, String> {
     let raw = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
     let raw = if raw.starts_with(&[0xEF, 0xBB, 0xBF]) {

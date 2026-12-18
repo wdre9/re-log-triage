@@ -596,3 +596,223 @@ pub fn render_analysis_summary(result: &AnalysisResult) -> String {
     let text = lines.join("\n");
     format!("{}\n", text.trim_end().replace('`', "'"))
 }
+
+pub const TEST_CHANGE_LABELS: [(&str, &str); 9] = [
+    ("fixed", "Fixed (FAIL -> PASS)"),
+    ("resolved", "Pending resolved (PENDING -> PASS)"),
+    ("skipped", "Now skipped (FAIL/PENDING -> SKIP)"),
+    ("new_failure", "New failing tests"),
+    ("regressed", "Regressed (PASS -> FAIL/PENDING)"),
+    ("still_failing", "Still failing"),
+    ("added", "Added tests"),
+    ("removed", "Removed tests"),
+    ("changed", "Other status changes"),
+];
+
+fn fmt_signed_int(v: i64, unit: &str) -> String {
+    if v == 0 {
+        return format!("0{unit}");
+    }
+    let sign = if v > 0 { "+" } else { "-" };
+    format!("{sign}{}{unit}", fmt_commas(v.unsigned_abs() as usize))
+}
+
+pub fn fmt_delta_opt(value: Option<f64>, unit: &str) -> String {
+    let Some(v) = value else {
+        return "—".to_string();
+    };
+    if v == 0.0 {
+        return "0".to_string();
+    }
+    if v.fract() == 0.0 {
+        fmt_signed_int(v as i64, unit)
+    } else {
+        let sign = if v > 0.0 { "+" } else { "" };
+        format!("{sign}{}{unit}", fmt_g(v))
+    }
+}
+
+pub fn fmt_pct_opt(value: Option<f64>) -> String {
+    let Some(v) = value else {
+        return "—".to_string();
+    };
+    let sign = if v > 0.0 { "+" } else { "" };
+    format!("{sign}{v:.1}%")
+}
+
+fn fmt_metric_value(value: Option<f64>, unit: &str) -> String {
+    let Some(v) = value else {
+        return "n/a".to_string();
+    };
+    let mut text = if v.fract() == 0.0 {
+        let i = round_py(v);
+        if i < 0 {
+            format!("-{}", fmt_commas(i.unsigned_abs() as usize))
+        } else {
+            fmt_commas(i as usize)
+        }
+    } else {
+        fmt_g(v)
+    };
+    if !unit.is_empty() {
+        text.push(' ');
+        text.push_str(unit);
+    }
+    text
+}
+
+fn fmt_scalar_float(v: f64) -> String {
+    if v.fract() == 0.0 && v.abs() < 1e15 {
+        fmt_int_f64(v)
+    } else {
+        fmt_g(v)
+    }
+}
+
+fn delta_part(delta: Option<f64>, delta_pct: Option<f64>, unit_suffix: &str) -> String {
+    let Some(d) = delta else {
+        return String::new();
+    };
+    let mut change = format!(" ({}{}", fmt_delta_opt(Some(d), unit_suffix), if delta_pct.is_some() { ", " } else { "" });
+    if let Some(p) = delta_pct {
+        change.push_str(&fmt_pct_opt(Some(p)));
+    }
+    change.push(')');
+    change
+}
+
+pub fn render_comparison_summary(cmp: &ComparisonResult) -> String {
+    let (b, a) = (&cmp.before, &cmp.after);
+    let mut lines: Vec<String> = Vec::new();
+    lines.push("REFramework log comparison summary".to_string());
+    lines.push(String::new());
+    lines.push(format!(
+        "Before: {} ({} total lines, {} non-empty)",
+        b.meta.source_name,
+        fmt_commas(b.meta.total_lines),
+        fmt_commas(b.meta.non_empty_lines)
+    ));
+    lines.push(format!(
+        "After: {} ({} total lines, {} non-empty)",
+        a.meta.source_name,
+        fmt_commas(a.meta.total_lines),
+        fmt_commas(a.meta.non_empty_lines)
+    ));
+    lines.push(String::new());
+    lines.push("Metrics:".to_string());
+    for row in &cmp.metrics {
+        let bv = fmt_metric_value(row.before, &row.unit);
+        let av = fmt_metric_value(row.after, &row.unit);
+        let unit_suffix = if row.unit.is_empty() { String::new() } else { format!(" {}", row.unit) };
+        let change = delta_part(row.delta, row.delta_pct, &unit_suffix);
+        lines.push(format!("  {}: {bv} to {av}{change}", row.label));
+    }
+    if !cmp.sidecar_deltas.is_empty() {
+        lines.push(String::new());
+        lines.push("Sidecar metrics:".to_string());
+        for row in &cmp.sidecar_deltas {
+            let bv = row.before.map(fmt_scalar_float).unwrap_or_else(|| "n/a".to_string());
+            let av = row.after.map(fmt_scalar_float).unwrap_or_else(|| "n/a".to_string());
+            let change = delta_part(row.delta, row.delta_pct, "");
+            lines.push(format!("  {}: {bv} to {av}{change}", row.label));
+        }
+    }
+    if !b.test_suites.is_empty() || !a.test_suites.is_empty() {
+        lines.push(String::new());
+        lines.push("Test suites:".to_string());
+        let mut names: Vec<String> = b.test_suites.iter().map(|s| s.suite.clone()).collect();
+        for s in &a.test_suites {
+            if !names.contains(&s.suite) {
+                names.push(s.suite.clone());
+            }
+        }
+        for name in names {
+            let bs = b.test_suites.iter().find(|s| s.suite == name);
+            let as_ = a.test_suites.iter().find(|s| s.suite == name);
+            let btxt = bs.map(suite_counts).unwrap_or_else(|| "not present".to_string());
+            let atxt = as_.map(suite_counts).unwrap_or_else(|| "not present".to_string());
+            lines.push(format!("  {name}: {btxt} -> {atxt}"));
+        }
+        if !cmp.test_changes.is_empty() {
+            lines.push("Test changes:".to_string());
+            for (change, label) in TEST_CHANGE_LABELS {
+                for c in cmp.test_changes.iter().filter(|c| c.change == change) {
+                    let mut line = format!("  {label}: {}: {}", c.suite, c.name);
+                    if c.change == "still_failing" {
+                        line.push_str(&format!(
+                            " ({} -> {})",
+                            c.before.clone().unwrap_or_default(),
+                            c.after.clone().unwrap_or_default()
+                        ));
+                    } else if c.change == "skipped" {
+                        line.push_str(&format!(
+                            " ({} -> {})",
+                            c.before.clone().unwrap_or_default(),
+                            c.after.clone().unwrap_or_default()
+                        ));
+                        if !c.after_detail.is_empty() {
+                            line.push_str(&format!(" -- {}", clip_detail(&c.after_detail, 120)));
+                        }
+                    }
+                    lines.push(line);
+                }
+            }
+        } else {
+            lines.push("Test changes: none".to_string());
+        }
+    }
+    if !cmp.groups.is_empty() {
+        lines.push(String::new());
+        lines.push("Fault group changes:".to_string());
+        for g in &cmp.groups {
+            let b = if g.before < 0 { format!("-{}", fmt_commas(g.before.unsigned_abs() as usize)) } else { fmt_commas(g.before as usize) };
+            let a = if g.after < 0 { format!("-{}", fmt_commas(g.after.unsigned_abs() as usize)) } else { fmt_commas(g.after as usize) };
+            lines.push(format!(
+                "  {b} to {a} ({}): {}, {}, RIP {}",
+                fmt_signed_int(g.delta, ""),
+                g.method,
+                kind_label(&g.kind),
+                format_hex(&g.rip)
+            ));
+        }
+    }
+    if !cmp.new_groups.is_empty() {
+        lines.push(String::new());
+        lines.push("New groups after the change:".to_string());
+        for g in &cmp.new_groups {
+            let noun = if g.after == 1 { "dump" } else { "dumps" };
+            lines.push(format!(
+                "  {} {noun}: {}, RIP {}",
+                fmt_commas(g.after as usize),
+                g.method,
+                format_hex(&g.rip)
+            ));
+        }
+    }
+    if !cmp.removed_groups.is_empty() {
+        lines.push(String::new());
+        lines.push("Groups only present before the change:".to_string());
+        for g in &cmp.removed_groups {
+            let noun = if g.before == 1 { "dump" } else { "dumps" };
+            lines.push(format!(
+                "  {} {noun}: {}, RIP {}",
+                fmt_commas(g.before as usize),
+                g.method,
+                format_hex(&g.rip)
+            ));
+        }
+    }
+    if !b.warnings.is_empty() || !a.warnings.is_empty() {
+        lines.push(String::new());
+        lines.push("Signals:".to_string());
+        for (label, res) in [("Before", b), ("After", a)] {
+            for warning in &res.warnings {
+                lines.push(format!("  {label}: {warning}"));
+            }
+        }
+    }
+    lines.push(String::new());
+    lines.push(BLOCK_SIZE_DEFINITION.to_string());
+    let text = lines.join("\n");
+    format!("{}\n", text.trim_end().replace('`', "'"))
+}

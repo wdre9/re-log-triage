@@ -1,4 +1,6 @@
 //! Library target so integration tests can exercise the ported modules.
+pub mod check;
+pub mod compare;
 pub mod minidump;
 pub mod models;
 pub mod parser;

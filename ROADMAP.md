@@ -2,6 +2,12 @@
 
 This file records what was deliberately left for later. Nothing here is promised for a specific release; items move into code only when a real triage task needs them.
 
+## Done in v0.9.1 (Rust rewrite stage 2)
+
+- Rust crate 0.2.0: ported `compare` (compare.rs: metrics, fault-group deltas, per-test change classification, sidecar numeric deltas, plain-text comparison summary + JSON) and `check` (check.rs: single and compare gate conditions, `--checks`, `--before`, `--dump`, `--metrics`, `--json`, exit codes 0/1/2); CLI now supports `analyze`, `compare`, `check`.
+- Verification: `cargo test` 8 integration tests; `work/auto/rust_parity.py` extended to 24 cases (10 analyze + 5 compare incl. sidecar metrics + 9 check incl. exit codes) -> 24/24 identical outputs/JSON; benchmark `work/auto/rust_bench.py` (release, median of 7): geometric-mean speedup 7.5x, median time saved 85.6% (startup 94.1 -> 6.7 ms, DD2 61k-line log 285.7 -> 60.1 ms, real 2.1 MB dump 98.1 -> 10.0 ms, compare 132.9 -> 21.8 ms, check 120.1 -> 16.9 ms).
+- Next Rust stages: Markdown/HTML renderers, matrix + bundle discovery, stackwalk, Windows events, web UI, release binaries.
+
 ## Done in v0.9.0 (Rust rewrite stage 1)
 
 - New Rust crate `rust/` (`re-log-triage-rs` 0.1.0, binary `re-log-triage`, dependencies serde/serde_json/regex/sha2): ported `analyze` for logs, crash dumps and sidecar metrics with `--summary` and `--json`.
