@@ -2,6 +2,11 @@
 
 This file records what was deliberately left for later. Nothing here is promised for a specific release; items move into code only when a real triage task needs them.
 
+## Done in v0.8.1
+
+- Web UI crash-dump upload: third drag-and-drop / file-picker slot accepts `reframework_crash.dmp` (read as ArrayBuffer, base64-encoded in chunks, sent as optional `dump: {filename, data_base64}` with `/api/analyze` and `/api/compare`; attached to the first log, in compare mode the newer log). Backend decodes with strict base64 validation, caps the dump at 16 MiB (request body cap raised to 64 MiB), parses with the in-process `parse_minidump_bytes` and runs `correlate_log_and_dump`; invalid base64, non-minidump data and non-object dump payloads return JSON 400. `dump: true/false` is returned in the response.
+- `tests/test_webui.py` extended (analyze with dump, compare with dump on newer log, invalid dump uploads); 117 unit tests pass. Real smoke: 2.1 MB `re4-original\reframework_crash.dmp` uploaded over loopback produced a 4,713-char summary with `dinput8.dll + 0x4b5764`, `access violation (read, null pointer)`, `Stack scan: 48 candidate(s)` and no Markdown markers.
+
 ## Done in v0.8.0
 
 - Local web UI (`ui` subcommand, `webui.py`, standard library only): serves a self-contained page on `127.0.0.1` (default port 8765, `--port`, `--no-open`) with two drag-and-drop / file-picker slots (one log to analyze, or an older log + current log to compare), an Analyze/Compare button, a "Sanitize user paths" toggle (on by default), a Copy-evidence-card button and a plain-text output panel.
@@ -85,7 +90,7 @@ A separate online subcommand could fetch `re2_framework_log.txt` / `reframework_
 
 ### 4. Human-friendly frontend (done in v0.8.0)
 
-`re-log-triage ui` serves a local-only page on `127.0.0.1` with drag-and-drop for one log (summary, top fault groups, signals) or two logs (comparison), a Copy-evidence-card button and a sanitize toggle. Still deferred for the UI: uploading `reframework_crash.dmp` and other binary companions (use the CLI for dumps, matrix and `check`), downloading Markdown/HTML/JSON files from the page, and any non-local hosting (the UI intentionally binds to 127.0.0.1 with no authentication).
+`re-log-triage ui` serves a local-only page on `127.0.0.1` with drag-and-drop for one log (summary, top fault groups, signals), two logs (comparison), an optional `reframework_crash.dmp` (v0.8.1), a Copy-evidence-card button and a sanitize toggle. Still deferred for the UI: multiple dumps and other binary companions (use the CLI for matrix and `check`), downloading Markdown/HTML/JSON files from the page, and any non-local hosting (the UI intentionally binds to 127.0.0.1 with no authentication).
 
 ### 5. Possible later polish
 

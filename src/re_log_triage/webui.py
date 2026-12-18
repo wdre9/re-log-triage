@@ -6,6 +6,8 @@ Python process over HTTP and never leave the machine.
 
 from __future__ import annotations
 
+import base64
+import binascii
 import json
 import os
 import sys
@@ -17,11 +19,14 @@ from urllib.parse import urlparse
 
 from . import __version__
 from .compare import compare_analyses
+from .minidump import MinidumpError, correlate_log_and_dump, parse_minidump_bytes
+from .models import AnalysisResult, CrashDumpInfo
 from .parser import analyze_bytes
 from .render_markdown import render_analysis_summary, render_comparison_summary
 
-MAX_BODY_BYTES = 32 * 1024 * 1024
+MAX_BODY_BYTES = 64 * 1024 * 1024
 MAX_TEXT_CHARS = 10 * 1024 * 1024
+MAX_DUMP_BYTES = 16 * 1024 * 1024
 
 PAGE_HTML = """<!DOCTYPE html>
 <html lang="en">
@@ -49,6 +54,7 @@ main { max-width:1040px; margin:0 auto; padding:8px 24px 40px; }
 .slot .title { font-weight:600; margin-bottom:4px; }
 .slot .hint { color:var(--muted); font-size:12.5px; }
 .slot .file { margin-top:8px; font-size:13px; color:var(--accent); word-break:break-all; min-height:20px; }
+.slot.wide { grid-column:1 / -1; padding:12px; background:#fbfcfe; }
 .slot input { display:none; }
 .controls { display:flex; flex-wrap:wrap; gap:10px; align-items:center; margin-top:14px; }
 button { font:inherit; border-radius:8px; border:1px solid var(--accent); background:var(--accent);
@@ -85,6 +91,12 @@ footer { color:var(--muted); font-size:12px; text-align:center; padding:0 24px 2
         <div class="file" id="nameBefore">no file yet</div>
         <input type="file" id="fileBefore" accept=".txt,.log,text/plain">
       </div>
+      <div class="slot wide" id="slotDump" tabindex="0">
+        <div class="title">3. Optional: add a crash dump</div>
+        <div class="hint">reframework_crash.dmp — attached to the first log (in compare mode: the newer log)</div>
+        <div class="file" id="nameDump">no file yet</div>
+        <input type="file" id="fileDump" accept=".dmp">
+      </div>
     </div>
     <div class="controls">
       <button id="run" disabled>Analyze</button>
@@ -99,7 +111,7 @@ footer { color:var(--muted); font-size:12px; text-align:center; padding:0 24px 2
 <footer>Markdown, HTML and JSON reports: use the CLI (analyze / compare / matrix / check).</footer>
 <script>
 (function () {
-  var state = { after: null, before: null, busy: false };
+  var state = { after: null, before: null, dump: null, busy: false };
   var $ = function (id) { return document.getElementById(id); };
   function setStatus(text, isError) {
     var el = $('status');
@@ -109,6 +121,7 @@ footer { color:var(--muted); font-size:12px; text-align:center; padding:0 24px 2
   function refresh() {
     $('nameAfter').textContent = state.after ? state.after.name : 'no file yet';
     $('nameBefore').textContent = state.before ? state.before.name : 'no file yet';
+    $('nameDump').textContent = state.dump ? state.dump.name : 'no file yet';
     $('run').disabled = state.busy || !state.after;
     $('run').textContent = state.before ? 'Compare' : 'Analyze';
   }
@@ -116,9 +129,11 @@ footer { color:var(--muted); font-size:12px; text-align:center; padding:0 24px 2
     var slot = $(slotId), input = $(inputId);
     function take(file) {
       if (!file) return;
-      if (key === 'after') state.after = file; else state.before = file;
+      state[key] = file;
       refresh();
-      setStatus('Ready: ' + (state.before ? 'compare ' + state.before.name + ' -> ' + state.after.name : 'analyze ' + state.after.name), false);
+      if (!state.after) { setStatus('Now drop the log to triage in slot 1.', false); return; }
+      var what = state.before ? 'compare ' + state.before.name + ' -> ' + state.after.name : 'analyze ' + state.after.name;
+      setStatus('Ready: ' + what + (state.dump ? ' + dump ' + state.dump.name : ''), false);
     }
     slot.addEventListener('click', function () { input.click(); });
     slot.addEventListener('keydown', function (e) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); input.click(); } });
@@ -141,6 +156,21 @@ footer { color:var(--muted); font-size:12px; text-align:center; padding:0 24px 2
       reader.readAsText(file);
     });
   }
+  function readFileBase64(file) {
+    return new Promise(function (resolve, reject) {
+      var reader = new FileReader();
+      reader.onload = function () {
+        var bytes = new Uint8Array(reader.result);
+        var parts = [];
+        for (var i = 0; i < bytes.length; i += 0x8000) {
+          parts.push(String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000)));
+        }
+        resolve(btoa(parts.join('')));
+      };
+      reader.onerror = function () { reject(new Error('Could not read ' + file.name)); };
+      reader.readAsArrayBuffer(file);
+    });
+  }
   async function post(path, payload) {
     var resp = await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
     var data = null;
@@ -154,18 +184,20 @@ footer { color:var(--muted); font-size:12px; text-align:center; padding:0 24px 2
     setStatus('Reading and analyzing...', false);
     try {
       var sanitize = $('sanitize').checked;
-      var afterFile = state.after, beforeFile = state.before;
+      var afterFile = state.after, beforeFile = state.before, dumpFile = state.dump;
       var afterText = await readFile(afterFile);
+      var dumpPayload = dumpFile ? { filename: dumpFile.name, data_base64: await readFileBase64(dumpFile) } : null;
       var data;
       if (beforeFile) {
         var beforeText = await readFile(beforeFile);
         data = await post('/api/compare', {
           before: { filename: beforeFile.name, text: beforeText },
           after: { filename: afterFile.name, text: afterText },
-          sanitize: sanitize
+          sanitize: sanitize,
+          dump: dumpPayload
         });
       } else {
-        data = await post('/api/analyze', { filename: afterFile.name, text: afterText, sanitize: sanitize });
+        data = await post('/api/analyze', { filename: afterFile.name, text: afterText, sanitize: sanitize, dump: dumpPayload });
       }
       $('output').textContent = data.summary || '';
       $('outPanel').classList.remove('hidden');
@@ -178,8 +210,8 @@ footer { color:var(--muted); font-size:12px; text-align:center; padding:0 24px 2
     }
   });
   $('clear').addEventListener('click', function () {
-    state.after = null; state.before = null;
-    $('fileAfter').value = ''; $('fileBefore').value = '';
+    state.after = null; state.before = null; state.dump = null;
+    $('fileAfter').value = ''; $('fileBefore').value = ''; $('fileDump').value = '';
     $('output').textContent = ''; $('outPanel').classList.add('hidden'); $('copy').disabled = true;
     setStatus('Choose a file to begin.', false);
     refresh();
@@ -198,6 +230,7 @@ footer { color:var(--muted); font-size:12px; text-align:center; padding:0 24px 2
   });
   wireDrop('slotAfter', 'fileAfter', 'after');
   wireDrop('slotBefore', 'fileBefore', 'before');
+  wireDrop('slotDump', 'fileDump', 'dump');
   refresh();
 })();
 </script>
@@ -212,8 +245,38 @@ def _clean_name(name: object) -> str:
     return base[:120] or "log.txt"
 
 
+def _decode_dump(dump: object, sanitize: bool) -> Optional[CrashDumpInfo]:
+    """Decode and parse an optional crash-dump upload ({filename, data_base64})."""
+    if dump is None:
+        return None
+    if not isinstance(dump, dict):
+        raise ValueError("dump must be an object with filename and data_base64")
+    encoded = dump.get("data_base64")
+    if not isinstance(encoded, str) or not encoded.strip():
+        raise ValueError("dump.data_base64 must be a non-empty base64 string")
+    try:
+        raw = base64.b64decode(encoded.strip(), validate=True)
+    except (binascii.Error, ValueError) as exc:
+        raise ValueError("dump.data_base64 is not valid base64") from exc
+    if len(raw) > MAX_DUMP_BYTES:
+        raise ValueError(f"crash dump is too large (limit {MAX_DUMP_BYTES:,} bytes)")
+    name = _clean_name(dump.get("filename") or "reframework_crash.dmp")
+    try:
+        return parse_minidump_bytes(raw, source_name=name, sanitize=sanitize)
+    except MinidumpError as exc:
+        raise ValueError(f"crash dump could not be parsed: {exc}") from exc
+
+
+def _attach_dump(result: AnalysisResult, dump: object, sanitize: bool) -> None:
+    info = _decode_dump(dump, sanitize)
+    if info is None:
+        return
+    result.crash_dump = info
+    correlate_log_and_dump(result, info)
+
+
 def analyze_payload(
-    filename: object, text: object, sanitize: bool = True
+    filename: object, text: object, sanitize: bool = True, dump: object = None
 ) -> dict[str, Any]:
     if not isinstance(text, str):
         raise ValueError("text must be a string")
@@ -221,11 +284,19 @@ def analyze_payload(
         raise ValueError(f"log is too large (limit {MAX_TEXT_CHARS:,} characters)")
     name = _clean_name(filename)
     result = analyze_bytes(text.encode("utf-8", errors="replace"), source_name=name, sanitize=sanitize)
-    return {"summary": render_analysis_summary(result), "source": name}
+    _attach_dump(result, dump, sanitize)
+    return {
+        "summary": render_analysis_summary(result),
+        "source": name,
+        "dump": bool(result.crash_dump is not None),
+    }
 
 
 def compare_payload(
-    before: dict[str, Any], after: dict[str, Any], sanitize: bool = True
+    before: dict[str, Any],
+    after: dict[str, Any],
+    sanitize: bool = True,
+    dump: object = None,
 ) -> dict[str, Any]:
     if not isinstance(before, dict) or not isinstance(after, dict):
         raise ValueError("before and after must be objects with filename and text")
@@ -239,10 +310,12 @@ def compare_payload(
     b_clean, a_clean = _clean_name(b_name), _clean_name(a_name)
     b_res = analyze_bytes(b_text.encode("utf-8", errors="replace"), source_name=b_clean, sanitize=sanitize)
     a_res = analyze_bytes(a_text.encode("utf-8", errors="replace"), source_name=a_clean, sanitize=sanitize)
+    _attach_dump(a_res, dump, sanitize)  # the dump belongs to the newer (checked) log
     return {
         "summary": render_comparison_summary(compare_analyses(b_res, a_res)),
         "before": b_clean,
         "after": a_clean,
+        "dump": bool(a_res.crash_dump is not None),
     }
 
 
@@ -302,9 +375,15 @@ class _Handler(BaseHTTPRequestHandler):
         sanitize = payload.get("sanitize", True) is not False
         try:
             if path == "/api/analyze":
-                data = analyze_payload(payload.get("filename"), payload.get("text"), sanitize=sanitize)
+                data = analyze_payload(
+                    payload.get("filename"), payload.get("text"),
+                    sanitize=sanitize, dump=payload.get("dump"),
+                )
             else:
-                data = compare_payload(payload.get("before"), payload.get("after"), sanitize=sanitize)
+                data = compare_payload(
+                    payload.get("before"), payload.get("after"),
+                    sanitize=sanitize, dump=payload.get("dump"),
+                )
         except ValueError as exc:
             self._send_json(400, {"error": str(exc)})
             return

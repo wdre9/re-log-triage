@@ -1,3 +1,4 @@
+import base64
 import json
 import sys
 import threading
@@ -15,6 +16,11 @@ FIXTURES = ROOT / "tests" / "fixtures"
 ENV_LOG = FIXTURES / "env_and_signals.log"
 RFTEST_BEFORE = FIXTURES / "rftest_before.log"
 RFTEST_AFTER = FIXTURES / "rftest_after.log"
+SAMPLE_DMP = FIXTURES / "sample_crash.dmp"
+
+
+def dump_payload(filename="reframework_crash.dmp"):
+    return {"filename": filename, "data_base64": base64.b64encode(SAMPLE_DMP.read_bytes()).decode("ascii")}
 
 
 class WebUiTests(unittest.TestCase):
@@ -51,6 +57,7 @@ class WebUiTests(unittest.TestCase):
         self.assertIn("text/html", ctype)
         self.assertIn("re-log-triage", html)
         self.assertIn("slotAfter", html)
+        self.assertIn("slotDump", html)
         self.assertIn("Local-only", html)
         self.assertNotIn("https://", html)  # fully self-contained page, no external assets
         self.assertNotIn("http://", html)
@@ -126,9 +133,53 @@ class WebUiTests(unittest.TestCase):
         status, _, _ = self.request("GET", "/missing")
         self.assertEqual(status, 404)
 
+    def test_analyze_with_dump(self):
+        text = ENV_LOG.read_text(encoding="utf-8")
+        status, _, body = self.request(
+            "POST", "/api/analyze",
+            {"filename": "env_and_signals.log", "text": text, "dump": dump_payload(r"..\reframework_crash.dmp")},
+        )
+        self.assertEqual(status, 200, body)
+        data = json.loads(body)
+        self.assertTrue(data["dump"])
+        summary = data["summary"]
+        self.assertIn("Crash dump:", summary)
+        self.assertIn("Faulting module: my_mod.dll + 0x1234", summary)
+        self.assertIn("Log cross-check: The dump exception (c0000005 at 0x7ff100001234) matches", summary)
+        self.assertNotIn("alice", summary)
+
+    def test_compare_with_dump_attaches_to_newer_log(self):
+        payload = {
+            "before": {"filename": "rftest_before.log", "text": RFTEST_BEFORE.read_text(encoding="utf-8")},
+            "after": {"filename": "env_and_signals.log", "text": ENV_LOG.read_text(encoding="utf-8")},
+            "dump": dump_payload(),
+        }
+        status, _, body = self.request("POST", "/api/compare", payload)
+        self.assertEqual(status, 200, body)
+        data = json.loads(body)
+        self.assertTrue(data["dump"])
+        # The comparison summary lists the crash-dump signal on the newer (after) log.
+        self.assertIn("REFramework plugin my_mod.dll (+0x1234)", data["summary"])
+
+    def test_invalid_dump_uploads(self):
+        text = ENV_LOG.read_text(encoding="utf-8")
+        bad = {"filename": "x.dmp", "data_base64": "not base64!!"}
+        status, _, body = self.request("POST", "/api/analyze", {"filename": "a.log", "text": text, "dump": bad})
+        self.assertEqual(status, 400)
+        self.assertIn("base64", json.loads(body)["error"])
+        garbage = {"filename": "x.dmp", "data_base64": base64.b64encode(b"this is not a minidump").decode()}
+        status, _, body = self.request("POST", "/api/analyze", {"filename": "a.log", "text": text, "dump": garbage})
+        self.assertEqual(status, 400)
+        self.assertIn("could not be parsed", json.loads(body)["error"])
+        status, _, body = self.request("POST", "/api/analyze", {"filename": "a.log", "text": text, "dump": "x"})
+        self.assertEqual(status, 400)
+        self.assertIn("dump must be an object", json.loads(body)["error"])
+
     def test_payload_limits(self):
         with self.assertRaises(ValueError):
             webui.analyze_payload("x.log", "a" * (webui.MAX_TEXT_CHARS + 1))
+        with self.assertRaises(ValueError):
+            webui.analyze_payload("x.log", "hello", dump={"filename": "x.dmp", "data_base64": ""})
         self.assertEqual(webui._clean_name("../../evil.log"), "evil.log")
         self.assertEqual(webui._clean_name(""), "log.txt")
 
