@@ -9,10 +9,11 @@ from datetime import datetime, timezone
 from typing import Any, Optional
 
 from . import __version__
-from .models import DUMP_CATEGORY_LABELS, AnalysisResult, test_totals
+from .models import DUMP_CATEGORY_LABELS, AnalysisResult, WindowsEvent, test_totals
 from .parser import analyze_file
 from .render_html import _page
 from .render_markdown import clip_detail
+from .win_events import attach_windows_events, describe_event
 
 
 @dataclass
@@ -37,6 +38,7 @@ class MatrixRow:
     failing: list[str] = field(default_factory=list)
     crash_dump: str = ""
     crash_match: str = ""
+    windows_event: str = ""
     warnings: list[str] = field(default_factory=list)
 
 
@@ -145,6 +147,7 @@ def _row_from_result(
         failing=failing,
         crash_dump=crash_dump,
         crash_match=crash_match,
+        windows_event="; ".join(describe_event(e) for e in result.windows_events),
         warnings=list(result.warnings),
     )
 
@@ -154,6 +157,8 @@ def build_matrix(
     labels: Optional[list[str]] = None,
     sanitize: bool = True,
     auto_dump: bool = True,
+    events: Optional[list[WindowsEvent]] = None,
+    event_window: float = 5.0,
 ) -> MatrixResult:
     rows: list[MatrixRow] = []
     for index, path in enumerate(paths):
@@ -163,6 +168,8 @@ def build_matrix(
             sanitize=sanitize,
             dump_path=dump_path if auto_dump else None,
         )
+        if events:
+            attach_windows_events(result, events, window_minutes=event_window)
         label = (
             labels[index]
             if labels and index < len(labels) and labels[index]
@@ -208,9 +215,9 @@ def render_matrix_markdown(matrix: MatrixResult) -> str:
     )
     out.append("")
     out.append(
-        "| Run | Game / TDB | REF core | Dumps | Top fault | Tests (pass/fail/skip/pending) | Crash dump |"
+        "| Run | Game / TDB | REF core | Dumps | Top fault | Tests (pass/fail/skip/pending) | Crash dump | Windows events |"
     )
-    out.append("|---|---|---|---:|---|---|---|")
+    out.append("|---|---|---|---:|---|---|---|---|")
     for row in matrix.rows:
         game = f"{row.game or '?'}" + (
             f" / {row.tdb_version}" if row.tdb_version else ""
@@ -218,7 +225,8 @@ def render_matrix_markdown(matrix: MatrixResult) -> str:
         tests = _tests_text(row)
         out.append(
             f"| {_md(row.label)} | {_md(game)} | {_md(_ref_text(row))} | {row.dumps:,} | "
-            f"{_md(row.top_fault or '—')} | {_md(tests or '—')} | {_md(row.crash_dump or '—')} |"
+            f"{_md(row.top_fault or '—')} | {_md(tests or '—')} | {_md(row.crash_dump or '—')} | "
+            f"{_md(row.windows_event or '—')} |"
         )
     out.append("")
     out.append("## Details")
@@ -237,6 +245,8 @@ def render_matrix_markdown(matrix: MatrixResult) -> str:
                 out.append(f"  - … {len(row.failing) - 12:,} more in the JSON output")
         if row.crash_dump:
             out.append(f"- Crash dump: {row.crash_dump}")
+        if row.windows_event:
+            out.append(f"- Windows events: {row.windows_event}")
         if row.warnings:
             out.append("- Signals:")
             for warning in row.warnings[:8]:
@@ -279,6 +289,8 @@ def render_matrix_summary(matrix: MatrixResult) -> str:
             lines.append(f"    ... {len(row.failing) - 6:,} more in the full report")
         if row.crash_dump:
             lines.append(f"  Crash dump: {row.crash_dump}")
+        if row.windows_event:
+            lines.append(f"  Windows events: {row.windows_event}")
         for warning in row.warnings[:4]:
             lines.append(f"  Signal: {warning}")
         if len(row.warnings) > 4:
@@ -301,7 +313,8 @@ def render_matrix_html(matrix: MatrixResult) -> str:
     parts.append(
         '<div class="table-wrap"><table><thead><tr><th>Run</th><th>Game / TDB</th>'
         "<th>REF core</th><th class=\"num\">Dumps</th><th>Top fault</th>"
-        '<th>Tests (pass/fail/skip/pending)</th><th>Crash dump</th></tr></thead><tbody>'
+        '<th>Tests (pass/fail/skip/pending)</th><th>Crash dump</th>'
+        "<th>Windows events</th></tr></thead><tbody>"
     )
     for row in matrix.rows:
         game = f"{row.game or '?'}" + (
@@ -312,7 +325,8 @@ def render_matrix_html(matrix: MatrixResult) -> str:
             f"<td>{_esc(_ref_text(row))}</td><td class=\"num\">{row.dumps:,}</td>"
             f"<td>{_code(row.top_fault) if row.top_fault else '—'}</td>"
             f"<td>{_esc(_tests_text(row) or '—')}</td>"
-            f"<td>{_esc(row.crash_dump) if row.crash_dump else '—'}</td></tr>"
+            f"<td>{_esc(row.crash_dump) if row.crash_dump else '—'}</td>"
+            f"<td>{_esc(row.windows_event) if row.windows_event else '—'}</td></tr>"
         )
     parts.append("</tbody></table></div>")
     parts.append("<h2>Run details</h2>")
@@ -322,7 +336,7 @@ def render_matrix_html(matrix: MatrixResult) -> str:
         )
         if row.suites:
             parts.append(f'<div class="small">Suites: {_esc(row.suites)}</div>')
-        if row.failing or row.crash_dump or row.warnings:
+        if row.failing or row.crash_dump or row.windows_event or row.warnings:
             parts.append("<ul>")
             for item in row.failing[:12]:
                 parts.append(f"<li>{_esc(item)}</li>")
@@ -330,6 +344,8 @@ def render_matrix_html(matrix: MatrixResult) -> str:
                 parts.append(f"<li>… {len(row.failing) - 12:,} more in the JSON output</li>")
             if row.crash_dump:
                 parts.append(f"<li><b>Crash dump</b>: {_esc(row.crash_dump)}</li>")
+            if row.windows_event:
+                parts.append(f"<li><b>Windows events</b>: {_esc(row.windows_event)}</li>")
             for warning in row.warnings[:8]:
                 parts.append(f"<li><b>Signal</b>: {_esc(warning)}</li>")
             if len(row.warnings) > 8:

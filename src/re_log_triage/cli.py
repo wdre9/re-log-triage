@@ -21,6 +21,11 @@ from .render_markdown import (
     render_comparison_markdown,
     render_comparison_summary,
 )
+from .win_events import (
+    WindowsEventsError,
+    attach_windows_events,
+    load_event_sources,
+)
 
 
 def _write_text(path: str, text: str) -> None:
@@ -71,6 +76,32 @@ def _build_parser() -> argparse.ArgumentParser:
             help="do not replace user names in paths (use for private reports only)",
         )
 
+    def add_event_args(p: argparse.ArgumentParser) -> None:
+        p.add_argument(
+            "--events",
+            action="store_true",
+            help=(
+                "also query the local Windows Application event log for Event 1026 "
+                "(.NET Runtime) and 1000 (Application Error) and match them to the log"
+            ),
+        )
+        p.add_argument(
+            "--events-xml",
+            action="append",
+            metavar="PATH",
+            help="apply Windows events from a 'wevtutil qe ... /f:xml' export (repeatable, offline)",
+        )
+        p.add_argument(
+            "--event-window",
+            type=float,
+            default=5.0,
+            metavar="MIN",
+            help=(
+                "match Windows events written up to this many minutes after the end of "
+                "the log (a 30s grace before the last log line is always allowed; default 5)"
+            ),
+        )
+
     p_analyze = sub.add_parser(
         "analyze", help="analyze one REFramework log (or a crash dump with --dump)"
     )
@@ -88,6 +119,7 @@ def _build_parser() -> argparse.ArgumentParser:
         metavar="PATH",
         help="JSON written by a probe/test script to include as sidecar metrics (repeatable)",
     )
+    add_event_args(p_analyze)
     add_common(p_analyze)
 
     p_compare = sub.add_parser(
@@ -132,6 +164,7 @@ def _build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="do not attach a sibling reframework_crash.dmp automatically",
     )
+    add_event_args(p_matrix)
     add_common(p_matrix)
 
     return parser
@@ -235,6 +268,9 @@ def main(argv: Optional[list[str]] = None) -> int:
             _check_file(parser, args.log, "log file")
         if args.dump:
             _check_file(parser, args.dump, "crash dump")
+        event_xmls = args.events_xml or []
+        for path in event_xmls:
+            _check_file(parser, path, "events XML")
         try:
             if args.log:
                 result = analyze_file(
@@ -247,7 +283,14 @@ def main(argv: Optional[list[str]] = None) -> int:
                 result = analyze_dump_only(
                     args.dump, sanitize=sanitize, metrics_paths=metrics
                 )
-        except (OSError, MinidumpError, ValueError) as exc:
+            if args.events or event_xmls:
+                events = load_event_sources(
+                    args.events, event_xmls, sanitize=sanitize
+                )
+                attach_windows_events(
+                    result, events, window_minutes=args.event_window
+                )
+        except (OSError, MinidumpError, WindowsEventsError, ValueError) as exc:
             parser.error(str(exc))
         return _emit_analysis(args, result)
 
@@ -279,14 +322,24 @@ def main(argv: Optional[list[str]] = None) -> int:
         for path in args.paths:
             if not os.path.exists(path):
                 parser.error(f"input not found: {path}")
+        event_xmls = args.events_xml or []
+        for path in event_xmls:
+            _check_file(parser, path, "events XML")
         try:
+            events = (
+                load_event_sources(args.events, event_xmls, sanitize=sanitize)
+                if (args.events or event_xmls)
+                else None
+            )
             matrix = build_matrix(
                 args.paths,
                 labels=labels or None,
                 sanitize=sanitize,
                 auto_dump=not args.no_auto_dump,
+                events=events,
+                event_window=args.event_window,
             )
-        except (OSError, MinidumpError, ValueError) as exc:
+        except (OSError, MinidumpError, WindowsEventsError, ValueError) as exc:
             parser.error(str(exc))
         return _emit_matrix(args, matrix)
 

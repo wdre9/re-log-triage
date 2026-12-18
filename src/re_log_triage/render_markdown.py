@@ -15,9 +15,11 @@ from .models import (
     EnvironmentInfo,
     FaultGroup,
     TestSuiteResult,
+    WindowsEvent,
     test_totals,
 )
 from .parser import KIND_LABELS, format_hex
+from .win_events import describe_event
 
 MD_LIMIT_FRAMES = 10
 
@@ -210,6 +212,62 @@ def fmt_scalar(value: object) -> str:
 
 def _dump_category(category: str) -> str:
     return DUMP_CATEGORY_LABELS.get(category, category or "unknown")
+
+
+def _plain_frame(frame: str) -> str:
+    """Plain-text stack frame without characters that Markdown would interpret."""
+    return frame.replace("`", "'").replace("*", "")
+
+
+def _render_windows_events_md(result: AnalysisResult) -> list[str]:
+    out: list[str] = ["## Windows events", ""]
+    out.append(
+        "Matched from the Windows Application event log by time window and application name."
+    )
+    out.append("")
+    for event in result.windows_events:
+        if event.provider == ".NET Runtime" and event.event_id == 1026:
+            out.append(
+                f"- **{event.provider} {event.event_id}** at {md_code(event.timestamp_utc)} — "
+                f"application {md_code(event.application)}, CoreCLR {md_code(event.coreclr_version)}, "
+                f".NET {md_code(event.dotnet_version)}"
+            )
+            if event.description:
+                out.append(f"  - Description: {event.description}")
+            if event.stack:
+                out.append(f"  - Managed stack ({len(event.stack)} frame(s)):")
+                for frame in event.stack[:16]:
+                    out.append(f"    - {md_code(frame)}")
+                if len(event.stack) > 16:
+                    out.append(f"    - … {len(event.stack) - 16} more frame(s) in the JSON output")
+        elif event.provider == "Application Error" and event.event_id == 1000:
+            out.append(
+                f"- **{event.provider} {event.event_id}** at {md_code(event.timestamp_utc)} — "
+                f"application {md_code(event.application)}, faulting module "
+                f"{md_code(event.faulting_module)} {md_code(event.module_version)} + "
+                f"{md_code(event.fault_offset)}, code {md_code(event.exception_code)}"
+            )
+            if event.application_path:
+                out.append(f"  - Faulting app path: {md_code(event.application_path)}")
+        else:
+            suffix = f" — {clip_detail(event.summary, 200)}" if event.summary else ""
+            out.append(
+                f"- **{event.provider} {event.event_id}** at {md_code(event.timestamp_utc)}{suffix}"
+            )
+    out.append("")
+    return out
+
+
+def _render_windows_events_summary(result: AnalysisResult) -> list[str]:
+    lines = ["", f"Windows events: {len(result.windows_events)} matched"]
+    for event in result.windows_events:
+        lines.append("  " + describe_event(event).replace("`", "'"))
+        if event.stack:
+            for frame in event.stack[:8]:
+                lines.append(f"    at {_plain_frame(frame)}")
+            if len(event.stack) > 8:
+                lines.append(f"    ... {len(event.stack) - 8} more frame(s) in the full report")
+    return lines
 
 
 def _render_environment_md(result: AnalysisResult) -> list[str]:
@@ -498,6 +556,9 @@ def render_analysis_markdown(result: AnalysisResult) -> str:
         for warning in result.warnings:
             out.append(f"- {warning}")
         out.append("")
+
+    if result.windows_events:
+        out.extend(_render_windows_events_md(result))
 
     if result.crash_dump:
         out.extend(_render_crash_dump_md(result.crash_dump))
@@ -926,6 +987,8 @@ def render_analysis_summary(result: AnalysisResult) -> str:
                 lines.append(f"    ... {len(items) - 20:,} more in the full report")
     if result.crash_dump:
         lines.extend(_render_crash_dump_summary(result.crash_dump))
+    if result.windows_events:
+        lines.extend(_render_windows_events_summary(result))
     if result.event_groups:
         lines.extend(_render_event_digest_summary(result))
     if result.sidecar:

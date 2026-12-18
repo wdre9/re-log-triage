@@ -1,0 +1,11 @@
+<Event xmlns='http://schemas.microsoft.com/win/2004/08/events/event'><System><Provider Name='Application Error' Guid='{a0e9b465-b939-57d7-b27d-95d8e925ff57}'/><EventID>1000</EventID><Version>0</Version><Level>2</Level><Task>100</Task><Opcode>0</Opcode><Keywords>0x8000000000000000</Keywords><TimeCreated SystemTime='2026-12-18T11:42:08.3237540Z'/><EventRecordID>50293</EventRecordID><Correlation/><Execution ProcessID='26048' ThreadID='27480'/><Channel>Application</Channel><Computer>PC-20251111ULDS</Computer><Security UserID='S-1-5-21-3166524249-4157960382-2803469083-500'/></System><EventData><Data Name='AppName'>re4.exe</Data><Data Name='AppVersion'>1.5.9.0</Data><Data Name='AppTimeStamp'>69a8f652</Data><Data Name='ModuleName'>coreclr.dll</Data><Data Name='ModuleVersion'>10.0.1226.42308</Data><Data Name='ModuleTimeStamp'>6a89b724</Data><Data Name='ExceptionCode'>c0000005</Data><Data Name='FaultingOffset'>00000000003596cf</Data><Data Name='ProcessId'>0x3f38</Data><Data Name='ProcessCreationTime'>0x1dd8ee4aaad97fb</Data><Data Name='AppPath'>D:\SteamLibrary\steamapps\common\RESIDENT EVIL 4  BIOHAZARD RE4\re4.exe</Data><Data Name='ModulePath'>C:\Program Files\dotnet\shared\Microsoft.NETCore.App\10.0.12\coreclr.dll</Data><Data Name='IntegratorReportId'>a0d13ea6-2125-4dd5-8b10-c20aa0e229d1</Data><Data Name='PackageFullName'></Data><Data Name='PackageRelativeAppId'></Data></EventData></Event>
+<Event xmlns='http://schemas.microsoft.com/win/2004/08/events/event'><System><Provider Name='.NET Runtime'/><EventID Qualifiers='0'>1026</EventID><Version>0</Version><Level>2</Level><Task>0</Task><Opcode>0</Opcode><Keywords>0x80000000000000</Keywords><TimeCreated SystemTime='2026-12-18T11:42:04.4081738Z'/><EventRecordID>50292</EventRecordID><Correlation/><Execution ProcessID='16184' ThreadID='0'/><Channel>Application</Channel><Computer>PC-20251111ULDS</Computer><Security/></System><EventData><Data>Application: re4.exe
+CoreCLR Version: 10.0.1226.42308
+.NET Version: 10.0.12
+Description: The process was terminated due to an unhandled exception.
+Stack:
+   at &lt;Module&gt;.reframework.API.ManagedObject.get_ref_count(ManagedObject*)
+   at REFrameworkNET.ManagedObject.Internal_Finalize()
+   at REFrameworkNET.ManagedObject.Finalize()
+   at System.GC.RunFinalizers()
+</Data></EventData></Event>

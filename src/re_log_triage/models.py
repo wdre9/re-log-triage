@@ -214,6 +214,26 @@ def test_totals(suites: list[TestSuiteResult]) -> dict[str, int]:
 
 
 @dataclass
+class WindowsEvent:
+    """One Windows Application log event matched to a log (Event 1026 / 1000 etc.)."""
+
+    provider: str
+    event_id: int
+    timestamp_utc: str
+    application: str = ""
+    application_path: str = ""
+    faulting_module: str = ""
+    module_version: str = ""
+    exception_code: str = ""
+    fault_offset: str = ""
+    coreclr_version: str = ""
+    dotnet_version: str = ""
+    description: str = ""
+    stack: list[str] = field(default_factory=list)
+    summary: str = ""
+
+
+@dataclass
 class AnalysisResult:
     meta: LogMeta
     call_stack_total: int = 0
@@ -233,6 +253,7 @@ class AnalysisResult:
     event_groups: list[LogEventGroup] = field(default_factory=list)
     sidecar: list[SidecarMetrics] = field(default_factory=list)
     crash_dump: Optional[CrashDumpInfo] = None
+    windows_events: list[WindowsEvent] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
     avg_invoke_block_lines: Optional[float] = None
     median_invoke_block_lines: Optional[float] = None

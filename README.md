@@ -4,7 +4,7 @@ Offline triage reports for REFramework logs. Point it at `re2_framework_log.txt`
 
 REFramework asks users to upload the whole log, but a single log can contain hundreds of repeated `Call stack:` dumps. `re-log-triage` separates the noise from the signal without running the game or sending anything over the network.
 
-Status: **v0.5.0** — validated against real REFramework logs from RE4, Dragons Dogma 2, the in-game `rftest` suites, real `reframework_crash.dmp` files and a 5-run RE4 experiment for REFramework PR #1923.
+Status: **v0.6.0** — validated against real REFramework logs from RE4, Dragons Dogma 2, the in-game `rftest` suites, real `reframework_crash.dmp` files, real Windows Application events from a CoreCLR finalizer crash and a 5-run RE4 experiment for REFramework PR #1923.
 
 ## What it does
 
@@ -32,6 +32,7 @@ Status: **v0.5.0** — validated against real REFramework logs from RE4, Dragons
 - Prints a plain-text evidence card with `--summary`: no headings, bullets, bold markers or backticks, intended for pasting into issue comments or PR descriptions (a backtick inside a .NET generic name such as ``Dictionary`2`` is printed as an apostrophe so it cannot start a code span).
 - `compare` mode diffs two logs (before/after a patch): line counts, dumps, invoke errors, suppressed lines, per-fault-group changes, and test-suite results (test counts plus per-test changes: fixed, pending resolved, now skipped, new failure, regressed, still failing, added, removed), with an optional plain-text summary. A `FAIL`/`PENDING` test that becomes `SKIP` is reported as "Now skipped" together with the skip reason.
 - **Multi-run evidence matrix**: `matrix` takes several logs or run folders and prints one table: run label, game / TDB version, REFramework core build, dump count and top fault, test totals with per-suite breakdown (`29/0/0/0`), failing or pending tests, crash-dump fault summary and log cross-check, and signals. A folder uses `re2_framework_log.txt` inside it; a sibling `reframework_crash.dmp` is attached automatically. `--label` names each row; Markdown, HTML, JSON and plain-text `--summary` outputs are available.
+- **Windows event log evidence**: `analyze` and `matrix` accept `--events` (query the local Windows Application log for Event 1026 `.NET Runtime` and Event 1000 `Application Error` through the built-in `wevtutil`, Windows only) or `--events-xml PATH` (apply a `wevtutil qe ... /f:xml` export offline on any platform; repeatable). Crash-like events are matched to the end of the log by application name and time (from 30 seconds before the last log line up to `--event-window` minutes after it, default 5). Event 1026 contributes the managed exception stack (for example `get_ref_count` ← `Internal_Finalize` ← `Finalize` ← `GC.RunFinalizers`); Event 1000 contributes faulting module, version, exception code and offset (for example `coreclr.dll + 0x3596cf`). This is how a silent CoreCLR crash without `reframework_crash.dmp` is explained. Matching events also replace the generic abrupt-termination hint and add a concise evidence line.
 - A run whose log ends with unresolved pending tests and no clean shutdown line is flagged as an abrupt termination (for example a silent CoreCLR failfast) with a hint to check the Windows Application event log.
 
 ## Install
@@ -64,6 +65,11 @@ re-log-triage analyze re2_framework_log.txt --dump reframework_crash.dmp --metri
 
 # Analyze a crash dump on its own (no log)
 re-log-triage analyze --dump reframework_crash.dmp --summary
+
+# Add Windows Application events (live wevtutil query on Windows, or a saved XML export)
+re-log-triage analyze re2_framework_log.txt --events --summary
+re-log-triage analyze re2_framework_log.txt --events-xml events.xml --event-window 5 --summary
+wevtutil qe Application /q:"*[System[(EventID=1026 or EventID=1000)]]" /f:xml /rd:true /c:1000 > events.xml
 
 # Compare before/after logs, including numeric sidecar metrics
 re-log-triage compare before.txt after.txt --before-metrics before.json --after-metrics after.json --md diff.md --html diff.html
@@ -109,6 +115,7 @@ See [`examples/sample_report.md`](examples/sample_report.md) and [`examples/samp
 | Sidecar metrics | Scalar leaves flattened from a JSON file (80 leaves max, depth 5, lists longer than 8 items skipped). `compare` builds deltas only for numeric values present on either side; booleans and strings are shown in single-log reports but not turned into deltas. |
 | Matrix tests column | `passed/failed/skipped/pending` totals across all suites of that run, followed by the suite name (single suite) or the number of suites; the `## Details` section lists each suite's own `pass/fail/skip/pending`. |
 | Now skipped | In `compare`, a test whose status changes from `FAIL` or `PENDING` to `SKIP`; the skip detail is shown next to it. |
+| Windows events | Events parsed from `wevtutil qe Application /f:xml` output (`--events-xml`) or queried live (`--events`). `is_crash_event` requires Event 1026 (.NET Runtime) with at least one stack frame or Event 1000 (Application Error) with a faulting module. Matching: application name starts with `Game name` and event time lies in `[last log line - 30s, last log line + --event-window minutes]`. |
 
 ## Validation and regression
 
@@ -130,6 +137,7 @@ The test suite runs in CI on Ubuntu and Windows with Python 3.10 and 3.13. Fixtu
 - `env_and_signals.log` — startup header, plugins loaded/skipped with a required version, event digest (including known-noise lines) and a global crash block with `Module:`; its RIP matches `sample_crash.dmp`.
 - `sample_crash.dmp` — tiny synthetic `MiniDumpNormal` with six modules (game exe, `dinput8.dll`, a plugin, a game-folder DLL, a third-party overlay DLL and `ntdll.dll`); the exception sits in the plugin at `+0x1234`.
 - `sample_metrics.json` / `sample_metrics_after.json` — sidecar JSON with nested objects, a small list, a skipped long list and a user path to sanitise.
+- `windows_events_1923.xml` — the two real Application events from the `1923-1page-master` RE4 run: `.NET Runtime` 1026 with the four-frame managed stack (`get_ref_count` ← `Internal_Finalize` ← `Finalize` ← `GC.RunFinalizers`) and `Application Error` 1000 (`coreclr.dll 10.0.1226.42308 + 0x3596cf`, `c0000005`).
 
 ### Full-log evidence check
 
@@ -180,6 +188,13 @@ A five-run RE4 experiment for REFramework PR #1923 (weak `ManagedObject` finaliz
 
 One additional faithful-order probe run crashed a game thread inside the protected page range (`re4.exe + 0x3acc678`), which is why the README recommends treating page-protection probes as evidence for a single run, not as a stable CI test. The run folders are local artifacts and are not committed.
 
+### Windows event matching checks (v0.6.0)
+
+- `analyze 1923-1page-master/re2_framework_log.txt --events-xml windows_events_1923.xml --summary` matches both real events, prints the four managed stack frames and `coreclr.dll + 0x3596cf`, and replaces the generic abrupt-termination hint with a pointer to the attached evidence.
+- `analyze 1923-pr/... --events-xml windows_events_1923.xml` matches nothing: the same-day run ended at 16:51 local, about three hours before the 19:42 crash events.
+- `matrix` over the four PR #1923 RE4 runs with `--events-xml windows_events_1923.xml` fills the Windows events column only for the `1923-1page-master` row; a later run 4 minutes after the crash (not in that matrix) is correctly rejected by the 30-second before-end grace.
+- A live `wevtutil` query on the Windows host returned 626 recent Event 1026/1000 records, 55 of them crash-like, and parsed them with the standard library only.
+
 ## Privacy
 
 - Everything runs locally; no network calls, no telemetry, no symbol downloads.
@@ -187,9 +202,10 @@ One additional faithful-order probe run crashed a game thread inside the protect
 - The source path itself is sanitised in reports; the SHA-256 is included so two people can confirm they analysed the same file.
 - Logs can still contain game paths, script names, Steam library paths and mod names. Read a report before posting it publicly.
 
-## Limitations (v0.5)
+## Limitations (v0.6)
 
-- `matrix` auto-attaches only a sibling file named exactly `reframework_crash.dmp`; other dump names need `analyze --dump`. It does not read sidecar metrics or Windows event logs; the abrupt-termination signal only tells you where to look.
+- `matrix` auto-attaches only a sibling file named exactly `reframework_crash.dmp`; other dump names need `analyze --dump`. It does not read sidecar metrics.
+- Windows event matching is name + time based: an unrelated crash of the same game exe within the window (or a crash of a process whose name does not start with `Game name`) can be missed or wrongly attached. The window is 30 seconds before to `--event-window` minutes after the last log line; widen it explicitly with `--event-window` when needed. `--events` needs Windows and `wevtutil`; `--events-xml` works everywhere. Only Event 1026 (.NET Runtime) and 1000 (Application Error) are queried; Event 1000 data fields follow the standard 15-field Application Error layout.
 - The abrupt-termination signal fires only when tests are still pending/unresolved, there is no clean shutdown line, and no REFramework `Exception occurred:` block exists; a crash with a REF dump or no tests keeps its normal signals.
 
 - Text heuristics, not a debugger: it does not load PDBs, symbolise addresses, walk crash dump stacks or inspect a running game.
@@ -217,6 +233,7 @@ src/re_log_triage/
   parser.py          log parsing, environment/plugins, event digest, fault classification
   minidump.py        offline MiniDumpNormal parser and log<->dump correlation
   sidecar.py         JSON sidecar flattening for probe/test metrics
+  win_events.py      Windows Application event log (1026 / 1000) parse + matching
   matrix.py          multi-run evidence matrix (table + renderers)
   compare.py         before/after metrics, group diffs, test and sidecar diffs
   render_markdown.py Markdown reports and plain-text summaries
@@ -230,6 +247,7 @@ tests/
   test_rftest.py
   test_enrich.py
   test_matrix.py
+  test_win_events.py
 scripts/
   verify_evidence_logs.py
 examples/

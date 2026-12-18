@@ -308,6 +308,51 @@ def _crash_dump_html(dump: CrashDumpInfo) -> str:
     return "\n".join(parts)
 
 
+def _windows_events_html(result: AnalysisResult) -> str:
+    parts = [
+        "<h2>Windows events</h2>",
+        '<div class="panel"><div class="small">Matched from the Windows Application event log '
+        "by time window and application name.</div></div>",
+    ]
+    for event in result.windows_events:
+        meta: list[str] = [
+            f"<div><b>{esc(event.provider)} {event.event_id}</b> · {code(event.timestamp_utc)}</div>"
+        ]
+        extra = ""
+        if event.provider == ".NET Runtime" and event.event_id == 1026:
+            meta.append(
+                f"<div><b>Application</b> · {code(event.application)} · "
+                f"<b>CoreCLR</b> · {code(event.coreclr_version)} · "
+                f"<b>.NET</b> · {code(event.dotnet_version)}</div>"
+            )
+            if event.description:
+                meta.append(f"<div><b>Description</b> · {esc(event.description)}</div>")
+            if event.stack:
+                items = "".join(
+                    f"<li>{code(frame)}</li>" for frame in event.stack[:16]
+                )
+                if len(event.stack) > 16:
+                    items += f"<li>… {len(event.stack) - 16} more frame(s) in the JSON output</li>"
+                extra = f"<div><b>Managed stack ({len(event.stack)} frame(s))</b><ul>{items}</ul></div>"
+        elif event.provider == "Application Error" and event.event_id == 1000:
+            meta.append(
+                f"<div><b>Application</b> · {code(event.application)} · "
+                f"<b>Faulting module</b> · {code(event.faulting_module)} "
+                f"{code(event.module_version)} + {code(event.fault_offset)} · "
+                f"<b>Code</b> · {code(event.exception_code)}</div>"
+            )
+            if event.application_path:
+                meta.append(
+                    f"<div><b>Faulting app path</b> · {code(event.application_path)}</div>"
+                )
+        else:
+            meta.append(f"<div>{esc(event.summary)}</div>")
+        parts.append(
+            '<div class="panel"><div class="meta">' + "".join(meta) + "</div>" + extra + "</div>"
+        )
+    return "\n".join(parts)
+
+
 def _event_digest_html(result: AnalysisResult) -> str:
     actionable = [g for g in result.event_groups if not g.is_noise]
     noise = [g for g in result.event_groups if g.is_noise]
@@ -437,6 +482,9 @@ def render_analysis_html(result: AnalysisResult) -> str:
         for w in result.warnings:
             parts.append(f"<li>{esc(w)}</li>")
         parts.append("</ul></div>")
+
+    if result.windows_events:
+        parts.append(_windows_events_html(result))
 
     if result.crash_dump:
         parts.append(_crash_dump_html(result.crash_dump))

@@ -2,6 +2,11 @@
 
 This file records what was deliberately left for later. Nothing here is promised for a specific release; items move into code only when a real triage task needs them.
 
+## Done in v0.6.0
+
+- Windows event log evidence: new `win_events.py` parses `wevtutil qe Application /f:xml` output for Event 1026 (.NET Runtime managed stack) and Event 1000 (Application Error faulting module, version, exception code, offset). `analyze`/`matrix` accept `--events` (live Windows query), `--events-xml` (offline export, repeatable) and `--event-window` (minutes after the log end; 30 s grace before it). Matching events are attached to the report, `--summary` and the matrix "Windows events" column, replace the generic abrupt-termination hint and add a concise evidence warning.
+- Fixtures and tests: `windows_events_1923.xml` (two real events from the PR #1923 RE4 experiment) and `tests/test_win_events.py`; 66 unit tests; real checks on the 1923 run folders and a live `wevtutil` query.
+
 ## Done in v0.5.0
 
 - `matrix` subcommand: summarize several logs or run folders in one Markdown/HTML/JSON/plain-text table (environment, dumps, top fault, test totals and per-suite breakdown, failing/pending tests, crash-dump fault + cross-check, signals). Folders use `re2_framework_log.txt` and auto-attach a sibling `reframework_crash.dmp`; `--label` names rows; `--no-auto-dump` disables auto-detection.
