@@ -229,6 +229,23 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     add_event_args(p_check)
 
+    p_ui = sub.add_parser(
+        "ui",
+        help="start a local-only web UI (127.0.0.1): drag one log to triage or two logs to compare",
+    )
+    p_ui.add_argument(
+        "--port",
+        type=int,
+        default=8765,
+        metavar="PORT",
+        help="port on 127.0.0.1 (default 8765; 0 picks a free port)",
+    )
+    p_ui.add_argument(
+        "--no-open",
+        action="store_true",
+        help="do not open the default browser automatically",
+    )
+
     return parser
 
 
@@ -470,6 +487,11 @@ def main(argv: Optional[list[str]] = None) -> int:
             _write_json(args.json_path, result.to_dict())
             print(f"Wrote JSON: {args.json_path}", file=sys.stderr)
         return 0 if result.passed else 1
+
+    if args.command == "ui":
+        from .webui import serve
+
+        return serve(port=args.port, open_browser=not args.no_open)
 
     parser.error("unknown command")
     return 2

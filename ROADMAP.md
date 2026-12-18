@@ -2,6 +2,12 @@
 
 This file records what was deliberately left for later. Nothing here is promised for a specific release; items move into code only when a real triage task needs them.
 
+## Done in v0.8.0
+
+- Local web UI (`ui` subcommand, `webui.py`, standard library only): serves a self-contained page on `127.0.0.1` (default port 8765, `--port`, `--no-open`) with two drag-and-drop / file-picker slots (one log to analyze, or an older log + current log to compare), an Analyze/Compare button, a "Sanitize user paths" toggle (on by default), a Copy-evidence-card button and a plain-text output panel.
+- JSON endpoints `POST /api/analyze` (`{filename, text, sanitize}`) and `POST /api/compare` (`{before:{filename,text}, after:{filename,text}, sanitize}`) wrap `analyze_bytes` + `render_analysis_summary` / `compare_analyses` + `render_comparison_summary`; `GET /healthz` reports version. Request bodies are capped (32 MiB body, 10M characters per log), filenames are reduced to a clean basename, errors return JSON 400/404/413, responses are `no-store` + `nosniff`.
+- `tests/test_webui.py` (live local server on an ephemeral port: index, health, analyze with default sanitisation, unsanitised opt-out, compare, invalid requests, limits); 114 unit tests pass. The page has no external assets and balanced HTML.
+
 ## Done in v0.7.1
 
 - `check` subcommand: CI gate that exits 0 on pass, 1 on failure, 2 on usage errors. Single-log default checks `test-failed,test-pending,suite-mismatch,dump-mismatch`; optional `plugin-fault`, `any-dump`; compare mode (`--before`) defaults `regression,dump-mismatch` with optional `new-fault-groups` and the single checks on the checked log; `--checks` replaces defaults; `--dump`, `--metrics`, `--events`, `--events-xml`, `--event-window` and `--json` supported. Plain-text PASS/FAIL report without Markdown markers.
@@ -77,21 +83,11 @@ The built-in dump reader stops at module + offset. If `minidump-stackwalk` (rust
 
 A separate online subcommand could fetch `re2_framework_log.txt` / `reframework_crash.dmp` attachments from an issue and search existing issues by crash signature (game, TDB version, exception code, faulting module + offset, top fault group). Keep it out of the offline core and deferred until external users or a batch triage need it.
 
-### 4. Human-friendly frontend
+### 4. Human-friendly frontend (done in v0.8.0)
 
-Decision trigger: if after continued use the CLI is mainly driven by scripts/agents and there are still no external CLI users, add a local frontend for humans instead of more CLI flags.
+`re-log-triage ui` serves a local-only page on `127.0.0.1` with drag-and-drop for one log (summary, top fault groups, signals) or two logs (comparison), a Copy-evidence-card button and a sanitize toggle. Still deferred for the UI: uploading `reframework_crash.dmp` and other binary companions (use the CLI for dumps, matrix and `check`), downloading Markdown/HTML/JSON files from the page, and any non-local hosting (the UI intentionally binds to 127.0.0.1 with no authentication).
 
-Candidate shape, reusing the existing Python core:
-
-- Drag-and-drop one log to get the summary, top fault groups and signals.
-- Drop two logs (before and after) for the comparison view.
-- One button to copy the plain-text evidence card.
-- Toggle for path sanitisation before sharing.
-- Local-only, no server or network requirement; Markdown/HTML/JSON/CLI outputs stay available for automation.
-
-Not started. The core functions already separate parsing, comparison and rendering, so a small local UI can wrap them without changing the CLI behaviour.
-
-### 4. Possible later polish
+### 5. Possible later polish
 
 - Keep more real log excerpts as regression fixtures when new REFramework log variants appear.
 - A `--redact` pattern option if reports need to hide paths beyond user home directories.

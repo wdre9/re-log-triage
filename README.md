@@ -4,7 +4,7 @@ Offline triage reports for REFramework logs. Point it at `re2_framework_log.txt`
 
 REFramework asks users to upload the whole log, but a single log can contain hundreds of repeated `Call stack:` dumps. `re-log-triage` separates the noise from the signal without running the game or sending anything over the network.
 
-Status: **v0.7.1** — validated against real REFramework logs from RE4, Dragons Dogma 2, the in-game `rftest` suites, real `reframework_crash.dmp` files, real Windows Application events from a CoreCLR finalizer crash, a 5-run RE4 experiment for REFramework PR #1923 and real issue bundles (`re2_framework_log.prev.txt`, `re2_fw_config.txt`, `probe.json`).
+Status: **v0.8.0** — validated against real REFramework logs from RE4, Dragons Dogma 2, the in-game `rftest` suites, real `reframework_crash.dmp` files, real Windows Application events from a CoreCLR finalizer crash, a 5-run RE4 experiment for REFramework PR #1923 and real issue bundles (`re2_framework_log.prev.txt`, `re2_fw_config.txt`, `probe.json`).
 
 ## What it does
 
@@ -34,6 +34,7 @@ Status: **v0.7.1** — validated against real REFramework logs from RE4, Dragons
 - `compare` mode diffs two logs (before/after a patch): line counts, dumps, invoke errors, suppressed lines, per-fault-group changes, and test-suite results (test counts plus per-test changes: fixed, pending resolved, now skipped, new failure, regressed, still failing, added, removed), with an optional plain-text summary. A `FAIL`/`PENDING` test that becomes `SKIP` is reported as "Now skipped" together with the skip reason.
 - **Multi-run evidence matrix**: `matrix` takes several logs or run folders and prints one table: run label, game / TDB version, REFramework core build, dump count and top fault, test totals with per-suite breakdown (`29/0/0/0`), failing or pending tests, crash-dump fault summary and log cross-check, and signals. A folder uses `re2_framework_log.txt` inside it; a sibling `reframework_crash.dmp` is attached automatically. `--label` names each row; Markdown, HTML, JSON and plain-text `--summary` outputs are available. Issue-bundle companions next to a log are discovered automatically (`--no-bundle` disables this): `re2_framework_log.prev.txt` is analysed as the previous run and summarized as a delta (tests pass/fail/skip/pending, new failures and fixed tests, dumps, actionable error groups, global exceptions, REF commit change); `re2_fw_config.txt` is summarized (settings count, how many are true, enabled flags); `reframework_revision.txt` contributes its first non-empty line; `probe.json` and `*metrics*.json` sidecars are flattened onto the row (keys prefixed with the file name when there are several) with the same path sanitisation as elsewhere.
 - **Optional `minidump-stackwalk` integration**: `analyze log --dump reframework_crash.dmp --stackwalk [PATH]` runs rust-minidump's `minidump-stackwalk --json --pretty --no-interactive` (from PATH or an explicit path) and adds its crashing-thread frames (module, module offset, function, file/line if symbolized, trust level, crash type/address, loaded-symbol counts) to the Crash dump section, `--summary` and JSON. `--symbols-url URL` (repeatable) is forwarded for symbolication through a symbol server; without it stackwalk only unwinds with local/default info. The core stays standard-library only: nothing is invoked unless `--stackwalk` is passed, and a missing binary is reported as a clear error.
+- **Local web UI (`ui`)**: `re-log-triage ui` starts a local-only page on `http://127.0.0.1:8765/` (standard library only; `--port PORT`, `--no-open`). Drop one REFramework log into the first slot and press Analyze to get the plain-text evidence card (summary, top fault groups, signals, digest, crash dump/dump scan if present in the log), or drop an older log into the second slot to get the comparison evidence card instead. A "Sanitize user paths" toggle (on by default) controls masking before sharing, and "Copy evidence card" copies the plain-text result. Files are read in the browser and posted to the local Python process only; nothing is written to disk, uploaded, or fetched from the network, and the page has no external assets.
 - **CI gate (`check`)**: `re-log-triage check log [--before old.log] [--dump dump] [--checks ...] [--json out.json]` prints a plain-text PASS/FAIL line per condition and exits `0` when every condition passes, `1` when any fails, `2` for usage errors. Single-log default checks: `test-failed` (any FAIL test), `test-pending` (unresolved pending tests), `suite-mismatch` (last `DONE` snapshot disagrees with parsed results) and `dump-mismatch` (attached crash dump does not match the log). Optional single checks: `plugin-fault` (crash inside an REFramework plugin) and `any-dump` (any `Call stack:` dump in the log). With `--before` the defaults become `regression` (tests whose change is `regressed` or `new_failure`) and `dump-mismatch`; extra compare checks are `new-fault-groups` plus the single checks evaluated on the checked log; a comma-separated `--checks` list replaces the defaults. `--events`/`--events-xml`/`--metrics` are accepted for the checked log.
 - **Windows event log evidence**: `analyze` and `matrix` accept `--events` (query the local Windows Application log for Event 1026 `.NET Runtime` and Event 1000 `Application Error` through the built-in `wevtutil`, Windows only) or `--events-xml PATH` (apply a `wevtutil qe ... /f:xml` export offline on any platform; repeatable). Crash-like events are matched to the end of the log by application name and time (from 30 seconds before the last log line up to `--event-window` minutes after it, default 5). Event 1026 contributes the managed exception stack (for example `get_ref_count` ← `Internal_Finalize` ← `Finalize` ← `GC.RunFinalizers`); Event 1000 contributes faulting module, version, exception code and offset (for example `coreclr.dll + 0x3596cf`). This is how a silent CoreCLR crash without `reframework_crash.dmp` is explained. Matching events also replace the generic abrupt-termination hint and add a concise evidence line.
 - A run whose log ends with unresolved pending tests and no clean shutdown line is flagged as an abrupt termination (for example a silent CoreCLR failfast) with a hint to check the Windows Application event log.
@@ -68,6 +69,10 @@ re-log-triage analyze re2_framework_log.txt --dump reframework_crash.dmp --metri
 
 # Analyze a crash dump on its own (no log)
 re-log-triage analyze --dump reframework_crash.dmp --summary
+
+# Local-only web UI (drag-and-drop one log, or two logs to compare)
+re-log-triage ui
+re-log-triage ui --port 9000 --no-open
 
 # CI gate: exit 0 when tests pass, nothing is pending, DONE counts match and an attached dump matches the log
 re-log-triage check run-after.log --checks test-failed,test-pending,suite-mismatch,dump-mismatch --json check.json
@@ -232,7 +237,11 @@ One additional faithful-order probe run crashed a game thread inside the protect
 - RE4 rftest run folders: `1923-1page-pr`, `1922-pr`, `1920-full` and `1921-full` exit 0 with the four default checks; `1923-baseline` and `1923-1page-master` exit 1 on `test-pending` (2 unresolved pending tests); `1923-pr` and `1922-baseline` exit 1 on `test-failed`. `check 1923-1page-pr --before 1923-1page-master` exits 0 with `regression: 0 regressed or new failing tests (fixed/resolved: 2)`.
 - `check re4-original\re2_framework_log.txt --dump re4-original\reframework_crash.dmp --checks test-failed,test-pending,suite-mismatch,dump-mismatch,plugin-fault` exits 0 (no test suites; dump cross-check `no-log-exception`; fault is in `dinput8.dll` core, not a plugin).
 
-## Limitations (v0.7.1)
+### Local UI checks (v0.8.0)
+
+- `tests/test_webui.py` starts a real `LocalServer` on an ephemeral `127.0.0.1` port and checks: index page (self-contained, no external URLs, balanced HTML), `/healthz`, `/api/analyze` (default sanitisation masks a planted `C:\Users\alice\...` path, `sanitize:false` keeps it, traversal filename reduced to a basename, summary has no Markdown markers), `/api/compare` on the `rftest_before.log` → `rftest_after.log` fixtures (names and `Test A` / `Fixed` shown), invalid JSON/typed payloads → JSON 400, unknown routes → 404, and the character limit raising `ValueError`.
+
+## Limitations (v0.8.0)
 
 - `--stackwalk` is optional and external: `minidump-stackwalk` is not bundled and the integration is validated against the documented stable JSON schema with a fixture plus a mocked runner (the binary was not installed on the test machine). Symbolication only works when symbol files or a symbol server are reachable; the built-in reader remains the zero-dependency path.
 
@@ -241,6 +250,7 @@ One additional faithful-order probe run crashed a game thread inside the protect
 - The abrupt-termination signal fires only when tests are still pending/unresolved, there is no clean shutdown line, and no REFramework `Exception occurred:` block exists; a crash with a REF dump or no tests keeps its normal signals.
 
 - `check` is a thin policy layer over the parsed evidence: defaults for compare mode only fail on regressions and dump mismatches (pre-existing failing/pending tests do not fail it unless you add `test-failed`/`test-pending` via `--checks`), `dump-mismatch` passes when there is no attached dump or no log-side exception block to compare, and the gate never runs the game or tests itself. JSON output contains the label, mode, overall `passed`, `failed_count` and each condition's name/passed/detail.
+- The web UI is a local convenience layer: it binds to `127.0.0.1` with no authentication and must not be exposed to a network; it accepts text logs only (no crash-dump or binary upload, no bundle/matrix/`check` options), shows plain-text evidence cards only (use the CLI for Markdown/HTML/JSON outputs) and keeps everything in memory (no history between page reloads). Request bodies are capped at 32 MiB and each log at 10,485,760 characters; JSON endpoints are `/api/analyze`, `/api/compare` and `GET /healthz`.
 - Text heuristics, not a debugger: it does not load PDBs, symbolise addresses, walk crash dump stacks or inspect a running game.
 - Crash dump support reads the header, `SystemInfo`, `Exception`, `ThreadList`, `ModuleList` streams of a `MiniDumpNormal` dump (`reframework_crash.dmp`). It reads only the crashing thread's saved x64 `CONTEXT` and its recorded stack memory (no other threads' memory); the faulting location is module + offset, not a source line. Stack scan candidates are heuristics: data pointers on the stack also point into module ranges, there is no unwind information, and only the first 8 KiB above RSP are scanned (48 candidates max; on a real RE4 dump 87 values passed the filter in 8 KiB and the first 48 are reported). Registers may describe the exception dispatcher instead of the faulting instruction when the saved context RIP differs from the exception address (the report says so explicitly); 32-bit/ARM dumps and non-`MiniDumpNormal` dumps are untested. On a real RE4 `reframework_crash.dmp` the context RIP was `ntdll.dll + 0xa1864` while the exception address was `dinput8.dll + 0x4b5764`.
 - Event digest grouping is heuristic: component = first bracket tag (the second tag when the first is `[Plugin]`), signature replaces `0x...` with `0xADDR` and digit runs with `N` (single digits inside names such as `RE4` are kept). Known-noise rules are deliberately few and explicit; a plugin's warning-level line can be benign (for example `[Requisitions][Saves] snapshot stored ...`) and is still listed as actionable.
@@ -269,6 +279,7 @@ src/re_log_triage/
   win_events.py      Windows Application event log (1026 / 1000) parse + matching
   stackwalk.py       optional minidump-stackwalk runner + JSON parser
   check.py           CI pass/fail conditions, exit codes and plain-text report
+  webui.py           local-only drag-and-drop web UI (stdlib HTTP server)
   matrix.py          multi-run evidence matrix (table + renderers)
   compare.py         before/after metrics, group diffs, test and sidecar diffs
   render_markdown.py Markdown reports and plain-text summaries
@@ -287,6 +298,7 @@ tests/
   test_dump_detail.py
   test_bundle.py
   test_check.py
+  test_webui.py
 scripts/
   verify_evidence_logs.py
 examples/
