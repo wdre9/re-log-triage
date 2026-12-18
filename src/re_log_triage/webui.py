@@ -275,17 +275,22 @@ class _Handler(BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:  # noqa: N802
         path = urlparse(self.path).path
-        if path not in ("/api/analyze", "/api/compare"):
-            self._send_json(404, {"error": "not found"})
-            return
         try:
             length = int(self.headers.get("Content-Length") or 0)
         except ValueError:
             length = -1
         if length < 0 or length > MAX_BODY_BYTES:
+            # The body cannot be drained safely; close so the client sees the response.
+            self.close_connection = True
             self._send_json(413 if length > MAX_BODY_BYTES else 400, {"error": "request body too large or invalid length"})
             return
+        # Always drain the request body before answering: on Windows, closing a
+        # socket with unread request data can reset the connection before the
+        # client reads a 404/400 response.
         raw = self.rfile.read(length) if length else b""
+        if path not in ("/api/analyze", "/api/compare"):
+            self._send_json(404, {"error": "not found"})
+            return
         try:
             payload = json.loads(raw.decode("utf-8"))
         except (UnicodeDecodeError, json.JSONDecodeError):
