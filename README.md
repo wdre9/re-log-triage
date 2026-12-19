@@ -67,7 +67,7 @@ re-log-triage compare old.log new.log --before-config old_cfg.txt --after-config
 re-log-triage diagnose new.log --before old.log --before-config old_cfg.txt --config new_cfg.txt
 ```
 
-`re-log-triage --help` lists every option. The UI supports drag-and-drop of a log / older log / crash dump (drop or select **several files at once** and they are assigned to the right slots by name/time), auto-discovery one-click diagnosis, copy-ready ask card, backup/undo buttons and “我已复现，重新诊断验收”. Windows Event 1000 records are cross-checked against the crash dump: a module/offset conflict downgrades the event finding to `possible` instead of claiming confirmed evidence.
+`re-log-triage --help` lists every option. The UI starts with auto-discovery one-click diagnosis, a summary placeholder and a collapsed manual section (log / older log / crash dump / optional config pair). Drop or select **several files at once** and they are assigned to the right slots by name/time; a pair of `re2_fw_config.txt` files (older/bak/prev → old config, the other → current config) feeds the same `config-changes` engine when the old and current logs are present. It also offers a copy-ready ask card, backup/undo buttons and “我已复现，重新诊断验收”. Windows Event 1000 records are cross-checked against the crash dump: a module/offset conflict downgrades the event finding to `possible` instead of claiming confirmed evidence.
 
 ### Language (`--lang en|zh`)
 
@@ -83,7 +83,7 @@ Windows binaries carry PE version metadata (`FileVersion`, `ProductName`, `FileD
 | Log only with a clear call stack / exception / test pattern | `likely` |
 | Silent abrupt end without dump or events, core/system/unmapped module, multiple loaded mods | `likely` / `possible` + missing evidence + retest steps |
 
-The labels are validated on a small labelled corpus (`scripts/eval/rust_diagnose_eval.py`: 8 fixture + 7 real cases, all passing at v0.16.0). That guards regressions; it is **not** a claim of a wild-world accuracy percentage. Core components (`coreclr.dll`, `Ijwhost.dll`, `REFramework.NET.dll`, `rftest_plugin.dll`, `System.*`, ...) are always labelled infrastructure — never “move this out”.
+The labels are validated on a small labelled corpus (`scripts/eval/rust_diagnose_eval.py`: 8 fixture + 7 real cases committed, all passing). At v0.19.0 a local labelled extension (`--extra-cases`) added 17 more real cases from test-run logs, two Steam game logs (one with a mismatched dump), probe runs and a 61k-line DD2 log: 32/32 cases matched the expected top finding, confidence, healthy flag, persona and contact (top-1 26/26, healthy 6/6, confirmed precision 17/17). The local logs are not committed and the set is still small — it guards regressions and is **not** a wild-world accuracy claim. Core components (`coreclr.dll`, `Ijwhost.dll`, `REFramework.NET.dll`, `rftest_plugin.dll`, `System.*`, ...) are always labelled infrastructure — never “move this out”.
 
 ## Repository layout
 
@@ -115,6 +115,8 @@ python scripts/eval/golden_check.py --rust rust/target/release/re-log-triage
 python scripts/eval/rust_diagnose_eval.py --fixtures-only --rust rust/target/release/re-log-triage
 # Local real-log layer (skipped automatically when the bench folder is missing)
 python scripts/eval/rust_diagnose_eval.py --bench-dir E:\Dev\rftest-bench --events-xml events_1923.xml
+# Optional local labelled extension (machine-specific paths live outside the repo)
+python scripts/eval/rust_diagnose_eval.py --bench-dir E:\Dev\rftest-bench --events-xml events_1923.xml --extra-cases extra_corpus.json
 python scripts/eval/rust_ui_eval.py --bench-dir E:\Dev\rftest-bench
 ```
 

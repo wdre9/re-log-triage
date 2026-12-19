@@ -12,7 +12,7 @@ body:
     attributes:
       label: re-log-triage version
       description: Output of `re-log-triage --version`
-      placeholder: "re-log-triage 0.18.0"
+      placeholder: "re-log-triage 0.19.0"
     validations:
       required: true
   - type: dropdown

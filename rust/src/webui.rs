@@ -33,80 +33,123 @@ pub const PAGE_HTML: &str = r####"<!DOCTYPE html>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>re-log-triage · 一键诊断</title>
 <style>
-:root { --bg:#f3f5f9; --card:#fff; --ink:#1b2430; --muted:#5b6675; --line:#d9dee7; --accent:#1f5fbf; --ok:#1f7a3d; --warn:#8a4b00; --bad:#a41f1f; }
+:root {
+  --bg:#f2f5fa; --bg2:#e9eef7; --card:#ffffff; --ink:#172130; --muted:#5d6b7d; --line:#dde3ec;
+  --accent:#1f5fbf; --accent-2:#2f7bff; --accent-soft:#edf4ff; --ok:#18794e; --ok-soft:#e7f6ee;
+  --warn:#9a5b00; --warn-soft:#fff4df; --bad:#b42318; --bad-soft:#fdecea; --violet:#6b46c1;
+  --code:#f1f4f8; --shadow:0 1px 2px rgba(16,24,40,.05), 0 8px 24px rgba(16,24,40,.06);
+  --radius:14px;
+}
+@media (prefers-color-scheme: dark) {
+  :root { --bg:#0d1219; --bg2:#0a0f15; --card:#151c26; --ink:#e9eef5; --muted:#9aa8ba; --line:#28313e;
+    --accent:#6aa6ff; --accent-2:#7db2ff; --accent-soft:#182740; --ok:#7bdca6; --ok-soft:#12291d;
+    --warn:#f2c46b; --warn-soft:#2f260f; --bad:#ff9b91; --bad-soft:#351b19; --violet:#c4b5fd;
+    --code:#0f151d; --shadow:0 1px 2px rgba(0,0,0,.35), 0 10px 28px rgba(0,0,0,.28); }
+}
 * { box-sizing:border-box; }
-body { margin:0; font:15px/1.55 -apple-system,"Segoe UI",Roboto,"Microsoft YaHei",Arial,sans-serif; background:var(--bg); color:var(--ink); }
-header { padding:22px 24px 8px; max-width:980px; margin:0 auto; }
-h1 { margin:0 0 4px; font-size:22px; letter-spacing:-.01em; }
-.sub { color:var(--muted); font-size:13px; }
-.lang-switch { float:right; font-size:13px; font-weight:600; }
-.lang-switch a { color:var(--accent); text-decoration:none; }
-.lang-switch a.active { text-decoration:underline; }
-main { max-width:980px; margin:0 auto; padding:8px 24px 40px; }
-.panel { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:16px 18px; margin:14px 0; }
-.modes { display:flex; gap:10px; flex-wrap:wrap; align-items:center; margin-bottom:12px; }
-.mode { flex:1 1 220px; border:1.5px solid var(--line); border-radius:10px; padding:10px 12px; cursor:pointer; background:#fbfcfe; }
-.mode.active { border-color:var(--accent); background:#eef4fd; }
+html { scroll-behavior:smooth; }
+body { margin:0; font:15px/1.58 -apple-system,"Segoe UI",Roboto,"Microsoft YaHei",Arial,sans-serif; color:var(--ink);
+  background:radial-gradient(1200px 500px at 10% -10%, var(--accent-soft), transparent 60%), linear-gradient(180deg, var(--bg), var(--bg2)); min-height:100vh; }
+header { padding:26px 24px 6px; max-width:1020px; margin:0 auto; display:flex; flex-direction:column; gap:4px; }
+h1 { margin:0; font-size:23px; letter-spacing:-.015em; display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
+h1 .brand-mark { display:inline-flex; width:30px; height:30px; border-radius:9px; align-items:center; justify-content:center;
+  background:linear-gradient(135deg, var(--accent), var(--accent-2)); color:#fff; font-size:15px; box-shadow:var(--shadow); }
+.sub { color:var(--muted); font-size:13px; font-weight:400; }
+.lang-switch { margin-left:auto; font-size:12.5px; font-weight:700; background:var(--card); border:1px solid var(--line); border-radius:999px; padding:3px 10px; box-shadow:var(--shadow); }
+.lang-switch a { color:var(--muted); text-decoration:none; padding:1px 5px; border-radius:999px; }
+.lang-switch a.active { color:#fff; background:var(--accent); }
+main { max-width:1020px; margin:0 auto; padding:10px 24px 40px; }
+.panel { background:var(--card); border:1px solid var(--line); border-radius:var(--radius); padding:18px 20px; margin:14px 0; box-shadow:var(--shadow); }
+.auto-panel { border-top:4px solid var(--accent); }
+.progress { height:4px; overflow:hidden; background:var(--line); border-radius:999px; margin:8px 0 2px; }
+.progress span { display:block; height:100%; width:36%; border-radius:999px; background:linear-gradient(90deg, var(--accent), var(--accent-2)); animation:slide 1.1s ease-in-out infinite; }
+@keyframes slide { 0% { transform:translateX(-110%); } 100% { transform:translateX(310%); } }
+.modes { display:flex; gap:12px; flex-wrap:wrap; align-items:stretch; margin-bottom:12px; }
+.mode { flex:1 1 230px; border:1.5px solid var(--line); border-radius:12px; padding:11px 13px; cursor:pointer; background:var(--card); transition:border-color .12s, background .12s, transform .12s; }
+.mode:hover { transform:translateY(-1px); border-color:var(--accent); }
+.mode.active { border-color:var(--accent); background:var(--accent-soft); box-shadow:inset 0 0 0 1px var(--accent); }
 .mode b { display:block; font-size:14px; }
 .mode span { color:var(--muted); font-size:12.5px; }
 .modrow { display:none; margin:2px 0 12px; }
 .modrow.show { display:flex; gap:8px; align-items:center; }
-.modrow input[type=text] { flex:1; padding:9px 11px; border:1px solid var(--line); border-radius:8px; font:inherit; }
+.modrow input[type=text] { flex:1; padding:10px 12px; border:1px solid var(--line); border-radius:9px; font:inherit; background:var(--card); color:var(--ink); }
 .slots { display:grid; grid-template-columns:1fr 1fr; gap:12px; }
-@media (max-width:760px){ .slots { grid-template-columns:1fr; } }
-.slot { border:1.5px dashed var(--line); border-radius:10px; padding:14px; text-align:center; cursor:pointer; background:#fbfcfe; transition:border-color .12s,background .12s; }
-.slot:hover,.slot.over { border-color:var(--accent); background:#f1f6fd; }
-.slot.wide { grid-column:1 / -1; padding:11px; }
-.slot .title { font-weight:600; }
+@media (max-width:760px){ .slots { grid-template-columns:1fr; } main, header { padding-left:14px; padding-right:14px; } h1 { font-size:20px; } }
+.slot { border:1.5px dashed var(--line); border-radius:12px; padding:16px 14px; text-align:center; cursor:pointer; background:var(--card); transition:border-color .12s, background .12s, transform .12s; }
+.slot:hover,.slot.over { border-color:var(--accent); background:var(--accent-soft); transform:translateY(-1px); }
+.slot.wide { grid-column:1 / -1; padding:13px; }
+.slot .title { font-weight:650; }
 .slot .hint { color:var(--muted); font-size:12.5px; margin-top:2px; }
-.slot .file { color:var(--accent); font-size:13px; margin-top:6px; min-height:20px; word-break:break-all; }
+.slot .file { color:var(--accent); font-size:13px; margin-top:7px; min-height:20px; word-break:break-all; }
 .slot input { display:none; }
 .controls { display:flex; flex-wrap:wrap; gap:10px; align-items:center; margin-top:14px; }
-button { font:inherit; border-radius:8px; border:1px solid var(--accent); background:var(--accent); color:#fff; padding:9px 16px; cursor:pointer; }
-button.secondary { background:#fff; color:var(--ink); border-color:var(--line); }
-button:disabled { opacity:.5; cursor:default; }
+button { font:inherit; font-weight:600; border-radius:9px; border:1px solid transparent; background:linear-gradient(180deg, var(--accent-2), var(--accent)); color:#fff; padding:9px 17px; cursor:pointer; box-shadow:0 2px 6px rgba(31,95,191,.25); transition:transform .1s, filter .12s, box-shadow .12s; }
+button:hover:not(:disabled) { filter:brightness(1.06); transform:translateY(-1px); }
+button:active:not(:disabled) { transform:translateY(0); }
+button.secondary { background:var(--card); color:var(--ink); border-color:var(--line); box-shadow:none; }
+button.secondary:hover:not(:disabled) { border-color:var(--accent); color:var(--accent); }
+button:disabled { opacity:.45; cursor:default; box-shadow:none; }
+button:focus-visible, .slot:focus-visible, .mode:focus-visible, summary:focus-visible, a:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
 label.check { color:var(--muted); font-size:13.5px; display:flex; gap:6px; align-items:center; }
 .status { margin-top:10px; font-size:13.5px; color:var(--muted); min-height:20px; }
-.status.err { color:var(--bad); }
-.hidden { display:none; }
-.verdict { background:#fff; border:1px solid var(--line); border-left:6px solid var(--accent); border-radius:12px; padding:16px 18px; margin:14px 0; }
-.verdict h2 { margin:6px 0 4px; font-size:19px; }
+.status.err { color:var(--bad); font-weight:600; }
+.hidden { display:none !important; }
+.verdict { background:var(--card); border:1px solid var(--line); border-left:6px solid var(--accent); border-radius:var(--radius); padding:18px 20px; margin:14px 0; box-shadow:var(--shadow); }
+.verdict.confirmed { border-left-color:var(--bad); }
+.verdict.likely { border-left-color:var(--warn); }
+.verdict.possible { border-left-color:#3b82f6; }
+.verdict.info { border-left-color:var(--muted); }
+.verdict.ok { border-left-color:var(--ok); }
+.verdict h2 { margin:8px 0 6px; font-size:21px; line-height:1.3; }
 .verdict p { margin:2px 0; color:var(--muted); font-size:13.5px; }
-.badge { display:inline-block; padding:2px 9px; border-radius:999px; font-size:12px; font-weight:700; letter-spacing:.03em; }
-.badge.confirmed { background:#fde7e7; color:var(--bad); }
-.badge.likely { background:#ffefd6; color:var(--warn); }
-.badge.possible { background:#e8f0fe; color:#1f4f9c; }
-.badge.info,.badge.unknown { background:#eef1f5; color:var(--muted); }
-.badge.ok { background:#e3f5e8; color:var(--ok); }
-.card { background:#fff; border:1px solid var(--line); border-radius:12px; padding:15px 18px; margin:12px 0; }
+.badge { display:inline-block; padding:2px 10px; border-radius:999px; font-size:11.5px; font-weight:700; letter-spacing:.04em; }
+.badge.confirmed { background:var(--bad-soft); color:var(--bad); }
+.badge.likely { background:var(--warn-soft); color:var(--warn); }
+.badge.possible { background:var(--accent-soft); color:var(--accent); }
+.badge.info,.badge.unknown { background:var(--code); color:var(--muted); }
+.badge.ok { background:var(--ok-soft); color:var(--ok); }
+.card { background:var(--card); border:1px solid var(--line); border-radius:var(--radius); padding:16px 18px; margin:12px 0; box-shadow:0 1px 2px rgba(16,24,40,.04); }
 .card h3 { margin:8px 0 4px; font-size:16.5px; }
-.card h4 { margin:12px 0 4px; font-size:12.5px; text-transform:uppercase; letter-spacing:.04em; color:var(--muted); }
+.card h4 { margin:12px 0 4px; font-size:12px; text-transform:uppercase; letter-spacing:.06em; color:var(--muted); }
 .card ul,.card ol,.panel ul,.panel ol { margin:4px 0 4px 20px; padding:0; }
-.card li,.panel li { margin:3px 0; }
+.card li,.panel li { margin:4px 0; }
 .meta { font-size:12.5px; color:var(--muted); }
-.section-title { font-size:17px; margin:18px 0 6px; }
-.result-actions { display:flex; gap:10px; flex-wrap:wrap; margin:12px 0; }
-.facts { display:grid; grid-template-columns:repeat(auto-fit,minmax(250px,1fr)); gap:10px; margin:8px 0 4px; }
-.fact { border:1px solid var(--line); border-radius:10px; padding:10px 12px; background:#fbfcfe; }
-.fact .k { font-size:11.5px; color:var(--muted); text-transform:uppercase; letter-spacing:.04em; }
-.fact .v { font-size:14px; word-break:break-word; white-space:pre-wrap; margin-top:2px; }
-.summary-panel h4 { margin:14px 0 4px; font-size:12.5px; text-transform:uppercase; letter-spacing:.04em; color:var(--muted); }
+.section-title { font-size:17px; margin:18px 0 8px; display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+.section-title::before { content:""; display:inline-block; width:4px; height:16px; border-radius:2px; background:var(--accent); }
+.result-actions { display:flex; gap:10px; flex-wrap:wrap; margin:12px 0; align-items:center; }
+.facts { display:grid; grid-template-columns:repeat(auto-fit,minmax(240px,1fr)); gap:10px; margin:8px 0 4px; }
+.fact { border:1px solid var(--line); border-radius:11px; padding:10px 12px; background:var(--code); }
+.fact .k { font-size:11px; color:var(--muted); text-transform:uppercase; letter-spacing:.06em; font-weight:700; }
+.fact .v { font-size:13.5px; word-break:break-word; white-space:pre-wrap; margin-top:3px; }
+.summary-panel h4 { margin:14px 0 4px; font-size:12px; text-transform:uppercase; letter-spacing:.06em; color:var(--muted); }
 .summary-panel ul { margin:4px 0 4px 20px; padding:0; }
 details { margin-top:10px; }
-details summary { cursor:pointer; color:var(--accent); font-size:13.5px; }
-pre.summary-text { white-space:pre-wrap; word-break:break-word; background:#0f1720; color:#e6edf3; border-radius:10px; padding:14px; font:12.5px/1.5 ui-monospace,Consolas,monospace; max-height:420px; overflow:auto; margin:8px 0 0; }
-code { background:#eef1f5; border-radius:4px; padding:1px 5px; font:12.5px ui-monospace,Consolas,monospace; }
+details summary { cursor:pointer; color:var(--accent); font-size:13.5px; font-weight:600; }
+.manual { margin:16px 0; }
+.manual > summary { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:11px 15px; list-style:none; box-shadow:0 1px 2px rgba(16,24,40,.04); }
+.manual > summary::-webkit-details-marker { display:none; }
+.manual > summary::before { content:"▸ "; display:inline-block; margin-right:2px; }
+.manual[open] > summary::before { content:"▾ "; }
+.manual > .panel { margin-top:10px; box-shadow:none; }
+pre.summary-text { white-space:pre-wrap; word-break:break-word; background:#0f1720; color:#e6edf3; border-radius:11px; padding:14px; font:12.5px/1.55 ui-monospace,Consolas,monospace; max-height:420px; overflow:auto; margin:8px 0 0; }
+code { background:var(--code); border-radius:4px; padding:1px 5px; font:12.5px ui-monospace,Consolas,monospace; }
 .hint { color:var(--muted); font-size:12.5px; font-weight:400; }
-.auto-run { display:flex; flex-wrap:wrap; gap:10px; align-items:center; justify-content:space-between; border:1px solid var(--line); border-radius:10px; padding:10px 12px; margin:8px 0; background:#fbfcfe; }
-.auto-run .g { font-weight:600; }
-.auto-run .p { color:var(--muted); font-size:12.5px; word-break:break-all; }
-.auto-run .tags span { display:inline-block; background:#eef1f5; border-radius:999px; padding:1px 8px; font-size:11.5px; margin:4px 4px 0 0; color:var(--muted); }
+.auto-run { display:flex; flex-wrap:wrap; gap:12px; align-items:center; justify-content:space-between; border:1px solid var(--line); border-radius:12px; padding:12px 14px; margin:9px 0; background:var(--card); transition:border-color .12s, box-shadow .12s, transform .12s; }
+.auto-run:hover { border-color:var(--accent); box-shadow:0 4px 14px rgba(31,95,191,.12); transform:translateY(-1px); }
+.auto-run.newest { border-color:var(--accent); background:var(--accent-soft); }
+.auto-run .g { font-weight:650; font-size:15px; display:flex; align-items:center; gap:6px; flex-wrap:wrap; }
+.auto-run .p { color:var(--muted); font-size:12.5px; word-break:break-all; margin-top:1px; }
+.auto-run .tags span { display:inline-block; background:var(--code); border-radius:999px; padding:1px 8px; font-size:11.5px; margin:5px 5px 0 0; color:var(--muted); }
+.pill-new { background:var(--accent); color:#fff; border-radius:999px; padding:1px 8px; font-size:11px; font-weight:700; }
 .contact-panel { border-left:6px solid var(--ok); }
 .contact-panel.none { border-left-color:var(--line); }
 .infra-item { color:var(--muted); }
-.ask-card { white-space:pre-wrap; word-break:break-word; background:#f7f9fc; border:1px dashed var(--line); border-radius:10px; padding:12px; font:12.5px/1.5 ui-monospace,Consolas,monospace; margin-top:8px; }
+.ask-card { white-space:pre-wrap; word-break:break-word; background:var(--code); border:1px dashed var(--line); border-radius:10px; padding:12px; font:12.5px/1.55 ui-monospace,Consolas,monospace; margin-top:8px; }
 .act-row { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin:6px 0; }
-footer { color:var(--muted); font-size:12px; text-align:center; padding:0 24px 24px; }
+.toast { position:fixed; left:50%; bottom:26px; transform:translate(-50%, 20px); opacity:0; pointer-events:none; background:#111827; color:#fff; padding:10px 16px; border-radius:10px; font-size:13.5px; box-shadow:0 10px 30px rgba(0,0,0,.25); transition:opacity .18s, transform .18s; z-index:50; max-width:90vw; }
+.toast.show { opacity:1; transform:translate(-50%, 0); }
+.toast.err { background:var(--bad); }
+footer { color:var(--muted); font-size:12px; text-align:center; padding:0 24px 28px; }
 </style>
 </head>
 <body>
@@ -115,55 +158,12 @@ footer { color:var(--muted); font-size:12px; text-align:center; padding:0 24px 2
   <div class="sub">纯本地运行（127.0.0.1），文件不离开这台电脑 · Offline, evidence-based triage. No Python needed.</div>
 </header>
 <main>
-  <div class="panel" id="autoPanel">
+  <div id="progress" class="progress hidden" aria-hidden="true"><span></span></div>
+  <div class="panel auto-panel" id="autoPanel">
     <h2 class="section-title" style="margin-top:0">自动发现 · 一键诊断 <span class="hint">双击打开后自动查找本机 Steam 游戏目录里的最新 REFramework 日志与崩溃转储</span></h2>
     <div class="status" id="autoStatus">正在查找本机游戏目录…</div>
     <div id="autoRuns"></div>
     <div class="result-actions"><button id="rescan" class="secondary">重新扫描本机游戏目录</button></div>
-  </div>
-  <div class="panel" id="formPanel">
-    <div class="modes">
-      <div class="mode active" id="modePlayer" tabindex="0">
-        <b>我是玩家 / I'm a player</b>
-        <span>崩溃了？告诉你先禁用哪个模组、不要删文件、怎么复测确认</span>
-      </div>
-      <div class="mode" id="modeAuthor" tabindex="0">
-        <b>我是模组作者 / I'm a mod author</b>
-        <span>我的模组为什么没加载 / 为什么抛异常 / 升版后为什么变了</span>
-      </div>
-    </div>
-    <div class="modrow" id="modRow">
-      <label for="modName">你的模组/插件名：</label>
-      <input type="text" id="modName" placeholder="例如 my_mod 或 my_mod.dll">
-    </div>
-    <div class="slots">
-      <div class="slot" id="slotAfter" tabindex="0">
-        <div class="title">1. 拖入日志（必填）</div>
-        <div class="hint">re2_framework_log.txt</div>
-        <div class="file" id="nameAfter">还没有选择文件</div>
-        <input type="file" id="fileAfter" accept=".txt,.log,text/plain" multiple>
-      </div>
-      <div class="slot" id="slotBefore" tabindex="0">
-        <div class="title">2. 可选：拖入旧日志（前后对比）</div>
-        <div class="hint">正常时的旧日志，用来发现回归 / 复测确认</div>
-        <div class="file" id="nameBefore">还没有选择文件</div>
-        <input type="file" id="fileBefore" accept=".txt,.log,text/plain" multiple>
-      </div>
-      <div class="slot wide" id="slotDump" tabindex="0">
-        <div class="title">3. 可选：拖入崩溃转储</div>
-        <div class="hint">reframework_crash.dmp（挂到第一份日志；对比模式下挂到较新的日志）</div>
-        <div class="file" id="nameDump">还没有选择文件</div>
-        <input type="file" id="fileDump" accept=".dmp" multiple>
-      </div>
-    </div>
-    <div class="hint" style="margin-top:8px">也可以一次拖入/选择多份文件（日志、含 prev/old/before 的旧日志、.dmp），会按文件名和时间自动分到对应格子。</div>
-    <div class="controls">
-      <button id="run" disabled>开始诊断 Diagnose</button>
-      <button id="clear" class="secondary">清空</button>
-      <label class="check"><input type="checkbox" id="events"> 同时查询 Windows 事件日志（1026/1000）</label>
-      <label class="check"><input type="checkbox" id="sanitize" checked> 隐藏用户名路径</label>
-    </div>
-    <div class="status" id="status">选择日志文件后点击“开始诊断”。（只有 dump 没有日志也可以诊断，把 dump 放到第 3 格）</div>
   </div>
   <div class="panel" id="placeholderPanel">
     <h2 class="section-title" style="margin-top:0">汇总分析 Summary analysis</h2>
@@ -176,7 +176,67 @@ footer { color:var(--muted); font-size:12px; text-align:center; padding:0 24px 2
     </div>
     <div id="report"></div>
   </div>
+  <details class="manual" id="manualDetails">
+    <summary>手动选择文件（可选）：拖入日志 / 旧日志 / 崩溃转储 / 两份配置</summary>
+    <div class="panel" id="formPanel">
+      <div class="modes">
+        <div class="mode active" id="modePlayer" tabindex="0">
+          <b>我是玩家 / I'm a player</b>
+          <span>崩溃了？告诉你先禁用哪个模组、不要删文件、怎么复测确认</span>
+        </div>
+        <div class="mode" id="modeAuthor" tabindex="0">
+          <b>我是模组作者 / I'm a mod author</b>
+          <span>我的模组为什么没加载 / 为什么抛异常 / 升版后为什么变了</span>
+        </div>
+      </div>
+      <div class="modrow" id="modRow">
+        <label for="modName">你的模组/插件名：</label>
+        <input type="text" id="modName" placeholder="例如 my_mod 或 my_mod.dll">
+      </div>
+      <div class="slots">
+        <div class="slot" id="slotAfter" tabindex="0">
+          <div class="title">1. 拖入日志（必填）</div>
+          <div class="hint">re2_framework_log.txt</div>
+          <div class="file" id="nameAfter">还没有选择文件</div>
+          <input type="file" id="fileAfter" accept=".txt,.log,text/plain" multiple>
+        </div>
+        <div class="slot" id="slotBefore" tabindex="0">
+          <div class="title">2. 可选：拖入旧日志（前后对比）</div>
+          <div class="hint">正常时的旧日志，用来发现回归 / 复测确认</div>
+          <div class="file" id="nameBefore">还没有选择文件</div>
+          <input type="file" id="fileBefore" accept=".txt,.log,text/plain" multiple>
+        </div>
+        <div class="slot wide" id="slotDump" tabindex="0">
+          <div class="title">3. 可选：拖入崩溃转储</div>
+          <div class="hint">reframework_crash.dmp（挂到第一份日志；对比模式下挂到较新的日志）</div>
+          <div class="file" id="nameDump">还没有选择文件</div>
+          <input type="file" id="fileDump" accept=".dmp" multiple>
+        </div>
+        <div class="slot" id="slotCfgBefore" tabindex="0">
+          <div class="title">4. 可选：旧配置（对比用）</div>
+          <div class="hint">re2_fw_config.txt（改动前 / 上次操作前；需同时提供旧日志和当前配置）</div>
+          <div class="file" id="nameCfgBefore">还没有选择文件</div>
+          <input type="file" id="fileCfgBefore" accept=".txt,.log,text/plain">
+        </div>
+        <div class="slot" id="slotCfgAfter" tabindex="0">
+          <div class="title">5. 可选：当前配置</div>
+          <div class="hint">re2_fw_config.txt（改动后；与旧配置配对生成配置变更证据）</div>
+          <div class="file" id="nameCfgAfter">还没有选择文件</div>
+          <input type="file" id="fileCfgAfter" accept=".txt,.log,text/plain">
+        </div>
+      </div>
+      <div class="hint" style="margin-top:8px">也可以一次拖入/选择多份文件（日志、含 prev/old/before 的旧日志、.dmp、两份 re2_fw_config.txt），会按文件名和时间自动分到对应格子。</div>
+      <div class="controls">
+        <button id="run" disabled>开始诊断 Diagnose</button>
+        <button id="clear" class="secondary">清空</button>
+        <label class="check"><input type="checkbox" id="events"> 同时查询 Windows 事件日志（1026/1000）</label>
+        <label class="check"><input type="checkbox" id="sanitize" checked> 隐藏用户名路径</label>
+      </div>
+      <div class="status" id="status">选择日志文件后点击“开始诊断”。（只有 dump 没有日志也可以诊断，把 dump 放到第 3 格）</div>
+    </div>
+  </details>
 </main>
+<div id="toast" class="toast" role="status" aria-live="polite"></div>
 <footer>re-log-triage-rs · 证据驱动诊断 · 不删除任何文件 · 结论附置信度与证据</footer>
 <script>
 (function(){
@@ -187,21 +247,28 @@ footer { color:var(--muted); font-size:12px; text-align:center; padding:0 24px 2
       a.addEventListener('click', function(ev){ ev.preventDefault(); q.set('lang', code); q.set('token', TOKEN); window.location.search=q.toString(); }); }
     window.__bindLang=function(){ bindLang('setLangZh','zh'); bindLang('setLangEn','en'); };
   })();
-  var state = { after:null, before:null, dump:null, persona:'player', busy:false, lastHtml:'', askCard:'', runs:[], autoRun:null, autoRunIndex:-1, lastMeta:null };
+  var state = { after:null, before:null, dump:null, configBefore:null, configAfter:null, persona:'player', busy:false, lastHtml:'', askCard:'', runs:[], autoRun:null, autoRunIndex:-1, lastMeta:null };
   var $ = function(id){ return document.getElementById(id); };
   var TOKEN = new URLSearchParams(window.location.search).get('token') || '';
   function setStatus(t, err){ var s=$('status'); s.textContent=t; s.className='status'+(err?' err':''); }
+  var toastTimer=null;
+  function toast(msg, err){
+    var t=$('toast'); if(!t) return;
+    t.textContent=msg; t.className='toast show'+(err?' err':'');
+    if(toastTimer) clearTimeout(toastTimer);
+    toastTimer=setTimeout(function(){ t.className='toast'; }, 2800);
+  }
   function manualCopy(text){
     try{ var ta=document.createElement('textarea'); ta.value=text; ta.style.position='fixed'; ta.style.opacity='0'; document.body.appendChild(ta); ta.select(); var ok=document.execCommand('copy'); ta.remove(); return ok; }catch(e){ return false; }
   }
   function copyAsk(){
     var text=state.askCard||''; if(!text) return;
-    function done(ok){ setStatus(ok?'已复制提问卡片，可直接粘贴到论坛/issue/聊天。':'浏览器不允许自动复制，请展开下方卡片文本手动复制。', !ok); }
+    function done(ok){ var m=ok?'已复制提问卡片，可直接粘贴到论坛/issue/聊天。':'浏览器不允许自动复制，请展开下方卡片文本手动复制。'; setStatus(m, !ok); toast(m, !ok); }
     if(navigator.clipboard && navigator.clipboard.writeText){ navigator.clipboard.writeText(text).then(function(){ done(true); }, function(){ done(manualCopy(text)); }); }
     else { done(manualCopy(text)); }
   }
   function copyText(text, okMsg){
-    function done(ok){ setStatus(ok?okMsg:'复制失败，请手动选择文本复制。', !ok); }
+    function done(ok){ var m=ok?okMsg:'复制失败，请手动选择文本复制。'; setStatus(m, !ok); toast(m, !ok); }
     if(navigator.clipboard && navigator.clipboard.writeText){ navigator.clipboard.writeText(text).then(function(){ done(true); }, function(){ done(manualCopy(text)); }); }
     else { done(manualCopy(text)); }
   }
@@ -209,8 +276,12 @@ footer { color:var(--muted); font-size:12px; text-align:center; padding:0 24px 2
     $('nameAfter').textContent = state.after ? state.after.name : '还没有选择文件';
     $('nameBefore').textContent = state.before ? state.before.name : '还没有选择文件';
     $('nameDump').textContent = state.dump ? state.dump.name : '还没有选择文件';
+    $('nameCfgBefore').textContent = state.configBefore ? state.configBefore.name : '还没有选择文件';
+    $('nameCfgAfter').textContent = state.configAfter ? state.configAfter.name : '还没有选择文件';
     $('run').disabled = state.busy || (!state.after && !state.dump);
     $('run').textContent = state.before ? '开始对比诊断 Compare' : '开始诊断 Diagnose';
+    var pr=$('progress'); if(pr) pr.classList.toggle('hidden', !state.busy);
+    document.body.classList.toggle('is-busy', !!state.busy);
   }
   function setPersona(p){
     state.persona = p;
@@ -238,19 +309,31 @@ footer { color:var(--muted); font-size:12px; text-align:center; padding:0 24px 2
   function assignFiles(files){
     files=Array.prototype.slice.call(files||[]);
     if(!files.length) return;
-    var dumpFile=null, prev=null, normals=[], ignored=0;
+    var dumpFile=null, prev=null, normals=[], cfgFiles=[], ignored=0;
     files.forEach(function(f){
       var n=(f.name||'').toLowerCase();
       if(n.slice(-4)==='.dmp'){ dumpFile=f; return; }
-      if(n==='re2_fw_config.txt' || n==='probe.json' || n==='reframework_revision.txt' || n.slice(-5)==='.json'){ ignored++; return; }
+      if(n.indexOf('fw_config')>=0){ cfgFiles.push(f); return; }
+      if(n==='probe.json' || n==='reframework_revision.txt' || n.slice(-5)==='.json'){ ignored++; return; }
       if(n.slice(-4)==='.txt' || n.slice(-4)==='.log' || (f.type||'').indexOf('text')===0){
         if(/(^|[._-])(prev|previous|old|before|baseline)([._-]|$)/.test(n)){ if(!prev) prev=f; else normals.push(f); }
         else normals.push(f);
       } else { ignored++; }
     });
     normals.sort(function(a,b){ return (b.lastModified||0)-(a.lastModified||0); });
+    var cfgBefore=null, cfgAfter=null;
+    cfgFiles.sort(function(a,b){ return (a.lastModified||0)-(b.lastModified||0); });
+    if(cfgFiles.length>=2){
+      var oldIdx=-1;
+      for(var ci=0;ci<cfgFiles.length;ci++){ if(/(^|[._-])(prev|previous|old|before|baseline|bak|backup|orig)([._-]|$)/.test((cfgFiles[ci].name||'').toLowerCase())){ oldIdx=ci; break; } }
+      if(oldIdx<0) oldIdx=0;
+      cfgBefore=cfgFiles[oldIdx];
+      for(var cj=cfgFiles.length-1;cj>=0;cj--){ if(cj!==oldIdx){ cfgAfter=cfgFiles[cj]; break; } }
+    } else if(cfgFiles.length===1){ ignored++; }
     if(dumpFile) state.dump=dumpFile;
     if(prev) state.before=prev;
+    if(cfgBefore) state.configBefore=cfgBefore;
+    if(cfgAfter) state.configAfter=cfgAfter;
     if(normals.length>=1){
       if(!prev && normals.length>=2){ state.after=normals[0]; state.before=normals[1]; }
       else if(prev){ state.after=normals[0]; }
@@ -258,13 +341,17 @@ footer { color:var(--muted); font-size:12px; text-align:center; padding:0 24px 2
       else if(!state.before){ state.before=normals[0]; }
       else { state.after=normals[0]; }
     }
+    var md=$('manualDetails'); if(md && (state.after||state.before||state.dump||state.configBefore||state.configAfter)) md.open=true;
     refresh();
     var parts=[];
     if(state.after) parts.push('日志 '+state.after.name);
     if(state.before) parts.push('旧日志 '+state.before.name);
     if(state.dump) parts.push('崩溃转储 '+state.dump.name);
+    if(state.configBefore) parts.push('旧配置 '+state.configBefore.name);
+    if(state.configAfter) parts.push('当前配置 '+state.configAfter.name);
     if(ignored) parts.push('忽略 '+ignored+' 个非日志文件');
-    setStatus(parts.length ? ('已自动分配：'+parts.join('，')) : '没有可分配的文件。', !parts.length);
+    var msg=parts.length ? ('已自动分配：'+parts.join('，')) : '没有可分配的文件。';
+    setStatus(msg, !parts.length); toast(msg, !parts.length);
   }
   document.addEventListener('dragover', function(e){ e.preventDefault(); });
   document.addEventListener('drop', function(e){
@@ -331,6 +418,7 @@ footer { color:var(--muted); font-size:12px; text-align:center; padding:0 24px 2
     var v=el('div','verdict');
     var conf=report.confidence;
     var cls = report.healthy ? 'ok' : (['confirmed','likely','possible','info'].indexOf(conf)>=0 ? conf : 'unknown');
+    if(cls!=='unknown') v.classList.add(cls);
     v.appendChild(el('span','badge '+cls, report.healthy ? '未发现问题 / NO PROBLEM' : conf.toUpperCase()));
     v.appendChild(el('h2', null, report.verdict));
     v.appendChild(el('p', null, '模式：'+report.mode+' · 视角：'+(report.persona==='author'?'模组作者':'玩家')+' · 范围：'+report.source));
@@ -467,9 +555,11 @@ footer { color:var(--muted); font-size:12px; text-align:center; padding:0 24px 2
       if(!runs.length){ st.textContent='没有自动找到 REFramework 日志。请用下方手动选择日志，或把游戏目录加入扫描（环境变量 RE_LOG_TRIAGE_SCAN_DIRS 或 --scan-dir）。'; return; }
       st.textContent='找到 '+runs.length+' 个含 REFramework 文件的位置（最新在前），点“一键诊断”直接出结果。';
       runs.forEach(function(r,i){
-        var row=el('div','auto-run');
+        var row=el('div','auto-run'+(i===0?' newest':''));
         var left=el('div');
-        left.appendChild(el('div','g', r.game || '未命名目录'));
+        var gEl=el('div','g', r.game || '未命名目录');
+        if(i===0) gEl.appendChild(el('span','pill-new','最新 Newest'));
+        left.appendChild(gEl);
         left.appendChild(el('div','p', r.game_dir));
         var tags=el('div','tags');
         tags.appendChild(el('span', null, '日志 '+(r.log_modified || '未知时间')));
@@ -481,7 +571,7 @@ footer { color:var(--muted); font-size:12px; text-align:center; padding:0 24px 2
         btn.addEventListener('click', function(){ autoDiagnose(i); });
         row.appendChild(btn); box.appendChild(row);
       });
-    }catch(err){ st.className='status err'; st.textContent='自动发现失败：'+(err && err.message ? err.message : err); }
+    }catch(err){ var em='自动发现失败：'+(err && err.message ? err.message : err); st.className='status err'; st.textContent=em; toast(em, true); }
   }
   async function autoDiagnose(index){
     if(state.busy) return;
@@ -496,9 +586,10 @@ footer { color:var(--muted); font-size:12px; text-align:center; padding:0 24px 2
       state.autoRunIndex = index; state.lastMeta = data.auto || null;
       renderReport(data.report, data.summary, data.summary_text, data.html, data);
       var bl = (data.auto && data.auto.baseline==='backup') ? '操作前日志快照' : ((data.auto && data.auto.baseline==='prev_log') ? '旧日志 re2_framework_log.prev.txt' : '无');
-      setStatus('诊断完成：'+(run.game||'游戏')+'（对比基线：'+bl+'）', false);
+      var dm='诊断完成：'+(run.game||'游戏')+'（对比基线：'+bl+'）';
+      setStatus(dm, false); toast(dm, false);
     }catch(err){
-      setStatus(String(err && err.message ? err.message : err), true);
+      var em=String(err && err.message ? err.message : err); setStatus(em, true); toast(em, true);
     }finally{ state.busy=false; refresh(); }
   }
   async function doAction(payload, okMsg){
@@ -511,9 +602,10 @@ footer { color:var(--muted); font-size:12px; text-align:center; padding:0 24px 2
       if(!resp.ok) throw new Error((data && data.error) ? data.error : ('服务返回错误 '+resp.status));
       state.busy=false;
       await autoDiagnose(state.autoRunIndex);
-      setStatus('已完成：'+okMsg+'。请启动游戏复现一次，然后点“我已复现，重新诊断验收”确认是否解决。', false);
+      var dm='已完成：'+okMsg+'。请启动游戏复现一次，然后点“我已复现，重新诊断验收”确认是否解决。';
+      setStatus(dm, false); toast(dm, false);
     }catch(err){
-      setStatus(String(err && err.message ? err.message : err), true);
+      var em=String(err && err.message ? err.message : err); setStatus(em, true); toast(em, true);
       state.busy=false; refresh();
     }
   }
@@ -523,12 +615,20 @@ footer { color:var(--muted); font-size:12px; text-align:center; padding:0 24px 2
   $('run').addEventListener('click', async function(){
     if(state.busy) return;
     if(!state.after && !state.dump){ setStatus('请先选择一份日志（或崩溃转储）。', true); return; }
+    if((state.configBefore || state.configAfter) && (!state.after || !state.before || !state.configBefore || !state.configAfter)){
+      var cm='配置对比需要同时选择旧日志、当前日志、旧配置和当前配置。'; setStatus(cm, true); toast(cm, true);
+      var md=$('manualDetails'); if(md) md.open=true; return;
+    }
     state.busy=true; state.autoRun=null; state.autoRunIndex=-1; state.lastMeta=null; refresh(); setStatus('正在本地分析并生成诊断…', false);
     try{
       var payload = { persona: state.persona, mod: $('modName').value.trim(), sanitize: $('sanitize').checked, events: $('events').checked, lang: LANG };
       if(state.after){ payload.log = { filename: state.after.name, text: await readText(state.after) }; }
       if(state.before){ payload.before = { filename: state.before.name, text: await readText(state.before) }; }
       if(state.dump){ payload.dump = { filename: state.dump.name, data_base64: await readBase64(state.dump) }; }
+      if(state.configBefore && state.configAfter){
+        payload.before_config = { filename: state.configBefore.name, text: await readText(state.configBefore) };
+        payload.config_after = { filename: state.configAfter.name, text: await readText(state.configAfter) };
+      }
       var resp = await fetch('/api/diagnose', { method:'POST', headers:{'Content-Type':'application/json','X-RLT-Token':TOKEN}, body: JSON.stringify(payload) });
       var data = null; try { data = await resp.json(); } catch(e) { data = null; }
       if(!resp.ok) throw new Error((data && data.error) ? data.error : ('服务返回错误 '+resp.status));
@@ -547,13 +647,13 @@ footer { color:var(--muted); font-size:12px; text-align:center; padding:0 24px 2
     document.title='re-log-triage · 一键诊断';
   }
   $('clear').addEventListener('click', function(){
-    state.after=null; state.before=null; state.dump=null;
-    $('fileAfter').value=''; $('fileBefore').value=''; $('fileDump').value=''; $('modName').value='';
+    state.after=null; state.before=null; state.dump=null; state.configBefore=null; state.configAfter=null;
+    $('fileAfter').value=''; $('fileBefore').value=''; $('fileDump').value=''; $('fileCfgBefore').value=''; $('fileCfgAfter').value=''; $('modName').value='';
     resetResults(); refresh(); setStatus('已清空。', false);
   });
   $('again').addEventListener('click', function(){
-    state.after=null; state.before=null; state.dump=null;
-    $('fileAfter').value=''; $('fileBefore').value=''; $('fileDump').value='';
+    state.after=null; state.before=null; state.dump=null; state.configBefore=null; state.configAfter=null;
+    $('fileAfter').value=''; $('fileBefore').value=''; $('fileDump').value=''; $('fileCfgBefore').value=''; $('fileCfgAfter').value='';
     resetResults(); refresh(); setStatus('请重新选择文件。', false); window.scrollTo(0,0);
   });
   $('downloadHtml').addEventListener('click', function(){
@@ -564,6 +664,7 @@ footer { color:var(--muted); font-size:12px; text-align:center; padding:0 24px 2
     setTimeout(function(){ URL.revokeObjectURL(url); a.remove(); }, 500);
   });
   wireDrop('slotAfter','fileAfter','after'); wireDrop('slotBefore','fileBefore','before'); wireDrop('slotDump','fileDump','dump');
+  wireDrop('slotCfgBefore','fileCfgBefore','configBefore'); wireDrop('slotCfgAfter','fileCfgAfter','configAfter');
   $('rescan').addEventListener('click', function(){ autoDiscover(); });
   refresh();
   if(window.__bindLang) window.__bindLang();
@@ -620,8 +721,16 @@ pub fn api_diagnose(payload: &Value) -> Result<Value, String> {
     let log_obj = payload.get("log").filter(|v| !v.is_null());
     let before_obj = payload.get("before").filter(|v| !v.is_null());
     let dump_obj = payload.get("dump").filter(|v| !v.is_null());
+    let cfg_before_obj = payload.get("before_config").filter(|v| !v.is_null());
+    let cfg_after_obj = payload.get("config_after").filter(|v| !v.is_null());
     if log_obj.is_none() && dump_obj.is_none() {
         return Err("provide a log (and/or a crash dump)".to_string());
+    }
+    if cfg_before_obj.is_some() != cfg_after_obj.is_some() {
+        return Err("provide both before_config and config_after for a config diff".to_string());
+    }
+    if cfg_before_obj.is_some() && before_obj.is_none() {
+        return Err("config diff requires an older log (before) for comparison".to_string());
     }
     let use_events = payload.get("events").and_then(|v| v.as_bool()).unwrap_or(false);
     let lang = crate::i18n::Lang::from_loose(payload.get("lang").and_then(|v| v.as_str()));
@@ -683,7 +792,15 @@ pub fn api_diagnose(payload: &Value) -> Result<Value, String> {
         let text = upload_text(before, "before")?;
         let name = clean_name(before.get("filename").and_then(|v| v.as_str()).unwrap_or("before.log"));
         let b = analyze_bytes(text.as_bytes(), &name, "", sanitize);
-        let cmp = compare_analyses(&b, &after);
+        let mut cmp = compare_analyses(&b, &after);
+        if let (Some(cb), Some(ca)) = (cfg_before_obj, cfg_after_obj) {
+            if !cb.is_object() || !ca.is_object() {
+                return Err("before_config and config_after must be objects with filename and text".to_string());
+            }
+            let before_cfg = upload_text(cb, "before_config")?;
+            let after_cfg = upload_text(ca, "config_after")?;
+            cmp.config_changes = crate::compare::diff_fw_configs(&before_cfg, &after_cfg);
+        }
         let report = diagnose_compare(&cmp, &opts);
         let summary_text = crate::render::render_comparison_summary_lang(&cmp, lang);
         (report, summary_text)

@@ -20,14 +20,35 @@ pub fn localize_page(html: &str, lang: Lang) -> String {
 pub const TRANSLATIONS: &[(&str, &str)] = &[
     ("title=\"中文\"", "title=\"Chinese\""),
     (
-        "也可以一次拖入/选择多份文件（日志、含 prev/old/before 的旧日志、.dmp），会按文件名和时间自动分到对应格子。",
-        "You can also drop/select several files at once (log, older log containing prev/old/before, .dmp); they are assigned to the right slots by file name and modification time.",
+        "手动选择文件（可选）：拖入日志 / 旧日志 / 崩溃转储 / 两份配置",
+        "Manual file selection (optional): drop a log / older log / crash dump / config pair",
+    ),
+    (
+        "配置对比需要同时选择旧日志、当前日志、旧配置和当前配置。",
+        "Config diff needs the older log, current log, older config and current config all selected.",
+    ),
+    (
+        "re2_fw_config.txt（改动前 / 上次操作前；需同时提供旧日志和当前配置）",
+        "re2_fw_config.txt (before the change / before the last action; also choose logs and current config)",
+    ),
+    (
+        "re2_fw_config.txt（改动后；与旧配置配对生成配置变更证据）",
+        "re2_fw_config.txt (after the change; paired with the older config for config-change evidence)",
+    ),
+    ("4. 可选：旧配置（对比用）", "4. Optional: older config (for comparison)"),
+    ("5. 可选：当前配置", "5. Optional: current config"),
+    ("'最新 Newest'", "'Newest'"),
+    (
+        "也可以一次拖入/选择多份文件（日志、含 prev/old/before 的旧日志、.dmp、两份 re2_fw_config.txt），会按文件名和时间自动分到对应格子。",
+        "You can also drop/select several files at once (log, older log containing prev/old/before, .dmp, two re2_fw_config.txt files); they are assigned to the right slots by file name and modification time.",
     ),
     (
         "没有可分配的文件。",
         "No assignable files found.",
     ),
     ("'已自动分配：'", "'Auto-assigned: '"),
+    ("'旧配置 '", "'older config '"),
+    ("'当前配置 '", "'current config '"),
     ("'旧日志 '", "'older log '"),
     ("'崩溃转储 '", "'crash dump '"),
     ("'忽略 '", "'ignored '"),

@@ -1,0 +1,123 @@
+{
+  "mode": "single",
+  "persona": "player",
+  "source": "env_and_signals.log",
+  "verdict": "Leading suspect: REFramework plugin my_mod.dll (the crash happened inside it)",
+  "confidence": "confirmed",
+  "healthy": false,
+  "top_finding_id": "crash-in-plugin",
+  "contact": {
+    "target": "mod_author",
+    "label": "Contact the mod author",
+    "owner": "my_mod.dll",
+    "reason": "The evidence points at this mod/plugin; disable it and retest to confirm before reporting to its author."
+  },
+  "findings": [
+    {
+      "id": "crash-in-plugin",
+      "title": "Leading suspect: REFramework plugin my_mod.dll (the crash happened inside it)",
+      "category": "crash",
+      "confidence": "confirmed",
+      "severity": "high",
+      "summary": "The crash dump exception happened inside REFramework plugin my_mod.dll at +0x1234. Disable or update that plugin first. This is strong technical evidence, but it is not final proof until a disable-and-retry test confirms it; do not delete files yet.",
+      "evidence": [
+        "0xc0000005 access violation (read, null pointer) at 0x7ff100001234 (thread 4321)",
+        "Faulting module: my_mod.dll + 0x1234 (REFramework plugin)",
+        "Log cross-check: match",
+        "Plugins loaded at crash: my_mod.dll"
+      ],
+      "actions": [
+        "Disable my_mod.dll first by moving it out of the plugins folder (do not delete); reproduce once to see whether the crash disappears.",
+        "Report the crash to the my_mod.dll author with this dump and a log recorded at info level.",
+        "If the plugin ships a PDB/symbol server, symbolicate the crash (minidump-stackwalk) to get the exact function.",
+        "If it only crashes with a specific mod combination, bisect the other plugins."
+      ],
+      "attribution": {
+        "side": "mod",
+        "owner": "my_mod.dll",
+        "proof": "strong-suspect"
+      }
+    },
+    {
+      "id": "global-exception",
+      "title": "Global unhandled exception: Foo.bar",
+      "category": "crash",
+      "confidence": "confirmed",
+      "severity": "high",
+      "summary": "1 unhandled exception block(s) were logged; the last one is 0xc0000005 at RIP 0x7ff100001234.",
+      "evidence": [
+        "2026-12-18 10:00:10.000: 0xc0000005 at RIP 0x7ff100001234, method Foo.bar",
+        "Module line: 0x7ff100000000 C:\\Users\\<USER>\\Games\\TestGame\\reframework\\plugins\\my_mod.dll"
+      ],
+      "actions": [
+        "Open the 'Exception occurred:' block in the log and check the faulting module/method above it.",
+        "Attach the crash dump and Windows Application events from the same run for confirmation.",
+        "If the method belongs to a mod/plugin, disable or update that mod first."
+      ],
+      "attribution": {
+        "side": "mod",
+        "owner": "my_mod.dll",
+        "proof": "fact"
+      }
+    },
+    {
+      "id": "plugins-skipped",
+      "title": "1 plugin(s) were skipped while loading: bad.dll",
+      "category": "plugins",
+      "confidence": "likely",
+      "severity": "medium",
+      "summary": "REFramework skipped loading at least one plugin, so its features are missing.",
+      "evidence": [
+        "Plugins: 1 skipped",
+        "skipped bad.dll: Access is denied."
+      ],
+      "actions": [
+        "Fix the failure reason shown for each skipped plugin (for 'Access is denied' check file permissions, antivirus quarantine or read-only folders).",
+        "Check that the plugin version requirement is satisfied by the installed REFramework version."
+      ],
+      "attribution": {
+        "side": "environment",
+        "owner": "bad.dll",
+        "proof": "fact"
+      }
+    }
+  ],
+  "suspects": [
+    {
+      "name": "my_mod.dll",
+      "kind": "plugin",
+      "strength": "strong",
+      "reason": "faulting module in the crash dump is this REFramework plugin (+0x1234)"
+    },
+    {
+      "name": "C:\\Users\\<USER>\\Games\\TestGame\\reframework\\autorun\\probe.lua",
+      "kind": "script",
+      "strength": "loaded",
+      "reason": "Lua script observed at runtime (1 load(s), no direct crash evidence)"
+    },
+    {
+      "name": "good.dll",
+      "kind": "plugin",
+      "strength": "loaded",
+      "reason": "loaded at startup (no direct crash evidence)"
+    },
+    {
+      "name": "bad.dll",
+      "kind": "plugin",
+      "strength": "skipped",
+      "reason": "skipped while loading: Access is denied."
+    }
+  ],
+  "missing_evidence": [],
+  "next_steps": [
+    "Disable my_mod.dll first by moving it out of the plugins folder (do not delete); reproduce once to see whether the crash disappears.",
+    "Report the crash to the my_mod.dll author with this dump and a log recorded at info level.",
+    "If the plugin ships a PDB/symbol server, symbolicate the crash (minidump-stackwalk) to get the exact function.",
+    "If it only crashes with a specific mod combination, bisect the other plugins.",
+    "Open the 'Exception occurred:' block in the log and check the faulting module/method above it."
+  ],
+  "retest": [
+    "Disable my_mod.dll first by moving it out of the mod folder (do not delete; the UI backs it up and can restore it), reproduce once, then re-run diagnose (desktop: re-log-triage diagnose new_log --before old_log) to confirm.",
+    "When a crash happens again, export Windows Application events (Event 1026/1000) around the crash time and pass --events-xml."
+  ]
+}

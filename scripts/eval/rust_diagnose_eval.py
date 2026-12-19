@@ -84,6 +84,7 @@ def main() -> int:
     ap.add_argument("--fixtures-only", action="store_true", help="only fixture cases (CI-safe)")
     ap.add_argument("--events-xml", default="", help="optional real Windows events XML for the 1923 events case")
     ap.add_argument("--out-dir", default="", help="optional output folder for per-case JSON/HTML (default: temporary folder)")
+    ap.add_argument("--extra-cases", default="", help="optional JSON file with local labelled cases: {\"cases\": [{name, args, expected_top, expected_confidence, expected_healthy, expected_persona, expected_contact}]}")
     args = ap.parse_args()
     rust = rust_binary(args.rust)
     if not Path(rust).exists():
@@ -93,9 +94,18 @@ def main() -> int:
     events = Path(args.events_xml).resolve() if args.events_xml else None
     if True:
         tmp = Path(tempfile.mkdtemp(prefix="rlt_diag_eval_"))
-        out = Path(args.out_dir) if args.out_dir else tmp / "out"
+        out = Path(args.out_dir).resolve() if args.out_dir else tmp / "out"
         out.mkdir(parents=True, exist_ok=True)
         cases = build_cases(tmp, bench, events, args.fixtures_only)
+        if args.extra_cases:
+            import os
+            extra_path = Path(args.extra_cases)
+            if not extra_path.is_file():
+                print(f"extra cases file not found: {extra_path}")
+                return 2
+            data = json.loads(extra_path.read_text(encoding="utf-8"))
+            for c in data.get("cases", []):
+                cases.append((c["name"], list(c.get("args", [])), c.get("expected_top"), c.get("expected_confidence"), bool(c.get("expected_healthy", False)), c.get("expected_persona", "player"), c.get("expected_contact", "")))
         print(f"{'case':28s} {'top finding':26s} {'conf':10s} {'healthy':7s} {'persona':7s} {'contact':16s} result")
         rows = []
         passed = 0

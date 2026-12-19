@@ -796,3 +796,36 @@ fn config_diff_in_compare_and_diagnose() {
     let j2: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&jpath2).unwrap()).unwrap();
     assert!(j2.get("config_changes").is_none());
 }
+
+#[test]
+fn webui_api_config_diff_payload() {
+    let before = std::fs::read_to_string(fixture("rftest_before.log")).unwrap();
+    let after = std::fs::read_to_string(fixture("rftest_after.log")).unwrap();
+    let payload = serde_json::json!({
+        "persona": "player",
+        "log": {"filename": "rftest_after.log", "text": after},
+        "before": {"filename": "rftest_before.log", "text": before},
+        "before_config": {"filename": "before_fw_config.txt", "text": "Camera_Enabled=false\nVerboseLogging=false\n"},
+        "config_after": {"filename": "after_fw_config.txt", "text": "Camera_Enabled=true\nVerboseLogging=false\n"}
+    });
+    let data = re_log_triage_rs::webui::api_diagnose(&payload).expect("api diagnose with config diff");
+    let findings = data["report"]["findings"].as_array().expect("findings");
+    let cc = findings.iter().find(|f| f["id"] == "config-changes").expect("config-changes finding in UI API");
+    assert!(cc["evidence"].as_array().unwrap().iter().any(|e| e.as_str().unwrap_or("").contains("Camera_Enabled: false -> true")));
+
+    let one_sided = serde_json::json!({
+        "log": {"filename": "rftest_after.log", "text": std::fs::read_to_string(fixture("rftest_after.log")).unwrap()},
+        "before": {"filename": "rftest_before.log", "text": std::fs::read_to_string(fixture("rftest_before.log")).unwrap()},
+        "before_config": {"filename": "before_fw_config.txt", "text": "Camera_Enabled=false\n"}
+    });
+    let err = re_log_triage_rs::webui::api_diagnose(&one_sided).unwrap_err();
+    assert!(err.contains("both before_config and config_after"), "unexpected error: {err}");
+
+    let no_before = serde_json::json!({
+        "log": {"filename": "rftest_after.log", "text": std::fs::read_to_string(fixture("rftest_after.log")).unwrap()},
+        "before_config": {"filename": "before_fw_config.txt", "text": "Camera_Enabled=false\n"},
+        "config_after": {"filename": "after_fw_config.txt", "text": "Camera_Enabled=true\n"}
+    });
+    let err2 = re_log_triage_rs::webui::api_diagnose(&no_before).unwrap_err();
+    assert!(err2.contains("older log"), "unexpected error: {err2}");
+}

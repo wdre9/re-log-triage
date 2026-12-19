@@ -155,6 +155,10 @@ try:
     check("placeholderPanel" in page and "X-RLT-Token" in page, "page shows a summary area below the drop zone and sends the session token")
     check("assignFiles" in page_en and "multiple" in page_en and "Auto-assigned" in page_en,
           "multi-file drop/select auto-assignment is present and localized in the English page")
+    check("slotCfgBefore" in page_en and "slotCfgAfter" in page_en and "older config" in page_en and "current config" in page_en
+          and "slotCfgBefore" in page, "v0.19.0 UI: optional config-pair slots present and localized in the English page")
+    check('id="manualDetails"' in page_en and 'class="manual"' in page_en and '<details class="manual" id="manualDetails">' in page_en,
+          "v0.19.0 UI: manual file selection is a collapsed details panel by default")
     check("https://" not in page and "http://" not in page, "page is self-contained (no external URLs)")
 
     log_text = open(os.path.join(FIX, "env_and_signals.log"), encoding="utf-8").read()
@@ -323,6 +327,28 @@ try:
           and "该找谁" in data.get("html", "") and "What to do:" not in data.get("html", "") and "Next steps" not in data.get("html", "")
           and "plugin(s)" in blob_zh and "crash dump" in blob_zh and "confirmed" in blob_zh,
           "API lang=zh: Chinese labels/explanations with English technical terms (plugin(s)/crash dump/confirmed), no English headings")
+
+    # --- v0.19.0: config pair in the UI API ---
+    btxt = open(os.path.join(FIX, "rftest_before.log"), encoding="utf-8").read()
+    atxt = open(os.path.join(FIX, "rftest_after.log"), encoding="utf-8").read()
+    st, data = http_post(api, {"lang": "en", "log": {"filename": "rftest_after.log", "text": atxt},
+                               "before": {"filename": "rftest_before.log", "text": btxt},
+                               "before_config": {"filename": "before_fw_config.txt", "text": "Camera_Enabled=false\nVerboseLogging=false\n"},
+                               "config_after": {"filename": "after_fw_config.txt", "text": "Camera_Enabled=true\nVerboseLogging=false\n"}}, token=token)
+    cf = [f for f in data.get("report", {}).get("findings", []) if f.get("id") == "config-changes"]
+    check(st == 200 and len(cf) == 1 and any("Camera_Enabled: false -> true" in e for e in cf[0].get("evidence", []))
+          and "Camera_Enabled" in data.get("html", "") and "changed between the runs" in data.get("html", ""),
+          "v0.19.0 API: before_config/config_after payload adds config-changes finding and its HTML card")
+    st, data = http_post(api, {"lang": "en", "log": {"filename": "rftest_after.log", "text": atxt},
+                               "before": {"filename": "rftest_before.log", "text": btxt},
+                               "before_config": {"filename": "before_fw_config.txt", "text": "Camera_Enabled=false\n"}}, token=token)
+    check(st == 400 and "both before_config and config_after" in data.get("error", ""),
+          "v0.19.0 API: one-sided config pair rejected with 400")
+    st, data = http_post(api, {"lang": "en", "log": {"filename": "rftest_after.log", "text": atxt},
+                               "before_config": {"filename": "before_fw_config.txt", "text": "a=b\n"},
+                               "config_after": {"filename": "after_fw_config.txt", "text": "a=c\n"}}, token=token)
+    check(st == 400 and "older log" in data.get("error", ""),
+          "v0.19.0 API: config pair without older log rejected with 400")
 finally:
     if proc:
         proc.terminate()

@@ -1,12 +1,12 @@
 # re-log-triage-rs (Rust rewrite)
 
-This directory contains the Rust rewrite of `re-log-triage`, built alongside the
-Python reference implementation. The Python package stays the oracle for the ported
-commands: every Rust stage is verified against it on shared fixtures and real logs
-before release. The Rust binary is self-contained (no Python needed).
+This directory contains the Rust implementation of `re-log-triage`, the only
+implementation on `main` (the 0.8.1 Python reference is archived on branch/tag
+`python-reference-v0.8.1`). The Rust binary is self-contained (no Python needed).
 
-## Status: v0.18.0 (crate 0.18.0) — Rust-only main
+## Status: v0.19.0 (crate 0.19.0) — Rust-only main
 
+- **v0.19.0**: UI upgrade (auto-first layout, collapsed manual panel, progress bar, toasts, Newest pill, verdict confidence badge), optional config-pair slots in the UI + `POST /api/diagnose` `before_config`/`config_after` payload feeding the `config-changes` finding (multi-file drop auto-assigns an older/bak/prev config and the current config), `rust_diagnose_eval.py --extra-cases` for local labelled corpora (32/32 local cases incl. 17 new real logs at release time).
 - **v0.18.0**: config diff (`compare --before-config/--after-config`, `diagnose --before-config/--config` → `config-changes` finding; JSON `config_changes` omitted when empty), Windows Event 1000 vs dump conflict downgrade (`windows-crash-event`: `possible/medium` + conflict evidence), UI multi-file drop/select auto-assignment.
 - **v0.17.1**: `--lang en|zh` (global, env fallback, reports/UI/API), directory-input error, binary-file signal, PE version metadata + icon, matrix `*metrics*.json` only for `<log_stem>_metrics.json`.
 
