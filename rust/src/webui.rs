@@ -5,17 +5,20 @@ use crate::diagnose::{
     diagnose_compare, diagnose_single, render_diagnosis_html, DiagOptions,
 };
 use crate::minidump::{correlate_log_and_dump, parse_minidump_bytes};
-use crate::models::AnalysisResult;
-use crate::parser::{analyze_bytes, analyze_dump_only};
-use crate::win_events::{attach_windows_events, query_windows_events};
+use crate::models::{test_totals, AnalysisResult};
+use crate::parser::{analyze_bytes, fmt_commas, format_hex, kind_label};
+use crate::render::{
+    clip_detail, env_game_text, env_ref_text, render_analysis_summary, render_comparison_summary,
+};
+use crate::win_events::{attach_windows_events, describe_event, query_windows_events};
 use base64::Engine;
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
-use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 const MAX_BODY_BYTES: usize = 64 * 1024 * 1024;
@@ -79,6 +82,15 @@ label.check { color:var(--muted); font-size:13.5px; display:flex; gap:6px; align
 .meta { font-size:12.5px; color:var(--muted); }
 .section-title { font-size:17px; margin:18px 0 6px; }
 .result-actions { display:flex; gap:10px; flex-wrap:wrap; margin:12px 0; }
+.facts { display:grid; grid-template-columns:repeat(auto-fit,minmax(250px,1fr)); gap:10px; margin:8px 0 4px; }
+.fact { border:1px solid var(--line); border-radius:10px; padding:10px 12px; background:#fbfcfe; }
+.fact .k { font-size:11.5px; color:var(--muted); text-transform:uppercase; letter-spacing:.04em; }
+.fact .v { font-size:14px; word-break:break-word; white-space:pre-wrap; margin-top:2px; }
+.summary-panel h4 { margin:14px 0 4px; font-size:12.5px; text-transform:uppercase; letter-spacing:.04em; color:var(--muted); }
+.summary-panel ul { margin:4px 0 4px 20px; padding:0; }
+details { margin-top:10px; }
+details summary { cursor:pointer; color:var(--accent); font-size:13.5px; }
+pre.summary-text { white-space:pre-wrap; word-break:break-word; background:#0f1720; color:#e6edf3; border-radius:10px; padding:14px; font:12.5px/1.5 ui-monospace,Consolas,monospace; max-height:420px; overflow:auto; margin:8px 0 0; }
 code { background:#eef1f5; border-radius:4px; padding:1px 5px; font:12.5px ui-monospace,Consolas,monospace; }
 footer { color:var(--muted); font-size:12px; text-align:center; padding:0 24px 24px; }
 </style>
@@ -132,10 +144,14 @@ footer { color:var(--muted); font-size:12px; text-align:center; padding:0 24px 2
     </div>
     <div class="status" id="status">选择日志文件后点击“开始诊断”。（只有 dump 没有日志也可以诊断，把 dump 放到第 3 格）</div>
   </div>
+  <div class="panel" id="placeholderPanel">
+    <h2 class="section-title" style="margin-top:0">汇总分析 Summary analysis</h2>
+    <div class="status">完成上方诊断后，这里会直接显示报告里的汇总分析：关键事实、测试、崩溃转储、故障组、错误摘要、信号，以及完整证据卡文本 —— 不需要再单独打开报告或翻原始日志。</div>
+  </div>
   <div id="resultArea" class="hidden">
     <div class="result-actions">
       <button id="downloadHtml" class="secondary">下载 HTML 诊断卡</button>
-      <button id="again" class="secondary">再诊断一次</button>
+      <button id="again" class="secondary">重新选择文件</button>
     </div>
     <div id="report"></div>
   </div>
@@ -145,6 +161,7 @@ footer { color:var(--muted); font-size:12px; text-align:center; padding:0 24px 2
 (function(){
   var state = { after:null, before:null, dump:null, persona:'player', busy:false, lastHtml:'' };
   var $ = function(id){ return document.getElementById(id); };
+  var TOKEN = new URLSearchParams(window.location.search).get('token') || '';
   function setStatus(t, err){ var s=$('status'); s.textContent=t; s.className='status'+(err?' err':''); }
   function refresh(){
     $('nameAfter').textContent = state.after ? state.after.name : '还没有选择文件';
@@ -199,7 +216,32 @@ footer { color:var(--muted); font-size:12px; text-align:center; padding:0 24px 2
     items.forEach(function(it){ list.appendChild(el('li', null, it)); });
     parent.appendChild(list);
   }
-  function renderReport(report, html){
+  function renderSummaryPanel(summary, summaryText){
+    var box=el('section','panel summary-panel');
+    box.appendChild(el('h2','section-title','汇总分析 Summary analysis'));
+    var grid=el('div','facts');
+    ((summary && summary.facts) || []).forEach(function(f){
+      var card=el('div','fact');
+      card.appendChild(el('div','k', f.label));
+      card.appendChild(el('div','v', f.value));
+      grid.appendChild(card);
+    });
+    box.appendChild(grid);
+    ((summary && summary.sections) || []).forEach(function(sec){
+      box.appendChild(el('h4', null, sec.title));
+      var ul=document.createElement('ul');
+      (sec.lines || []).forEach(function(line){ ul.appendChild(el('li', null, line)); });
+      box.appendChild(ul);
+    });
+    if(summaryText){
+      var det=document.createElement('details');
+      det.appendChild(el('summary', null, '展开完整证据卡文本（与报告一致，无需另开报告）'));
+      det.appendChild(el('pre','summary-text', summaryText));
+      box.appendChild(det);
+    }
+    return box;
+  }
+  function renderReport(report, summary, summaryText, html){
     var root=$('report'); root.innerHTML='';
     var v=el('div','verdict');
     var conf=report.confidence;
@@ -209,6 +251,7 @@ footer { color:var(--muted); font-size:12px; text-align:center; padding:0 24px 2
     v.appendChild(el('p', null, '模式：'+report.mode+' · 视角：'+(report.persona==='author'?'模组作者':'玩家')+' · 范围：'+report.source));
     v.appendChild(el('p', null, '状态：'+(report.healthy?'未发现需要处理的问题':'需要处理 / action needed')));
     root.appendChild(v);
+    root.appendChild(renderSummaryPanel(summary, summaryText));
     if(!report.healthy && report.findings && report.findings.length){
       root.appendChild(el('h3','section-title','诊断结论（按优先级）'));
       report.findings.forEach(function(f, i){
@@ -260,9 +303,9 @@ footer { color:var(--muted); font-size:12px; text-align:center; padding:0 24px 2
       r.appendChild(rl); root.appendChild(r);
     }
     state.lastHtml = html || '';
-    $('formPanel').classList.add('hidden');
+    $('placeholderPanel').classList.add('hidden');
     $('resultArea').classList.remove('hidden');
-    window.scrollTo(0,0);
+    $('resultArea').scrollIntoView({ behavior:'smooth', block:'start' });
   }
   $('run').addEventListener('click', async function(){
     if(state.busy) return;
@@ -273,23 +316,31 @@ footer { color:var(--muted); font-size:12px; text-align:center; padding:0 24px 2
       if(state.after){ payload.log = { filename: state.after.name, text: await readText(state.after) }; }
       if(state.before){ payload.before = { filename: state.before.name, text: await readText(state.before) }; }
       if(state.dump){ payload.dump = { filename: state.dump.name, data_base64: await readBase64(state.dump) }; }
-      var resp = await fetch('/api/diagnose', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(payload) });
+      var resp = await fetch('/api/diagnose', { method:'POST', headers:{'Content-Type':'application/json','X-RLT-Token':TOKEN}, body: JSON.stringify(payload) });
       var data = null; try { data = await resp.json(); } catch(e) { data = null; }
       if(!resp.ok) throw new Error((data && data.error) ? data.error : ('服务返回错误 '+resp.status));
-      renderReport(data.report, data.html);
+      renderReport(data.report, data.summary, data.summary_text, data.html);
     }catch(err){
       setStatus(String(err && err.message ? err.message : err), true);
     }finally{
       state.busy=false; refresh();
     }
   });
+  function resetResults(){
+    $('resultArea').classList.add('hidden');
+    $('placeholderPanel').classList.remove('hidden');
+    $('report').innerHTML='';
+    state.lastHtml='';
+  }
   $('clear').addEventListener('click', function(){
-    state.after=null; state.before=null; state.dump=null; state.lastHtml='';
+    state.after=null; state.before=null; state.dump=null;
     $('fileAfter').value=''; $('fileBefore').value=''; $('fileDump').value=''; $('modName').value='';
-    refresh(); setStatus('已清空。', false);
+    resetResults(); refresh(); setStatus('已清空。', false);
   });
   $('again').addEventListener('click', function(){
-    $('resultArea').classList.add('hidden'); $('formPanel').classList.remove('hidden'); window.scrollTo(0,0);
+    state.after=null; state.before=null; state.dump=null;
+    $('fileAfter').value=''; $('fileBefore').value=''; $('fileDump').value='';
+    resetResults(); refresh(); setStatus('请重新选择文件。', false); window.scrollTo(0,0);
   });
   $('downloadHtml').addEventListener('click', function(){
     if(!state.lastHtml) return;
@@ -407,19 +458,163 @@ pub fn api_diagnose(payload: &Value) -> Result<Value, String> {
         attach_windows_events(&mut after, &events, 5.0, None, 30.0);
     }
 
-    let report = if let Some(before) = before_obj {
+    let (report, summary_text) = if let Some(before) = before_obj {
         if !before.is_object() {
             return Err("before must be an object with filename and text".to_string());
         }
         let text = upload_text(before, "before")?;
         let name = clean_name(before.get("filename").and_then(|v| v.as_str()).unwrap_or("before.log"));
         let b = analyze_bytes(text.as_bytes(), &name, "", sanitize);
-        diagnose_compare(&compare_analyses(&b, &after), &opts)
+        let cmp = compare_analyses(&b, &after);
+        let report = diagnose_compare(&cmp, &opts);
+        let summary_text = render_comparison_summary(&cmp);
+        (report, summary_text)
     } else {
-        diagnose_single(&after, &opts)
+        let report = diagnose_single(&after, &opts);
+        let summary_text = render_analysis_summary(&after);
+        (report, summary_text)
     };
+    let summary = build_summary_view(&after);
     let html = render_diagnosis_html(&report);
-    Ok(json!({ "report": report, "html": html }))
+    Ok(json!({ "report": report, "summary": summary, "summary_text": summary_text, "html": html }))
+}
+
+/// Structured "summary analysis" shown directly in the UI page below the drop area.
+fn build_summary_view(result: &AnalysisResult) -> Value {
+    let m = &result.meta;
+    let env = &result.environment;
+    let (passed, failed, skipped, pending, resolved) = test_totals(&result.test_suites);
+    let session = match (&m.first_timestamp, &m.last_timestamp) {
+        (Some(f), Some(l)) => format!("{f} → {l}（{}）", fmt_duration_short(m.duration_seconds)),
+        _ => "未识别到时间戳".to_string(),
+    };
+    let env_text = if env.has_data() {
+        let mut bits = env_ref_text(env);
+        let game = env_game_text(env);
+        if !game.is_empty() {
+            bits.push_str("; ");
+            bits.push_str(&game);
+        }
+        bits
+    } else {
+        "未识别到环境信息".to_string()
+    };
+    let loaded = env.plugins.iter().filter(|p| p.status == "loaded").count();
+    let skipped_plugins = env.plugins.iter().filter(|p| p.status == "skipped").count();
+    let other_plugins = env.plugins.len().saturating_sub(loaded + skipped_plugins);
+    let plugins_text = if env.plugins.is_empty() {
+        "无插件记录".to_string()
+    } else {
+        format!("{loaded} loaded, {skipped_plugins} skipped, {other_plugins} referenced")
+    };
+    let dumps_text = format!(
+        "{} dumps（{} invoke, {} global crash, {} other）；{} invoke errors；{} managed exceptions；{} suppressed",
+        fmt_commas(result.call_stack_total),
+        fmt_commas(*result.kind_counts.get("invoke").unwrap_or(&0)),
+        fmt_commas(*result.kind_counts.get("global_crash").unwrap_or(&0)),
+        fmt_commas(*result.kind_counts.get("other").unwrap_or(&0)),
+        fmt_commas(result.invoke_errors),
+        fmt_commas(result.managed_exceptions),
+        fmt_commas(result.suppressed_total)
+    );
+    let tests_text = if result.test_suites.is_empty() {
+        "无测试套件".to_string()
+    } else {
+        format!(
+            "{} 套件：{} passed, {} failed, {} skipped, {} pending unresolved{}",
+            result.test_suites.len(),
+            fmt_commas(passed),
+            fmt_commas(failed),
+            fmt_commas(skipped),
+            fmt_commas(pending),
+            if resolved > 0 { format!(", {} pending resolved", fmt_commas(resolved)) } else { String::new() }
+        )
+    };
+    let crash_text = match &result.crash_dump {
+        None => "未附带崩溃转储".to_string(),
+        Some(d) if d.exception_address.is_empty() => format!("{}: no exception stream", d.source_name),
+        Some(d) => format!(
+            "{}: 0x{} {} @ 0x{}（thread {}）→ {} + {}（{}）；log cross-check: {}",
+            d.source_name,
+            d.exception_code,
+            d.exception_kind,
+            d.exception_address,
+            d.exception_thread_id.map(|t| t.to_string()).unwrap_or_else(|| "?".to_string()),
+            if d.faulting_module.is_empty() { "(unmapped)" } else { &d.faulting_module },
+            d.faulting_module_offset,
+            crate::models::dump_category_label(&d.faulting_category),
+            d.log_match
+        ),
+    };
+    let events_text = if result.windows_events.is_empty() {
+        "未匹配到 Windows 事件（可勾选“查询 Windows 事件日志”或使用 CLI --events-xml）".to_string()
+    } else {
+        result.windows_events.iter().map(describe_event).collect::<Vec<_>>().join("\n")
+    };
+    let facts = json!([
+        {"label": "文件 / File", "value": m.source_name},
+        {"label": "行数 / Lines", "value": format!("{} 行（{} 非空，{} 空行）", fmt_commas(m.total_lines), fmt_commas(m.non_empty_lines), fmt_commas(m.total_lines.saturating_sub(m.non_empty_lines)))},
+        {"label": "会话 / Session", "value": session},
+        {"label": "环境 / Environment", "value": env_text},
+        {"label": "插件 / Plugins", "value": plugins_text},
+        {"label": "调用栈与异常 / Dumps", "value": dumps_text},
+        {"label": "测试 / Tests", "value": tests_text},
+        {"label": "崩溃转储 / Crash dump", "value": crash_text},
+        {"label": "Windows 事件 / Events", "value": events_text},
+    ]);
+
+    let mut sections: Vec<Value> = Vec::new();
+    let mut test_lines: Vec<String> = Vec::new();
+    for suite in &result.test_suites {
+        test_lines.push(format!(
+            "{}: {} passed, {} failed, {} skipped, {} pending",
+            suite.suite, suite.passed, suite.failed, suite.skipped, suite.pending
+        ));
+        for case in suite.tests.iter().filter(|c| c.status == "FAIL" || c.status == "PENDING").take(6) {
+            let detail = if case.detail.is_empty() { String::new() } else { format!(" -- {}", clip_detail(&case.detail, 140)) };
+            test_lines.push(format!("  [{}] {}: {}{detail}", case.status, suite.suite, case.name));
+        }
+    }
+    if !test_lines.is_empty() {
+        sections.push(json!({"title": "测试详情 / Tests", "lines": test_lines}));
+    }
+    let fault_lines: Vec<String> = result
+        .fault_groups
+        .iter()
+        .take(5)
+        .map(|g| format!("{} dump(s): {} · RIP {} · {}", g.count, kind_label(&g.kind), format_hex(&g.rip), g.method))
+        .collect();
+    if !fault_lines.is_empty() {
+        sections.push(json!({"title": "故障组 Top / Fault groups", "lines": fault_lines}));
+    }
+    let actionable: Vec<&crate::models::LogEventGroup> = result.event_groups.iter().filter(|g| !g.is_noise).collect();
+    if !actionable.is_empty() {
+        let lines: Vec<String> = actionable
+            .iter()
+            .take(5)
+            .map(|g| format!("{}x [{}] {}: {}", g.count, g.level, g.component, clip_detail(&g.signature, 120)))
+            .collect();
+        sections.push(json!({"title": "错误/警告摘要 Top / Error digest", "lines": lines}));
+    }
+    if !result.warnings.is_empty() {
+        let lines: Vec<String> = result.warnings.iter().take(8).cloned().collect();
+        sections.push(json!({"title": "信号 / Signals", "lines": lines}));
+    }
+    json!({"facts": facts, "sections": sections})
+}
+
+fn fmt_duration_short(seconds: Option<f64>) -> String {
+    let Some(s) = seconds else { return "unknown".to_string(); };
+    if s < 60.0 {
+        return format!("{s:.1}s");
+    }
+    let total = s.round() as i64;
+    let (m, sec) = (total / 60, total % 60);
+    if m < 60 {
+        format!("{m}m {sec}s")
+    } else {
+        format!("{}h {}m {sec}s", m / 60, m % 60)
+    }
 }
 
 fn find_header_end(buf: &[u8]) -> Option<usize> {
@@ -524,55 +719,230 @@ fn handle_client(mut stream: TcpStream) {
     respond_json(&mut stream, "405 Method Not Allowed", &json!({"error": "method not allowed"}));
 }
 
-/// Serve on an already-bound listener (used by tests and `serve`).
-pub fn serve_listener(listener: TcpListener, open_browser: bool, announce: bool) -> Result<(), String> {
+struct ServerCtx {
+    token: String,
+    port: u16,
+    last: Mutex<Instant>,
+    idle: Duration,
+}
+
+fn make_token() -> String {
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
+    let pid = std::process::id();
+    let local = 0u8;
+    let addr = &local as *const u8 as usize;
+    let mut h = Sha256::new();
+    h.update(now.as_nanos().to_le_bytes());
+    h.update(pid.to_le_bytes());
+    h.update(addr.to_le_bytes());
+    let hex = format!("{:x}", h.finalize());
+    hex.chars().take(32).collect()
+}
+
+fn query_token(query: &str) -> Option<String> {
+    for part in query.split('&') {
+        if let Some((k, v)) = part.split_once('=') {
+            if k == "token" {
+                return Some(v.to_string());
+            }
+        }
+    }
+    None
+}
+
+/// Hardened request handler: loopback Host check, optional Origin check, session token,
+/// body drained before replies (avoids Windows connection resets).
+fn handle_client_secure(mut stream: TcpStream, ctx: Arc<ServerCtx>) {
+    let _ = stream.set_nonblocking(false);
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(30)));
+    let _ = stream.set_write_timeout(Some(Duration::from_secs(30)));
+    let mut buf: Vec<u8> = Vec::with_capacity(4096);
+    let mut tmp = [0u8; 4096];
+    let header_end;
+    loop {
+        match stream.read(&mut tmp) {
+            Ok(0) => return,
+            Ok(n) => {
+                buf.extend_from_slice(&tmp[..n]);
+                if let Some(pos) = find_header_end(&buf) {
+                    header_end = pos;
+                    break;
+                }
+                if buf.len() > 64 * 1024 {
+                    respond_json(&mut stream, "431 Request Header Fields Too Large", &json!({"error": "request headers too large"}));
+                    return;
+                }
+            }
+            Err(_) => return,
+        }
+    }
+    let head_text = String::from_utf8_lossy(&buf[..header_end]).into_owned();
+    let mut lines = head_text.split("\r\n");
+    let request_line = lines.next().unwrap_or("");
+    let mut parts = request_line.split_whitespace();
+    let method = parts.next().unwrap_or("");
+    let target = parts.next().unwrap_or("/");
+    let (path, query) = target.split_once('?').unwrap_or((target, ""));
+    let mut content_length: Option<usize> = None;
+    let mut host = String::new();
+    let mut origin = String::new();
+    let mut header_token = String::new();
+    for line in lines {
+        if let Some((name, value)) = line.split_once(':') {
+            let name = name.trim().to_lowercase();
+            let value = value.trim().to_string();
+            match name.as_str() {
+                "content-length" => content_length = value.parse::<usize>().ok(),
+                "host" => host = value,
+                "origin" => origin = value,
+                "x-rlt-token" => header_token = value,
+                _ => {}
+            }
+        }
+    }
+    let host_l = host.to_lowercase();
+    let host_ok = host_l.starts_with("127.0.0.1") || host_l.starts_with("localhost");
+    let origin_l = origin.to_lowercase();
+    let origin_ok = origin_l.is_empty()
+        || origin_l.starts_with("http://127.0.0.1")
+        || origin_l.starts_with("http://localhost");
+    let token_ok = header_token == ctx.token || query_token(query).as_deref() == Some(ctx.token.as_str());
+    let body_start = header_end + 4;
+
+    if method == "POST" {
+        let len = content_length.unwrap_or(0);
+        if len > MAX_BODY_BYTES {
+            respond_json(&mut stream, "413 Payload Too Large", &json!({"error": "request body too large"}));
+            return;
+        }
+        let mut body = buf[body_start.min(buf.len())..].to_vec();
+        while body.len() < len {
+            match stream.read(&mut tmp) {
+                Ok(0) => break,
+                Ok(n) => body.extend_from_slice(&tmp[..n]),
+                Err(_) => break,
+            }
+        }
+        if path != "/api/diagnose" {
+            respond_json(&mut stream, "404 Not Found", &json!({"error": "not found"}));
+            return;
+        }
+        if !host_ok || !origin_ok || !token_ok {
+            respond_json(&mut stream, "403 Forbidden", &json!({"error": "forbidden: invalid session token, Host or Origin"}));
+            return;
+        }
+        let payload: Value = match serde_json::from_slice(&body[..body.len().min(len)]) {
+            Ok(v) => v,
+            Err(_) => {
+                respond_json(&mut stream, "400 Bad Request", &json!({"error": "request body must be UTF-8 JSON"}));
+                return;
+            }
+        };
+        match api_diagnose(&payload) {
+            Ok(data) => respond_json(&mut stream, "200 OK", &data),
+            Err(err) => respond_json(&mut stream, "400 Bad Request", &json!({"error": err})),
+        }
+        return;
+    }
+    if method == "GET" || method == "HEAD" {
+        match path {
+            "/" | "/index.html" => {
+                if !host_ok || !token_ok {
+                    let msg = "Forbidden: open the full URL printed by re-log-triage ui (it contains ?token=...). The token changes on every start.";
+                    respond(&mut stream, "403 Forbidden", "text/plain; charset=utf-8", msg.as_bytes());
+                    return;
+                }
+                let page = PAGE_HTML.replace("__VERSION__", VERSION);
+                respond(&mut stream, "200 OK", "text/html; charset=utf-8", page.as_bytes());
+            }
+            "/healthz" => respond_json(&mut stream, "200 OK", &json!({"ok": true, "version": VERSION})),
+            _ => respond_json(&mut stream, "404 Not Found", &json!({"error": "not found"})),
+        }
+        return;
+    }
+    respond_json(&mut stream, "405 Method Not Allowed", &json!({"error": "method not allowed"}));
+}
+
+fn launch_browser(url: &str) {
+    let url_clone = url.to_string();
+    thread::spawn(move || {
+        if cfg!(windows) {
+            let _ = std::process::Command::new("cmd").args(["/c", "start", "", &url_clone]).spawn();
+        } else if cfg!(target_os = "macos") {
+            let _ = std::process::Command::new("open").arg(&url_clone).spawn();
+        } else {
+            let _ = std::process::Command::new("xdg-open").arg(&url_clone).spawn();
+        }
+    });
+}
+
+fn serve_loop(listener: TcpListener, token: String, open_browser: bool, idle_secs: u64, announce: bool) -> Result<(), String> {
     let addr = listener.local_addr().map_err(|e| e.to_string())?;
     let port = addr.port();
-    let url = format!("http://127.0.0.1:{port}/");
+    let url = format!("http://127.0.0.1:{port}/?token={token}");
     if announce {
         println!("re-log-triage UI running at {url}");
-        println!("Local only (127.0.0.1). Press Ctrl+C to stop.");
+        let _ = std::io::stdout().flush();
+        println!("Local only (127.0.0.1), session token required{}. Press Ctrl+C to stop.", if idle_secs > 0 { format!(", exits after {idle_secs}s idle") } else { String::new() });
+        let _ = std::io::stdout().flush();
     }
     if open_browser {
-        let url_clone = url.clone();
-        thread::spawn(move || {
-            if cfg!(windows) {
-                let _ = std::process::Command::new("cmd").args(["/c", "start", "", &url_clone]).spawn();
-            } else if cfg!(target_os = "macos") {
-                let _ = std::process::Command::new("open").arg(&url_clone).spawn();
-            } else {
-                let _ = std::process::Command::new("xdg-open").arg(&url_clone).spawn();
-            }
-        });
+        launch_browser(&url);
     }
-    let shared = Arc::new(());
-    for stream in listener.incoming() {
-        match stream {
-            Ok(stream) => {
-                let _guard = Arc::clone(&shared);
-                thread::spawn(move || handle_client(stream));
+    listener.set_nonblocking(true).map_err(|e| e.to_string())?;
+    let ctx = Arc::new(ServerCtx {
+        token,
+        port,
+        last: Mutex::new(Instant::now()),
+        idle: Duration::from_secs(idle_secs),
+    });
+    loop {
+        match listener.accept() {
+            Ok((stream, _)) => {
+                if let Ok(mut last) = ctx.last.lock() {
+                    *last = Instant::now();
+                }
+                let c = Arc::clone(&ctx);
+                thread::spawn(move || handle_client_secure(stream, c));
             }
-            Err(_) => continue,
+            Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                if idle_secs > 0 {
+                    let expired = ctx.last.lock().map(|l| l.elapsed() >= ctx.idle).unwrap_or(false);
+                    if expired {
+                        println!("No UI request for {idle_secs}s; stopping the local UI automatically.");
+                        break;
+                    }
+                }
+                thread::sleep(Duration::from_millis(25));
+            }
+            Err(_) => thread::sleep(Duration::from_millis(25)),
         }
     }
     Ok(())
 }
 
-pub fn serve(port: u16, open_browser: bool) -> Result<(), String> {
-    let listener = TcpListener::bind(("127.0.0.1", port))
-        .map_err(|e| format!("could not bind 127.0.0.1:{port}: {e}"))?;
-    serve_listener(listener, open_browser, true)
+/// Bind 127.0.0.1:port (0 = any free port); if a fixed port is busy, fall back to any free port.
+pub fn serve(port: u16, open_browser: bool, idle_secs: u64) -> Result<(), String> {
+    let listener = match TcpListener::bind(("127.0.0.1", port)) {
+        Ok(l) => l,
+        Err(e) if port != 0 => {
+            eprintln!("Port 127.0.0.1:{port} is not available ({e}); picking a free port instead.");
+            TcpListener::bind(("127.0.0.1", 0)).map_err(|e2| format!("could not bind a local port: {e2}"))?
+        }
+        Err(e) => return Err(format!("could not bind 127.0.0.1:{port}: {e}")),
+    };
+    let token = make_token();
+    serve_loop(listener, token, open_browser, idle_secs, true)
 }
 
-/// For tests: bind 127.0.0.1:0 and return (port, join handle).
-pub fn spawn_test_server() -> Result<(u16, thread::JoinHandle<()>), String> {
+/// For tests: bind 127.0.0.1:0 and return (port, token, join handle).
+pub fn spawn_test_server() -> Result<(u16, String, thread::JoinHandle<()>), String> {
     let listener = TcpListener::bind(("127.0.0.1", 0)).map_err(|e| e.to_string())?;
     let port = listener.local_addr().map_err(|e| e.to_string())?.port();
+    let token = make_token();
+    let token_clone = token.clone();
     let handle = thread::spawn(move || {
-        let _ = serve_listener(listener, false, false);
+        let _ = serve_loop(listener, token_clone, false, 0, false);
     });
-    Ok((port, handle))
+    Ok((port, token, handle))
 }
-
-#[allow(dead_code)]
-fn _unused(_: &Path) {}

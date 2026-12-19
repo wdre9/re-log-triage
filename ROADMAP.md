@@ -2,6 +2,13 @@
 
 This file records what was deliberately left for later. Nothing here is promised for a specific release; items move into code only when a real triage task needs them.
 
+## Done in v0.14.0 (Rust rewrite stage 7: hardened UI + in-page summary)
+
+- UI hardening (option A): random free port by default (`--port 0`, busy fixed port falls back to a free port), per-run 32-hex session token required for page (`?token=`) and API (`X-RLT-Token`) -> 403 otherwise, Host must be 127.0.0.1/localhost, foreign Origin -> 403, loopback only, `--idle-exit SECONDS` auto-exit (default 1800, 0 disables), `/healthz` stays open without token.
+- In-page summary analysis: drop form stays visible; below it a "汇总分析 Summary analysis" panel is always present (placeholder before diagnosis) and after Diagnose renders Verdict -> 汇总分析 (facts: file/lines/session/environment/plugins/dumps/tests/crash dump/Windows events; sections: tests details, top fault groups, top error digest, signals; collapsible full evidence card or comparison summary text) -> findings -> suspects -> missing evidence -> next steps -> retest. API returns `{report, summary, summary_text, html}`.
+- Verification: cargo test 17/17 (updated UI test covers token/Host/Origin 403s and summary payload); `work/auto/rust_ui_eval.py` 25/25 HTTP checks incl. random port, 403s, in-page summary facts/text, real re4-original 2.1 MB dump over HTTP, live events, A/B retest, idle auto-exit. Regression: parity 25/25, diagnose eval 15/15, matrix parity 3/3.
+- Next: Markdown/HTML full renderers (analyze/compare, full matrix HTML), --stackwalk, Linux asset + release workflow, UI multi-file drop + bundle/config in diagnosis, external knowledge rules.
+
 ## Done in v0.13.0 (Rust rewrite stage 6: matrix + issue-bundle discovery)
 
 - New `matrix.rs` + CLI `matrix`: resolves log files / run folders (sibling reframework_crash.dmp auto-attached), builds MatrixRow table, discovers issue-bundle companions (prev log delta, re2_fw_config summary, reframework_revision, probe.json / *metrics*.json sidecars), attaches Windows events (`--events`/`--events-xml`/`--event-window`), renders summary, JSON and Markdown identical to the Python reference (Markdown modulo generated-at line); self-contained simplified HTML page.

@@ -14,16 +14,21 @@ fn usage() -> String {
         "re-log-triage (Rust rewrite) {VERSION}\n\
 Offline triage and diagnosis for REFramework logs. Stage 5 of the Rust port.\n\n\
 Running with no arguments (double-click) starts the one-click local web UI.\n\n\
-USAGE:\n  re-log-triage ui [--port 8765] [--no-open]      one-click local web UI (no Python)\n\
+USAGE:\n  re-log-triage ui [--port 0] [--idle-exit SECONDS] [--no-open]\n\
   re-log-triage diagnose [LOG] [--dump PATH] [--before OLD] [OPTIONS]\n  re-log-triage analyze [LOG] [OPTIONS]\n  re-log-triage compare BEFORE AFTER [OPTIONS]\n  re-log-triage check LOG [--before OLD] [OPTIONS]\n  re-log-triage matrix PATHS... [OPTIONS]\n  re-log-triage --version\n\n\
 MATRIX (multi-run evidence table; folders auto-attach sibling dump and issue-bundle companions):\n  --label TEXT       row label per path (repeatable)\n\
   --summary, --md PATH, --html PATH, --json PATH   outputs (default: Markdown to stdout)\n\
   --no-auto-dump     do not attach sibling reframework_crash.dmp\n\
   --no-bundle        do not discover prev log / config / revision / probe metrics\n\
   --events, --events-xml PATH, --event-window MIN, --no-sanitize\n\n\
-UI: serves a self-contained page on http://127.0.0.1:<port>/ with drag-and-drop for a log,\n\
-an optional older log and an optional crash dump, player/author modes, and a one-click\n\
-diagnosis report (plus downloadable HTML card). No Python, no external network.\n\n\
+UI: serves a self-contained page on http://127.0.0.1:<port>/?token=<session-token> with\n\
+drag-and-drop for a log, an optional older log and an optional crash dump, player/author\n\
+modes, one-click diagnosis with an in-page summary analysis (key facts, tests, crash dump,\n\
+fault groups, error digest, full evidence card text) plus a downloadable HTML card.\n\
+Hardened: random free port by default (0; falls back to a free port if a fixed port is busy),\n\
+per-run session token required for the page and API, Host/Origin checked, loopback only,\n\
+auto-exits after --idle-exit seconds without requests (default 1800, 0 disables).\n\
+No Python, no external network.\n\n\
 DIAGNOSE (one-shot evidence-based diagnosis: verdict, confidence, evidence, next steps):\n  --dump PATH        attach a crash dump (or diagnose a dump alone without LOG)\n\
   --before OLD       compare LOG against an older log and include regressions\n\
   --for player|author  output persona (default: player; author = mod developer debugging their mod)\n\
@@ -481,8 +486,9 @@ fn cmd_matrix(args: &[String]) -> Result<u8, String> {
 }
 
 fn cmd_ui(args: &[String]) -> Result<u8, String> {
-    let mut port: u16 = 8765;
+    let mut port: u16 = 0;
     let mut open_browser = true;
+    let mut idle_secs: u64 = 1800;
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
@@ -490,13 +496,17 @@ fn cmd_ui(args: &[String]) -> Result<u8, String> {
                 let v = value_arg(args, &mut i, "--port")?;
                 port = v.parse::<u16>().map_err(|_| "--port must be a number between 0 and 65535".to_string())?;
             }
+            "--idle-exit" => {
+                let v = value_arg(args, &mut i, "--idle-exit")?;
+                idle_secs = v.parse::<u64>().map_err(|_| "--idle-exit must be a non-negative number of seconds".to_string())?;
+            }
             "--no-open" => open_browser = false,
             other if other.starts_with('-') => return Err(format!("unknown option '{other}'")),
             other => return Err(format!("unexpected argument '{other}'")),
         }
         i += 1;
     }
-    webui::serve(port, open_browser)?;
+    webui::serve(port, open_browser, idle_secs)?;
     Ok(0)
 }
 

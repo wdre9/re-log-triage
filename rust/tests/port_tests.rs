@@ -355,7 +355,7 @@ fn diagnose_retest_confirms_disabled_plugin() {
 fn ui_serves_page_and_diagnoses() {
     use std::io::{Read, Write};
     use std::net::TcpStream;
-    let (port, handle) = re_log_triage_rs::webui::spawn_test_server().unwrap();
+    let (port, token, handle) = re_log_triage_rs::webui::spawn_test_server().unwrap();
     let request = |raw: &[u8]| -> (String, String) {
         let mut stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
         stream.write_all(raw).unwrap();
@@ -366,24 +366,40 @@ fn ui_serves_page_and_diagnoses() {
         let status = head.lines().next().unwrap_or("").to_string();
         (status, body.to_string())
     };
-    let (status, body) = request(b"GET / HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n");
+    // Without the session token the page is refused; healthz stays open.
+    let (status, _) = request(b"GET / HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n");
+    assert!(status.contains("403"), "{status}");
+    let (status, body) = request(format!("GET /?token={token} HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n").as_bytes());
     assert!(status.contains("200"), "{status}");
     assert!(body.contains("一键诊断"));
-    assert!(body.contains("re-log-triage"));
+    assert!(body.contains("汇总分析 Summary analysis"));
+    assert!(body.contains("X-RLT-Token"));
     assert!(!body.contains("https://"));
     let (status, body) = request(b"GET /healthz HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n");
     assert!(status.contains("200"));
     assert!(body.contains("\"ok\":true"));
 
-    let post = |payload: &serde_json::Value| -> (String, serde_json::Value) {
+    let post_raw = |extra_headers: &str, payload: &serde_json::Value| -> (String, serde_json::Value) {
         let body = payload.to_string();
-        let raw = format!("POST /api/diagnose HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}", body.len(), body);
+        let raw = format!("POST /api/diagnose HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\n{extra_headers}Content-Length: {}\r\nConnection: close\r\n\r\n{}", body.len(), body);
         let (status, out) = request(raw.as_bytes());
         (status, serde_json::from_str(&out).unwrap_or(serde_json::Value::Null))
     };
+    let auth = format!("X-RLT-Token: {token}\r\n");
+    let post = |payload: &serde_json::Value| -> (String, serde_json::Value) { post_raw(&auth, payload) };
     use base64::Engine;
     let log_text = std::fs::read_to_string(fixture("env_and_signals.log")).unwrap();
     let dump_b64 = base64::engine::general_purpose::STANDARD.encode(std::fs::read(fixture("sample_crash.dmp")).unwrap());
+    // Auth / host / origin checks.
+    let payload = serde_json::json!({"log": {"filename": "env_and_signals.log", "text": log_text}});
+    let (status, data) = post_raw("", &payload);
+    assert!(status.contains("403"), "{status} {data}");
+    let (status, _) = post_raw(&format!("{auth}Origin: http://evil.example\r\n"), &payload);
+    assert!(status.contains("403"));
+    let bad_host = format!("POST /api/diagnose HTTP/1.1\r\nHost: evil.example\r\nContent-Type: application/json\r\n{auth}Content-Length: {}\r\nConnection: close\r\n\r\n{}", payload.to_string().len(), payload);
+    let (status, _) = request(bad_host.as_bytes());
+    assert!(status.contains("403"));
+    // Normal player request with dump.
     let (status, data) = post(&serde_json::json!({
         "persona": "player",
         "log": {"filename": "../env_and_signals.log", "text": log_text},
@@ -395,6 +411,13 @@ fn ui_serves_page_and_diagnoses() {
     assert_eq!(data["report"]["suspects"][0]["name"], "my_mod.dll");
     assert!(data["html"].as_str().unwrap().contains("my_mod.dll"));
     assert!(data["report"].get("retest").is_some());
+    // Summary analysis is returned in the same response for the in-page summary area.
+    let facts = data["summary"]["facts"].as_array().unwrap();
+    assert!(facts.iter().any(|f| f["label"].as_str().unwrap().contains("File") && f["value"].as_str().unwrap() == "env_and_signals.log"));
+    assert!(facts.iter().any(|f| f["label"].as_str().unwrap().contains("Crash dump") && f["value"].as_str().unwrap().contains("my_mod.dll + 0x1234")));
+    assert!(facts.iter().any(|f| f["label"].as_str().unwrap().contains("Tests")));
+    assert!(data["summary_text"].as_str().unwrap().contains("REFramework log triage summary"));
+    assert!(data["summary_text"].as_str().unwrap().contains("Faulting module: my_mod.dll + 0x1234"));
     // author mode with a skipped plugin
     let (status, data) = post(&serde_json::json!({
         "persona": "author", "mod": "bad",
@@ -408,6 +431,14 @@ fn ui_serves_page_and_diagnoses() {
     }));
     assert!(status.contains("200"));
     assert_eq!(data["report"]["mode"], "dump-only");
+    assert!(data["summary"]["facts"].as_array().unwrap().iter().any(|f| f["label"].as_str().unwrap().contains("Crash dump")));
+    // compare mode summary text is the comparison evidence card
+    let (status, data) = post(&serde_json::json!({
+        "log": {"filename": "rftest_after.log", "text": std::fs::read_to_string(fixture("rftest_after.log")).unwrap()},
+        "before": {"filename": "rftest_before.log", "text": std::fs::read_to_string(fixture("rftest_before.log")).unwrap()}
+    }));
+    assert!(status.contains("200"));
+    assert!(data["summary_text"].as_str().unwrap().starts_with("REFramework log comparison summary"));
     // invalid requests
     let (status, data) = post(&serde_json::json!({"persona": "player"}));
     assert!(status.contains("400"));

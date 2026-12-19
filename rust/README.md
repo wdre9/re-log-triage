@@ -5,10 +5,30 @@ Python reference implementation. The Python package stays the oracle for the por
 commands: every Rust stage is verified against it on shared fixtures and real logs
 before release. The Rust binary is self-contained (no Python needed).
 
-## Status: stage 6 (v0.13.0, crate 0.6.0)
+## Status: stage 7 (v0.14.0, crate 0.7.0)
 
 Ported to Rust (dependencies: `serde`, `serde_json` with `preserve_order`, `regex`,
 `sha2`, `chrono`, `base64`):
+
+- **UI hardening (v0.14.0)**:
+  - binds a **random free port by default** (`--port 0`; a busy fixed port falls back to a
+    free port automatically) and prints the full URL `http://127.0.0.1:<port>/?token=<token>`;
+  - **per-run session token** (32 hex chars) is required for the page (`?token=`) and for
+    `POST /api/diagnose` (`X-RLT-Token` header); missing/wrong token -> 403;
+  - **Host / Origin checks**: Host must be `127.0.0.1*` or `localhost*`; a foreign `Origin`
+    is refused with 403; still loopback only, no CORS headers;
+  - **idle auto-exit**: `--idle-exit SECONDS` (default 1800, 0 disables) stops the server
+    after the configured time without any request;
+  - `/healthz` stays open (ok/version only).
+- **In-page summary analysis (v0.14.0)**: the form stays visible after diagnosing; below the
+  drop area the result now renders Verdict -> **汇总分析 Summary analysis** -> findings ->
+  suspects -> missing evidence -> next steps -> retest. The summary area shows key facts
+  (file, lines, session, environment, plugins, dumps/invoke/managed counts, test totals,
+  crash dump exception/faulting module/log cross-check, Windows events), sections (tests
+  with failed/pending cases, top fault groups, top error digest groups, signals) and a
+  collapsible full evidence-card text (analysis summary, or comparison summary in
+  `--before` mode). `POST /api/diagnose` returns `{report, summary, summary_text, html}` so
+  the summary is visible without opening a separate report or the raw log file.
 
 - `matrix PATHS... [--label TEXT]... [--summary] [--md PATH] [--html PATH] [--json PATH]
   [--events | --events-xml PATH]... [--event-window MIN] [--no-auto-dump] [--no-bundle]
@@ -78,12 +98,15 @@ Ported to Rust (dependencies: `serde`, `serde_json` with `preserve_order`, `rege
   probe-baseline / probe-pr1921 with real Windows events XML; fixtures with `--no-bundle
   --no-auto-dump`; fixtures with sidecar discovery) -> **3/3 identical** (summary, JSON,
   Markdown modulo the generated-at line).
-- `work/auto/rust_ui_eval.py`: starts the real release binary (`ui --no-open`), checks
-  15 end-to-end HTTP assertions: page is self-contained (no external URLs), player env
-  plugin crash with strong suspect and do-not-delete wording, author skipped plugin,
-  real `re4-original` log + 2.1 MB dump uploaded over HTTP (crash-in-reframework-core
-  likely + skipped plugin finding), live Windows event query path, A/B retest
-  resolution-confirmed, non-REFramework log handling, JSON 400 error -> 15/15 pass.
+- `work/auto/rust_ui_eval.py`: starts the real release binary (`ui --port 0 --no-open
+  --idle-exit 600`), parses the printed URL/token and checks **25/25** end-to-end HTTP
+  assertions: random free port (not 8765), GET / and POST without token -> 403, foreign
+  Origin -> 403, token page self-contained with in-page summary area, player env plugin
+  crash with strong suspect + do-not-delete wording, in-page summary facts/sections and
+  full evidence-card text, author skipped plugin, real `re4-original` log + 2.1 MB dump
+  uploaded over HTTP, live Windows event query path, A/B retest compare with comparison
+  evidence text, non-REFramework log handling, JSON 400 errors, and idle auto-exit
+  (`--idle-exit 1` exits by itself with code 0).
 - `work/auto/rust_parity.py`: Python vs Rust on 25 cases (11 analyze incl. real
   Windows events XML attached to the 1923 log, 5 compare, 9 check) -> **25/25**
   byte-identical text and deep-equal JSON.
