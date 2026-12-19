@@ -519,3 +519,80 @@ fn summary_has_no_markdown_markers() {
     }
     assert!(text.contains("Block size definition: physical lines from the Call stack:"));
 }
+
+#[test]
+fn infrastructure_components_are_never_disable_suspects() {
+    use re_log_triage_rs::diagnose::{diagnose_single, is_known_infrastructure, DiagOptions, Suspect};
+    for name in ["coreclr.dll", "Ijwhost.dll", "REFramework.NET.dll", "rftest_plugin.dll", "System.Private.CoreLib.dll", r"C:\Game\reframework\plugins\hostfxr.dll"] {
+        assert!(is_known_infrastructure(name), "{name} should be infrastructure");
+    }
+    assert!(!is_known_infrastructure("my_mod.dll"));
+    assert!(!is_known_infrastructure("audit_bad_plugin.dll"));
+    let data = std::fs::read(fixture("sample_crash.dmp")).unwrap();
+    let mut dump = re_log_triage_rs::minidump::parse_minidump_bytes(&data, "sample_crash.dmp", true).unwrap();
+    let mut result = analyze_log("env_and_signals.log");
+    re_log_triage_rs::minidump::correlate_log_and_dump(&mut result, &mut dump);
+    result.crash_dump = Some(dump);
+    let report = diagnose_single(&result, &DiagOptions::default());
+    let helper = Suspect {
+        name: "coreclr.dll".to_string(),
+        kind: "infrastructure".to_string(),
+        strength: "infrastructure".to_string(),
+        reason: String::new(),
+    };
+    assert!(helper.is_infrastructure());
+    for s in &report.suspects {
+        if is_known_infrastructure(&s.name) {
+            assert_eq!(s.strength, "infrastructure");
+            assert_eq!(s.kind, "infrastructure");
+            assert!(s.reason.contains("do not move out"));
+        }
+    }
+    // my_mod.dll remains the strong suspect and contact routing points to the mod author.
+    assert_eq!(report.suspects[0].name, "my_mod.dll");
+    assert_eq!(report.contact.target, "mod_author");
+    assert!(report.next_steps.iter().all(|s| !s.contains("Disable coreclr.dll")));
+    assert!(report.retest.iter().any(|s| s.contains("do not delete")));
+}
+
+#[test]
+fn no_tdb_frames_are_labelled() {
+    use re_log_triage_rs::diagnose::{diagnose_single, DiagOptions};
+    let r = analyze_log("global_no_tdb.log");
+    let m = &r.fault_groups[0].method;
+    assert!(m.contains("[nearest export, no TDB]"), "method was {m}");
+    let report = diagnose_single(&r, &DiagOptions::default());
+    let card = re_log_triage_rs::diagnose::render_ask_card(&report);
+    assert!(card.contains("该找谁"));
+    assert!(card.contains("结论 / Verdict"));
+}
+
+#[test]
+fn similar_actions_are_merged() {
+    use re_log_triage_rs::diagnose::actions_similar;
+    assert!(actions_similar(
+        "Disable loaded mods one at a time and compare the new log against the old one.",
+        "Disable loaded mods one at a time and compare the new log against the old log."
+    ));
+    assert!(!actions_similar(
+        "Update GPU driver and Windows.",
+        "Report the crash to the mod author with this dump."
+    ));
+}
+
+#[test]
+fn discover_finds_extra_scan_dirs() {
+    use re_log_triage_rs::discover::discover_runs;
+    let base = std::env::temp_dir().join("re-log-triage-discover-tests").join(format!("scan-{}", std::process::id()));
+    let game = base.join("FakeGameFolder");
+    std::fs::create_dir_all(&game).unwrap();
+    std::fs::copy(fixture("env_and_signals.log"), game.join("re2_framework_log.txt")).unwrap();
+    std::fs::copy(fixture("env_and_signals.log"), game.join("re2_framework_log.prev.txt")).unwrap();
+    std::fs::copy(fixture("sample_crash.dmp"), game.join("reframework_crash.dmp")).unwrap();
+    let runs = discover_runs(&[game.to_string_lossy().into_owned()]);
+    let run = runs.iter().find(|r| r.game == "FakeGameFolder").expect("fake game folder discovered");
+    assert!(run.log_path.ends_with("re2_framework_log.txt"));
+    assert!(run.prev_log.is_some());
+    assert!(run.dump.is_some());
+    assert!(!run.log_modified.is_empty());
+}

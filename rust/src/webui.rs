@@ -2,8 +2,9 @@
 //! Serves a self-contained page on 127.0.0.1 and exposes POST /api/diagnose.
 use crate::compare::compare_analyses;
 use crate::diagnose::{
-    diagnose_compare, diagnose_single, render_diagnosis_html, DiagOptions,
+    diagnose_compare, diagnose_single, render_ask_card, render_diagnosis_html, DiagOptions,
 };
+use crate::{actions, discover};
 use crate::minidump::{correlate_log_and_dump, parse_minidump_bytes};
 use crate::models::{test_totals, AnalysisResult};
 use crate::parser::{analyze_bytes, fmt_commas, format_hex, kind_label};
@@ -92,6 +93,16 @@ details { margin-top:10px; }
 details summary { cursor:pointer; color:var(--accent); font-size:13.5px; }
 pre.summary-text { white-space:pre-wrap; word-break:break-word; background:#0f1720; color:#e6edf3; border-radius:10px; padding:14px; font:12.5px/1.5 ui-monospace,Consolas,monospace; max-height:420px; overflow:auto; margin:8px 0 0; }
 code { background:#eef1f5; border-radius:4px; padding:1px 5px; font:12.5px ui-monospace,Consolas,monospace; }
+.hint { color:var(--muted); font-size:12.5px; font-weight:400; }
+.auto-run { display:flex; flex-wrap:wrap; gap:10px; align-items:center; justify-content:space-between; border:1px solid var(--line); border-radius:10px; padding:10px 12px; margin:8px 0; background:#fbfcfe; }
+.auto-run .g { font-weight:600; }
+.auto-run .p { color:var(--muted); font-size:12.5px; word-break:break-all; }
+.auto-run .tags span { display:inline-block; background:#eef1f5; border-radius:999px; padding:1px 8px; font-size:11.5px; margin:4px 4px 0 0; color:var(--muted); }
+.contact-panel { border-left:6px solid var(--ok); }
+.contact-panel.none { border-left-color:var(--line); }
+.infra-item { color:var(--muted); }
+.ask-card { white-space:pre-wrap; word-break:break-word; background:#f7f9fc; border:1px dashed var(--line); border-radius:10px; padding:12px; font:12.5px/1.5 ui-monospace,Consolas,monospace; margin-top:8px; }
+.act-row { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin:6px 0; }
 footer { color:var(--muted); font-size:12px; text-align:center; padding:0 24px 24px; }
 </style>
 </head>
@@ -101,6 +112,12 @@ footer { color:var(--muted); font-size:12px; text-align:center; padding:0 24px 2
   <div class="sub">纯本地运行（127.0.0.1），文件不离开这台电脑 · Offline, evidence-based triage. No Python needed.</div>
 </header>
 <main>
+  <div class="panel" id="autoPanel">
+    <h2 class="section-title" style="margin-top:0">自动发现 · 一键诊断 <span class="hint">双击打开后自动查找本机 Steam 游戏目录里的最新 REFramework 日志与崩溃转储</span></h2>
+    <div class="status" id="autoStatus">正在查找本机游戏目录…</div>
+    <div id="autoRuns"></div>
+    <div class="result-actions"><button id="rescan" class="secondary">重新扫描本机游戏目录</button></div>
+  </div>
   <div class="panel" id="formPanel">
     <div class="modes">
       <div class="mode active" id="modePlayer" tabindex="0">
@@ -159,10 +176,24 @@ footer { color:var(--muted); font-size:12px; text-align:center; padding:0 24px 2
 <footer>re-log-triage-rs · 证据驱动诊断 · 不删除任何文件 · 结论附置信度与证据</footer>
 <script>
 (function(){
-  var state = { after:null, before:null, dump:null, persona:'player', busy:false, lastHtml:'' };
+  var state = { after:null, before:null, dump:null, persona:'player', busy:false, lastHtml:'', askCard:'', runs:[], autoRun:null, autoRunIndex:-1, lastMeta:null };
   var $ = function(id){ return document.getElementById(id); };
   var TOKEN = new URLSearchParams(window.location.search).get('token') || '';
   function setStatus(t, err){ var s=$('status'); s.textContent=t; s.className='status'+(err?' err':''); }
+  function manualCopy(text){
+    try{ var ta=document.createElement('textarea'); ta.value=text; ta.style.position='fixed'; ta.style.opacity='0'; document.body.appendChild(ta); ta.select(); var ok=document.execCommand('copy'); ta.remove(); return ok; }catch(e){ return false; }
+  }
+  function copyAsk(){
+    var text=state.askCard||''; if(!text) return;
+    function done(ok){ setStatus(ok?'已复制提问卡片，可直接粘贴到论坛/issue/聊天。':'浏览器不允许自动复制，请展开下方卡片文本手动复制。', !ok); }
+    if(navigator.clipboard && navigator.clipboard.writeText){ navigator.clipboard.writeText(text).then(function(){ done(true); }, function(){ done(manualCopy(text)); }); }
+    else { done(manualCopy(text)); }
+  }
+  function copyText(text, okMsg){
+    function done(ok){ setStatus(ok?okMsg:'复制失败，请手动选择文本复制。', !ok); }
+    if(navigator.clipboard && navigator.clipboard.writeText){ navigator.clipboard.writeText(text).then(function(){ done(true); }, function(){ done(manualCopy(text)); }); }
+    else { done(manualCopy(text)); }
+  }
   function refresh(){
     $('nameAfter').textContent = state.after ? state.after.name : '还没有选择文件';
     $('nameBefore').textContent = state.before ? state.before.name : '还没有选择文件';
@@ -241,8 +272,9 @@ footer { color:var(--muted); font-size:12px; text-align:center; padding:0 24px 2
     }
     return box;
   }
-  function renderReport(report, summary, summaryText, html){
+  function renderReport(report, summary, summaryText, html, data){
     var root=$('report'); root.innerHTML='';
+    document.title = (report.healthy ? '未发现问题' : report.verdict) + ' · re-log-triage';
     var v=el('div','verdict');
     var conf=report.confidence;
     var cls = report.healthy ? 'ok' : (['confirmed','likely','possible','info'].indexOf(conf)>=0 ? conf : 'unknown');
@@ -251,6 +283,25 @@ footer { color:var(--muted); font-size:12px; text-align:center; padding:0 24px 2
     v.appendChild(el('p', null, '模式：'+report.mode+' · 视角：'+(report.persona==='author'?'模组作者':'玩家')+' · 范围：'+report.source));
     v.appendChild(el('p', null, '状态：'+(report.healthy?'未发现需要处理的问题':'需要处理 / action needed')));
     root.appendChild(v);
+    state.askCard = (data && data.ask_card) ? data.ask_card : '';
+    if(report.contact){
+      var cp=el('section','panel contact-panel'+(report.contact.target==='none'?' none':''));
+      cp.appendChild(el('h3','section-title','该找谁 · Who to contact'));
+      var cl=el('div');
+      cl.appendChild(el('b', null, report.contact.label));
+      if(report.contact.owner) cl.appendChild(el('span','meta',' — '+report.contact.owner));
+      cp.appendChild(cl);
+      if(report.contact.reason) cp.appendChild(el('p','meta', report.contact.reason));
+      if(state.askCard){
+        var cb=el('button','secondary','复制给我去提问'); cb.id='copyAsk'; cb.addEventListener('click', copyAsk);
+        cp.appendChild(cb);
+        var det=document.createElement('details');
+        det.appendChild(el('summary', null, '查看/手动复制提问卡片文本'));
+        det.appendChild(el('pre','ask-card', state.askCard));
+        cp.appendChild(det);
+      }
+      root.appendChild(cp);
+    }
     root.appendChild(renderSummaryPanel(summary, summaryText));
     if(!report.healthy && report.findings && report.findings.length){
       root.appendChild(el('h3','section-title','诊断结论（按优先级）'));
@@ -274,15 +325,34 @@ footer { color:var(--muted); font-size:12px; text-align:center; padding:0 24px 2
       });
     }
     if(report.suspects && report.suspects.length){
-      var p=el('section','panel'); p.appendChild(el('h3','section-title','嫌疑人排序（一次只禁用一个，先移走不要删）'));
+      var p=el('section','panel'); p.appendChild(el('h3','section-title','嫌疑人排序（一次只处理一个；先备份移出，可一键撤销）'));
       var ul=document.createElement('ul');
+      var infraUl=null;
       report.suspects.forEach(function(s){
         var li=document.createElement('li');
+        if(s.strength==='infrastructure'){
+          if(!infraUl){ infraUl=document.createElement('ul'); }
+          var ili=el('li','infra-item');
+          ili.appendChild(el('b', null, '[核心组件，勿移出] '));
+          ili.appendChild(document.createTextNode(s.name+' — '+s.reason));
+          infraUl.appendChild(ili);
+          return;
+        }
         li.appendChild(el('b', null, '['+s.strength+'] '));
-        li.appendChild(document.createTextNode(s.kind+' '+s.name+' — '+s.reason));
+        li.appendChild(document.createTextNode(s.kind+' '+s.name+' — '+s.reason+' '));
+        if(state.autoRun && (s.strength==='strong' || s.strength==='loaded')){
+          var db=el('button','secondary','移出并备份（可撤销）'); db.className='secondary act-disable';
+          db.addEventListener('click', function(){ disablePlugin(s.name); });
+          li.appendChild(db);
+        }
         ul.appendChild(li);
       });
-      p.appendChild(ul); root.appendChild(p);
+      if(ul.childNodes.length) p.appendChild(ul);
+      if(infraUl){
+        p.appendChild(el('h4', null, '核心组件（REFramework/运行时自带，勿移出）'));
+        p.appendChild(infraUl);
+      }
+      root.appendChild(p);
     }
     if(report.missing_evidence && report.missing_evidence.length){
       var m=el('section','panel'); m.appendChild(el('h3','section-title','还缺哪些证据（能确认/排除结论）'));
@@ -302,15 +372,105 @@ footer { color:var(--muted); font-size:12px; text-align:center; padding:0 24px 2
       report.retest.forEach(function(x){ rl.appendChild(el('li',null,x)); });
       r.appendChild(rl); root.appendChild(r);
     }
+    if(state.autoRun && state.lastMeta){
+      var meta=state.lastMeta;
+      var ap=el('section','panel'); ap.id='actionPanel';
+      ap.appendChild(el('h3','section-title','可执行建议 · 备份 → 复现 → 验收 → 可撤销'));
+      var baseText = meta.baseline==='backup' ? '已用“上次操作前的日志快照”作为基线：复现后重新诊断会自动对比，确认问题是否真的解决。' : (meta.baseline==='prev_log' ? '已自动对比游戏目录里的旧日志 re2_framework_log.prev.txt。' : '没有旧日志/基线：本次仅做单次诊断。');
+      ap.appendChild(el('p','meta', '操作目录：'+state.autoRun.game_dir+'（所有改动只是移动到 re_log_triage_backup 备份目录，不删除任何文件）'));
+      ap.appendChild(el('p', null, baseText));
+      var acts=meta.actions||[];
+      if(acts.length){
+        ap.appendChild(el('h4', null, '备份记录（最新在前）'));
+        acts.slice(0,6).forEach(function(a){
+          var row=el('div','act-row');
+          row.appendChild(el('span','badge '+(a.undone?'ok':'likely'), a.undone?'已撤销':'生效中'));
+          row.appendChild(el('span', null, a.action+' '+a.target+' · '+a.created));
+          if(!a.undone){
+            var ub=el('button','secondary','撤销并还原 '+a.target); ub.className='secondary act-undo';
+            ub.addEventListener('click', function(){ undoAction(a.id); });
+            row.appendChild(ub);
+          }
+          ap.appendChild(row);
+        });
+      }
+      var rb=el('button', null, '我已复现，重新诊断验收'); rb.id='retestBtn';
+      rb.addEventListener('click', function(){ retestNow(); });
+      ap.appendChild(rb);
+      root.appendChild(ap);
+    }
     state.lastHtml = html || '';
     $('placeholderPanel').classList.add('hidden');
     $('resultArea').classList.remove('hidden');
     $('resultArea').scrollIntoView({ behavior:'smooth', block:'start' });
   }
+  async function autoDiscover(){
+    var st=$('autoStatus'), box=$('autoRuns'); box.innerHTML=''; st.className='status'; st.textContent='正在查找本机游戏目录…';
+    try{
+      var resp = await fetch('/api/discover', { headers:{'X-RLT-Token':TOKEN} });
+      var data=null; try{ data=await resp.json(); }catch(e){ data=null; }
+      if(!resp.ok) throw new Error((data && data.error) ? data.error : ('服务返回错误 '+resp.status));
+      var runs=(data && data.runs) || []; state.runs=runs;
+      if(!runs.length){ st.textContent='没有自动找到 REFramework 日志。请用下方手动选择日志，或把游戏目录加入扫描（环境变量 RE_LOG_TRIAGE_SCAN_DIRS 或 --scan-dir）。'; return; }
+      st.textContent='找到 '+runs.length+' 个含 REFramework 文件的位置（最新在前），点“一键诊断”直接出结果。';
+      runs.forEach(function(r,i){
+        var row=el('div','auto-run');
+        var left=el('div');
+        left.appendChild(el('div','g', r.game || '未命名目录'));
+        left.appendChild(el('div','p', r.game_dir));
+        var tags=el('div','tags');
+        tags.appendChild(el('span', null, '日志 '+(r.log_modified || '未知时间')));
+        if(r.prev_log) tags.appendChild(el('span', null, '含旧日志'));
+        if(r.dump) tags.appendChild(el('span', null, '含崩溃转储'));
+        if(r.config) tags.appendChild(el('span', null, '含配置'));
+        left.appendChild(tags); row.appendChild(left);
+        var btn=el('button', null, '一键诊断'); btn.className='act-auto';
+        btn.addEventListener('click', function(){ autoDiagnose(i); });
+        row.appendChild(btn); box.appendChild(row);
+      });
+    }catch(err){ st.className='status err'; st.textContent='自动发现失败：'+(err && err.message ? err.message : err); }
+  }
+  async function autoDiagnose(index){
+    if(state.busy) return;
+    var run=state.runs && state.runs[index]; if(!run) return;
+    state.busy=true; refresh(); setStatus('正在读取 '+(run.game||'游戏')+' 的日志并诊断…', false);
+    try{
+      var payload={ auto:{ index:index }, persona:state.persona, mod:$('modName').value.trim(), sanitize:$('sanitize').checked, events:$('events').checked };
+      var resp = await fetch('/api/diagnose', { method:'POST', headers:{'Content-Type':'application/json','X-RLT-Token':TOKEN}, body: JSON.stringify(payload) });
+      var data=null; try{ data=await resp.json(); }catch(e){ data=null; }
+      if(!resp.ok) throw new Error((data && data.error) ? data.error : ('服务返回错误 '+resp.status));
+      state.autoRun = (data.auto && data.auto.run) ? data.auto.run : run;
+      state.autoRunIndex = index; state.lastMeta = data.auto || null;
+      renderReport(data.report, data.summary, data.summary_text, data.html, data);
+      var bl = (data.auto && data.auto.baseline==='backup') ? '操作前日志快照' : ((data.auto && data.auto.baseline==='prev_log') ? '旧日志 re2_framework_log.prev.txt' : '无');
+      setStatus('诊断完成：'+(run.game||'游戏')+'（对比基线：'+bl+'）', false);
+    }catch(err){
+      setStatus(String(err && err.message ? err.message : err), true);
+    }finally{ state.busy=false; refresh(); }
+  }
+  async function doAction(payload, okMsg){
+    if(state.busy || !state.autoRun) return;
+    state.busy=true; refresh(); setStatus('正在执行：'+okMsg+'…', false);
+    try{
+      payload.game_dir = state.autoRun.game_dir;
+      var resp = await fetch('/api/actions', { method:'POST', headers:{'Content-Type':'application/json','X-RLT-Token':TOKEN}, body: JSON.stringify(payload) });
+      var data=null; try{ data=await resp.json(); }catch(e){ data=null; }
+      if(!resp.ok) throw new Error((data && data.error) ? data.error : ('服务返回错误 '+resp.status));
+      state.busy=false;
+      await autoDiagnose(state.autoRunIndex);
+      setStatus('已完成：'+okMsg+'。请启动游戏复现一次，然后点“我已复现，重新诊断验收”确认是否解决。', false);
+    }catch(err){
+      setStatus(String(err && err.message ? err.message : err), true);
+      state.busy=false; refresh();
+    }
+  }
+  function disablePlugin(name){ doAction({ op:'disable-plugin', plugin:name }, '已将 '+name+' 移到备份目录'); }
+  function undoAction(id){ doAction({ op:'undo', id:id }, '已撤销并还原备份'); }
+  function retestNow(){ if(state.autoRun && state.autoRunIndex>=0){ setStatus('正在用操作前基线对比当前日志…', false); autoDiagnose(state.autoRunIndex); } }
   $('run').addEventListener('click', async function(){
     if(state.busy) return;
     if(!state.after && !state.dump){ setStatus('请先选择一份日志（或崩溃转储）。', true); return; }
-    state.busy=true; refresh(); setStatus('正在本地分析并生成诊断…', false);
+    state.busy=true; state.autoRun=null; state.autoRunIndex=-1; state.lastMeta=null; refresh(); setStatus('正在本地分析并生成诊断…', false);
     try{
       var payload = { persona: state.persona, mod: $('modName').value.trim(), sanitize: $('sanitize').checked, events: $('events').checked };
       if(state.after){ payload.log = { filename: state.after.name, text: await readText(state.after) }; }
@@ -319,7 +479,7 @@ footer { color:var(--muted); font-size:12px; text-align:center; padding:0 24px 2
       var resp = await fetch('/api/diagnose', { method:'POST', headers:{'Content-Type':'application/json','X-RLT-Token':TOKEN}, body: JSON.stringify(payload) });
       var data = null; try { data = await resp.json(); } catch(e) { data = null; }
       if(!resp.ok) throw new Error((data && data.error) ? data.error : ('服务返回错误 '+resp.status));
-      renderReport(data.report, data.summary, data.summary_text, data.html);
+      renderReport(data.report, data.summary, data.summary_text, data.html, data);
     }catch(err){
       setStatus(String(err && err.message ? err.message : err), true);
     }finally{
@@ -330,7 +490,8 @@ footer { color:var(--muted); font-size:12px; text-align:center; padding:0 24px 2
     $('resultArea').classList.add('hidden');
     $('placeholderPanel').classList.remove('hidden');
     $('report').innerHTML='';
-    state.lastHtml='';
+    state.lastHtml=''; state.askCard=''; state.autoRun=null; state.autoRunIndex=-1; state.lastMeta=null;
+    document.title='re-log-triage · 一键诊断';
   }
   $('clear').addEventListener('click', function(){
     state.after=null; state.before=null; state.dump=null;
@@ -350,7 +511,9 @@ footer { color:var(--muted); font-size:12px; text-align:center; padding:0 24px 2
     setTimeout(function(){ URL.revokeObjectURL(url); a.remove(); }, 500);
   });
   wireDrop('slotAfter','fileAfter','after'); wireDrop('slotBefore','fileBefore','before'); wireDrop('slotDump','fileDump','dump');
+  $('rescan').addEventListener('click', function(){ autoDiscover(); });
   refresh();
+  autoDiscover();
 })();
 </script>
 </body>
@@ -476,7 +639,120 @@ pub fn api_diagnose(payload: &Value) -> Result<Value, String> {
     };
     let summary = build_summary_view(&after);
     let html = render_diagnosis_html(&report);
-    Ok(json!({ "report": report, "summary": summary, "summary_text": summary_text, "html": html }))
+    let ask_card = render_ask_card(&report);
+    Ok(json!({ "report": report, "summary": summary, "summary_text": summary_text, "html": html, "ask_card": ask_card }))
+}
+
+/// Resolve an `auto` request (a previously discovered run index) into a normal
+/// diagnose payload by reading the local files. Only folders returned by
+/// `discover_runs` can be selected, so the UI never accepts arbitrary paths.
+pub fn api_diagnose_auto(payload: &Value, extra_dirs: &[String]) -> Result<Value, String> {
+    let auto = payload.get("auto").cloned().unwrap_or(Value::Null);
+    let index = auto.get("index").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
+    let runs = discover::discover_runs(extra_dirs);
+    let run = runs.get(index).ok_or_else(|| "discovered game folder no longer exists; rescan".to_string())?;
+    let sanitize = payload.get("sanitize").and_then(|v| v.as_bool()).unwrap_or(true);
+    let mut new_payload = payload.clone();
+    if let Some(obj) = new_payload.as_object_mut() {
+        obj.remove("auto");
+    }
+    let game_dir = std::path::Path::new(&run.game_dir);
+    if !run.log_path.is_empty() && std::path::Path::new(&run.log_path).is_file() {
+        let bytes = std::fs::read(&run.log_path).map_err(|e| format!("cannot read {}: {e}", run.log_path))?;
+        if bytes.len() > MAX_TEXT_BYTES {
+            return Err("log file is too large for the UI (limit 10 MB)".to_string());
+        }
+        let text = String::from_utf8_lossy(&bytes).to_string();
+        new_payload["log"] = json!({"filename": "re2_framework_log.txt", "text": text});
+    }
+    if let Some(dump) = &run.dump {
+        let p = std::path::Path::new(dump);
+        if p.is_file() {
+            if let Ok(meta) = std::fs::metadata(p) {
+                if meta.len() as usize <= MAX_DUMP_BYTES {
+                    if let Ok(raw) = std::fs::read(p) {
+                        use base64::Engine as _;
+                        new_payload["dump"] = json!({"filename": "reframework_crash.dmp", "data_base64": base64::engine::general_purpose::STANDARD.encode(raw)});
+                    }
+                }
+            }
+        }
+    }
+    // Baseline for retest: newest backup log snapshot (from an action taken in
+    // this tool) wins over the game's previous log, because it captures the log
+    // right before the plugin was moved out / config changed.
+    let mut baseline = "none";
+    for rec in actions::list_actions(game_dir) {
+        if let Some(snap) = &rec.log_snapshot {
+            if std::path::Path::new(snap).is_file() {
+                if let Ok(bytes) = std::fs::read(snap) {
+                    if bytes.len() <= MAX_TEXT_BYTES {
+                        new_payload["before"] = json!({"filename": "before_action.log", "text": String::from_utf8_lossy(&bytes).to_string()});
+                        baseline = if rec.undone { "prev_log" } else { "backup" };
+                        break;
+                    }
+                }
+            }
+        }
+    }
+    if baseline != "backup" {
+        if let Some(prev) = &run.prev_log {
+            if let Ok(bytes) = std::fs::read(prev) {
+                if bytes.len() <= MAX_TEXT_BYTES {
+                    new_payload["before"] = json!({"filename": "re2_framework_log.prev.txt", "text": String::from_utf8_lossy(&bytes).to_string()});
+                    baseline = "prev_log";
+                }
+            }
+        }
+    }
+    let mut data = api_diagnose(&new_payload)?;
+    let list = actions::list_actions(game_dir);
+    if let Some(obj) = data.as_object_mut() {
+        obj.insert("auto".to_string(), json!({
+            "run": run,
+            "baseline": baseline,
+            "sanitize": sanitize,
+            "actions": list,
+            "can_act": true,
+        }));
+    }
+    Ok(data)
+}
+
+/// Backup-first, undoable actions for discovered game folders.
+pub fn api_actions(payload: &Value, extra_dirs: &[String]) -> Result<Value, String> {
+    let op = payload.get("op").and_then(|v| v.as_str()).unwrap_or("");
+    let dir_raw = payload.get("game_dir").and_then(|v| v.as_str()).unwrap_or("").trim();
+    if dir_raw.is_empty() {
+        return Err("game_dir is required".to_string());
+    }
+    let runs = discover::discover_runs(extra_dirs);
+    let norm = |s: &str| s.trim_end_matches(['\\', '/']).replace('/', "\\").to_lowercase();
+    let allowed = runs.iter().any(|r| norm(&r.game_dir) == norm(dir_raw));
+    if !allowed {
+        return Err("game_dir is not a discovered REFramework game folder".to_string());
+    }
+    let game_dir = std::path::Path::new(dir_raw);
+    match op {
+        "list" => Ok(json!({"ok": true, "actions": actions::list_actions(game_dir)})),
+        "disable-plugin" => {
+            let plugin = payload.get("plugin").and_then(|v| v.as_str()).unwrap_or("");
+            let rec = actions::disable_plugin(game_dir, plugin)?;
+            Ok(json!({"ok": true, "action": rec, "actions": actions::list_actions(game_dir)}))
+        }
+        "config-set" => {
+            let key = payload.get("key").and_then(|v| v.as_str()).unwrap_or("");
+            let value = payload.get("value").and_then(|v| v.as_str()).unwrap_or("");
+            let rec = actions::config_set(game_dir, key, value)?;
+            Ok(json!({"ok": true, "action": rec, "actions": actions::list_actions(game_dir)}))
+        }
+        "undo" => {
+            let id = payload.get("id").and_then(|v| v.as_str()).unwrap_or("");
+            let rec = actions::undo(game_dir, id)?;
+            Ok(json!({"ok": true, "action": rec, "actions": actions::list_actions(game_dir)}))
+        }
+        other => Err(format!("unknown action op '{other}'")),
+    }
 }
 
 /// Structured "summary analysis" shown directly in the UI page below the drop area.
@@ -724,6 +1000,7 @@ struct ServerCtx {
     port: u16,
     last: Mutex<Instant>,
     idle: Duration,
+    extra_dirs: Vec<String>,
 }
 
 fn make_token() -> String {
@@ -823,7 +1100,7 @@ fn handle_client_secure(mut stream: TcpStream, ctx: Arc<ServerCtx>) {
                 Err(_) => break,
             }
         }
-        if path != "/api/diagnose" {
+        if path != "/api/diagnose" && path != "/api/actions" {
             respond_json(&mut stream, "404 Not Found", &json!({"error": "not found"}));
             return;
         }
@@ -838,7 +1115,14 @@ fn handle_client_secure(mut stream: TcpStream, ctx: Arc<ServerCtx>) {
                 return;
             }
         };
-        match api_diagnose(&payload) {
+        let result = if path == "/api/actions" {
+            api_actions(&payload, &ctx.extra_dirs)
+        } else if payload.get("auto").map(|v| !v.is_null()).unwrap_or(false) {
+            api_diagnose_auto(&payload, &ctx.extra_dirs)
+        } else {
+            api_diagnose(&payload)
+        };
+        match result {
             Ok(data) => respond_json(&mut stream, "200 OK", &data),
             Err(err) => respond_json(&mut stream, "400 Bad Request", &json!({"error": err})),
         }
@@ -856,6 +1140,14 @@ fn handle_client_secure(mut stream: TcpStream, ctx: Arc<ServerCtx>) {
                 respond(&mut stream, "200 OK", "text/html; charset=utf-8", page.as_bytes());
             }
             "/healthz" => respond_json(&mut stream, "200 OK", &json!({"ok": true, "version": VERSION})),
+            "/api/discover" => {
+                if !host_ok || !token_ok {
+                    respond_json(&mut stream, "403 Forbidden", &json!({"error": "forbidden: invalid session token or Host"}));
+                    return;
+                }
+                let runs = discover::discover_runs(&ctx.extra_dirs);
+                respond_json(&mut stream, "200 OK", &json!({"runs": runs, "version": VERSION}));
+            }
             _ => respond_json(&mut stream, "404 Not Found", &json!({"error": "not found"})),
         }
         return;
@@ -876,7 +1168,7 @@ fn launch_browser(url: &str) {
     });
 }
 
-fn serve_loop(listener: TcpListener, token: String, open_browser: bool, idle_secs: u64, announce: bool) -> Result<(), String> {
+fn serve_loop(listener: TcpListener, token: String, open_browser: bool, idle_secs: u64, announce: bool, extra_dirs: Vec<String>) -> Result<(), String> {
     let addr = listener.local_addr().map_err(|e| e.to_string())?;
     let port = addr.port();
     let url = format!("http://127.0.0.1:{port}/?token={token}");
@@ -895,6 +1187,7 @@ fn serve_loop(listener: TcpListener, token: String, open_browser: bool, idle_sec
         port,
         last: Mutex::new(Instant::now()),
         idle: Duration::from_secs(idle_secs),
+        extra_dirs,
     });
     loop {
         match listener.accept() {
@@ -923,6 +1216,11 @@ fn serve_loop(listener: TcpListener, token: String, open_browser: bool, idle_sec
 
 /// Bind 127.0.0.1:port (0 = any free port); if a fixed port is busy, fall back to any free port.
 pub fn serve(port: u16, open_browser: bool, idle_secs: u64) -> Result<(), String> {
+    serve_with_dirs(port, open_browser, idle_secs, Vec::new())
+}
+
+/// Same as `serve` but with extra folders to scan for REFramework logs (`--scan-dir`).
+pub fn serve_with_dirs(port: u16, open_browser: bool, idle_secs: u64, extra_dirs: Vec<String>) -> Result<(), String> {
     let listener = match TcpListener::bind(("127.0.0.1", port)) {
         Ok(l) => l,
         Err(e) if port != 0 => {
@@ -932,7 +1230,7 @@ pub fn serve(port: u16, open_browser: bool, idle_secs: u64) -> Result<(), String
         Err(e) => return Err(format!("could not bind 127.0.0.1:{port}: {e}")),
     };
     let token = make_token();
-    serve_loop(listener, token, open_browser, idle_secs, true)
+    serve_loop(listener, token, open_browser, idle_secs, true, extra_dirs)
 }
 
 /// For tests: bind 127.0.0.1:0 and return (port, token, join handle).
@@ -942,7 +1240,7 @@ pub fn spawn_test_server() -> Result<(u16, String, thread::JoinHandle<()>), Stri
     let token = make_token();
     let token_clone = token.clone();
     let handle = thread::spawn(move || {
-        let _ = serve_loop(listener, token_clone, false, 0, false);
+        let _ = serve_loop(listener, token_clone, false, 0, false, Vec::new());
     });
     Ok((port, token, handle))
 }

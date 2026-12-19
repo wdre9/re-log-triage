@@ -19,10 +19,10 @@ class RealPatternTests(unittest.TestCase):
         g = r.fault_groups[0]
         self.assertEqual(g.kind, "global_crash")
         self.assertEqual(g.rip, "7ff001234567")
-        self.assertEqual(g.method, "SomeTopFrame")
-        self.assertIn("SomeTopFrame (C:\\Users\\<USER>\\Games\\RE4\\DD2.exe + 0x5f45)", g.sample_frames[0])
+        self.assertEqual(g.method, "SomeTopFrame [nearest export, no TDB]")
+        self.assertIn("SomeTopFrame [nearest export, no TDB] (C:\\Users\\<USER>\\Games\\RE4\\DD2.exe + 0x5f45)", g.sample_frames[0])
         self.assertEqual(len(r.global_exceptions), 1)
-        self.assertEqual(r.global_exceptions[0].method, "SomeTopFrame")
+        self.assertEqual(r.global_exceptions[0].method, "SomeTopFrame [nearest export, no TDB]")
         self.assertNotIn("alice", render_analysis_summary(r))
 
     def test_interleaved_scan_info_in_invoke_block(self):

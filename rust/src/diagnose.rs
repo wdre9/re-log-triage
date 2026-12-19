@@ -49,6 +49,14 @@ pub struct Finding {
     pub attribution: Attribution,
 }
 
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct Contact {
+    pub target: String, // reframework, mod_author, environment, test_or_mod_call, none
+    pub label: String,
+    pub owner: String,
+    pub reason: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DiagnosisReport {
     pub mode: String,
@@ -58,11 +66,40 @@ pub struct DiagnosisReport {
     pub confidence: String,
     pub healthy: bool,
     pub top_finding_id: String,
+    pub contact: Contact,
     pub findings: Vec<Finding>,
     pub suspects: Vec<Suspect>,
     pub missing_evidence: Vec<String>,
     pub next_steps: Vec<String>,
     pub retest: Vec<String>,
+}
+
+/// Runtime / REFramework-bundled components that must never be suggested for
+/// "move out and disable": Ijwhost.dll, REFramework.NET.dll, rftest_plugin.dll,
+/// coreclr.dll and friends.
+pub fn is_known_infrastructure(name: &str) -> bool {
+    let base = name.rsplit(['\\', '/']).next().unwrap_or(name).trim().to_lowercase();
+    matches!(
+        base.as_str(),
+        "coreclr.dll"
+            | "clrjit.dll"
+            | "hostfxr.dll"
+            | "hostpolicy.dll"
+            | "ijwhost.dll"
+            | "reframework.net.dll"
+            | "rftest_plugin.dll"
+            | "dinput8.dll"
+            | "reframework.dll"
+            | "mscordaccore.dll"
+            | "mscordbi.dll"
+            | "system.private.corelib.dll"
+    ) || ((base.starts_with("system.") || base.starts_with("microsoft.")) && base.ends_with(".dll"))
+}
+
+impl Suspect {
+    pub fn is_infrastructure(&self) -> bool {
+        self.strength == "infrastructure"
+    }
 }
 
 fn finding(
@@ -124,6 +161,131 @@ fn dedupe(items: Vec<String>, limit: usize) -> Vec<String> {
         }
     }
     out
+}
+
+fn action_tokens(text: &str) -> std::collections::BTreeSet<String> {
+    text.to_lowercase()
+        .chars()
+        .map(|c| if c.is_alphanumeric() { c } else { ' ' })
+        .collect::<String>()
+        .split_whitespace()
+        .filter(|w| w.len() > 2)
+        .map(|w| w.to_string())
+        .collect()
+}
+
+/// Two suggested actions are "the same" when most of their meaningful words overlap.
+pub fn actions_similar(a: &str, b: &str) -> bool {
+    let ta = action_tokens(a);
+    let tb = action_tokens(b);
+    if ta.is_empty() || tb.is_empty() {
+        return a.trim().eq_ignore_ascii_case(b.trim());
+    }
+    let common = ta.intersection(&tb).count() as f64;
+    let union = ta.union(&tb).count() as f64;
+    common / union >= 0.55
+}
+
+/// Merge near-duplicate next steps (author mode previously repeated similar actions).
+fn dedupe_actions(items: Vec<String>, limit: usize) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for item in items {
+        let trimmed = item.trim().to_string();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if out.iter().any(|existing| actions_similar(existing, &trimmed)) {
+            continue;
+        }
+        out.push(trimmed);
+        if out.len() >= limit {
+            break;
+        }
+    }
+    out
+}
+
+fn route_contact(findings: &[Finding], healthy: bool) -> Contact {
+    let mk = |target: &str, label: &str, owner: &str, reason: &str| Contact {
+        target: target.to_string(),
+        label: label.to_string(),
+        owner: owner.to_string(),
+        reason: reason.to_string(),
+    };
+    if healthy {
+        return mk("none", "无需提交 issue / No issue needed", "", "未发现需要上报的问题");
+    }
+    // A confirmed managed finalizer crash in REFramework.NET/CoreCLR is a REFramework issue
+    // even when a pending-test finding is also present.
+    if let Some(f) = findings.iter().find(|f| f.id == "managed-finalizer-crash") {
+        return mk(
+            "reframework",
+            "提交 REFramework issue / Report to REFramework",
+            &f.attribution.owner,
+            "Windows 事件 1026 显示 CoreCLR/REFramework.NET 终结器线程未处理异常崩溃",
+        );
+    }
+    for f in findings {
+        if confidence_rank(&f.confidence) == 0 {
+            continue;
+        }
+        let owner = if f.attribution.owner.is_empty() {
+            match f.id.as_str() {
+                "invoke-errors" | "repeated-access-violation" | "global-exception" => f.title.clone(),
+                _ => String::new(),
+            }
+        } else {
+            f.attribution.owner.clone()
+        };
+        match f.id.as_str() {
+            "crash-in-plugin" | "crash-in-game-folder-module" | "resolution-confirmed" => {
+                return mk(
+                    "mod_author",
+                    "联系模组作者 / Contact the mod author",
+                    &owner,
+                    "证据指向该模组/插件（先禁用复测确认后再反馈作者）",
+                );
+            }
+            "crash-in-reframework-core" | "windows-crash-event" => {
+                return mk(
+                    "reframework",
+                    "提交 REFramework issue / Report to REFramework",
+                    if owner.is_empty() { "REFramework core" } else { &owner },
+                    "崩溃位于 REFramework 核心组件或缺少模组侧指向",
+                );
+            }
+            "crash-in-third-party-module" | "crash-in-system-module" | "crash-in-game-exe"
+            | "crash-unmapped-address" | "dump-log-mismatch" | "tests-pending-abrupt" => {
+                return mk(
+                    "environment",
+                    "环境/驱动问题 / Environment or driver issue",
+                    if owner.is_empty() { "" } else { &owner },
+                    "优先检查显卡驱动、覆盖层、运行库、内存/超频或收集事件与 dump",
+                );
+            }
+            "plugins-skipped" | "author-mod-not-loaded" | "author-mod-not-observed"
+            | "log-level-filters-info" | "not-a-reframework-log" | "suite-counts-mismatch"
+            | "dump-without-log-exception" | "context-rip-note" | "author-mod" => {
+                return mk(
+                    "environment",
+                    "本地环境/日志问题 / Local setup or log issue",
+                    &owner,
+                    "先修复插件加载、日志级别或证据采集问题",
+                );
+            }
+            "global-exception" | "invoke-errors" | "repeated-access-violation" | "tests-failed"
+            | "test-regression" | "tests-pending" | "error-digest" => {
+                return mk(
+                    "test_or_mod_call",
+                    "测试或模组调用错误 / Test or mod call error",
+                    &owner,
+                    "异常/失败由具体的模组调用或测试用例触发，按证据中的方法/用例定位",
+                );
+            }
+            _ => {}
+        }
+    }
+    mk("environment", "本地环境/日志问题 / Local setup or log issue", "", "证据不足，先补齐日志/事件/dump")
 }
 
 fn is_mod_match(f: &Finding, mod_name: &str) -> bool {
@@ -234,7 +396,8 @@ fn finalize(
             actions.extend(f.actions.clone());
         }
     }
-    let next_steps = dedupe(actions, 5);
+    let next_steps = dedupe_actions(actions, 5);
+    let contact = route_contact(&findings, healthy);
     DiagnosisReport {
         mode: mode.to_string(),
         persona: persona.to_string(),
@@ -243,6 +406,7 @@ fn finalize(
         confidence,
         healthy,
         top_finding_id: top_id,
+        contact,
         findings,
         suspects,
         missing_evidence: dedupe(missing, 6),
@@ -339,7 +503,18 @@ fn annotate(result: &AnalysisResult, findings: &mut [Finding], mod_name: &str) {
 
 fn build_suspects(result: &AnalysisResult, events_present: bool) -> Vec<Suspect> {
     let mut out: Vec<Suspect> = Vec::new();
-    let mut add = |s: Suspect| {
+    let mut add = |mut s: Suspect| {
+        // Runtime / REFramework-bundled components (coreclr.dll, Ijwhost.dll,
+        // REFramework.NET.dll, rftest_plugin.dll, ...) are never "loaded plugins"
+        // a player should move out: keep them as infrastructure notes.
+        if s.kind == "plugin" && is_known_infrastructure(&s.name) {
+            s.reason = format!(
+                "REFramework/runtime core component — do not move out (核心组件，勿移出); {}",
+                s.reason
+            );
+            s.kind = "infrastructure".to_string();
+            s.strength = "infrastructure".to_string();
+        }
         if !s.name.is_empty() && !out.iter().any(|x| x.name.eq_ignore_ascii_case(&s.name)) {
             out.push(s);
         }
@@ -444,11 +619,12 @@ fn build_suspects(result: &AnalysisResult, events_present: bool) -> Vec<Suspect>
             });
         }
     }
-    // Order: strong, loaded, skipped.
+    // Order: strong, loaded, skipped, infrastructure last.
     let rank = |s: &str| match s {
         "strong" => 0,
         "loaded" => 1,
-        _ => 2,
+        "skipped" => 2,
+        _ => 3,
     };
     out.sort_by(|a, b| (rank(&a.strength), a.name.to_lowercase()).cmp(&(rank(&b.strength), b.name.to_lowercase())));
     out.truncate(12);
@@ -468,26 +644,37 @@ fn retest_steps(result: &AnalysisResult, persona: &str, mod_name: &str, suspects
         steps.push("Use re-log-triage diagnose new_log --before old_log after each fix attempt to confirm the finding disappears.".to_string());
         return steps;
     }
-    if let Some(top) = suspects.first() {
-        if top.strength == "strong" {
-            steps.push(format!(
-                "Disable {} first by moving it out of the mod folder (do not delete), reproduce once, then run: re-log-triage diagnose new_log --before old_log",
-                top.name
-            ));
-        }
+    let actionable: Vec<&Suspect> = suspects.iter().filter(|s| s.strength != "infrastructure").collect();
+    let infra: Vec<&Suspect> = suspects.iter().filter(|s| s.strength == "infrastructure").collect();
+    if let Some(top) = actionable.iter().find(|s| s.strength == "strong") {
+        steps.push(format!(
+            "Disable {} first by moving it out of the mod folder (do not delete; the UI backs it up and can restore it), reproduce once, then re-run diagnose (desktop: re-log-triage diagnose new_log --before old_log) to confirm.",
+            top.name
+        ));
     }
-    if !suspects.is_empty() && suspects[0].strength != "strong" {
+    if !actionable.is_empty() && !actionable.iter().any(|s| s.strength == "strong") {
         steps.push("Disable loaded mods one at a time (most recently added first), reproduce after each change, and compare the new log against the old one with diagnose --before.".to_string());
     }
-    if result.crash_dump.is_none() && suspects.iter().any(|s| s.strength == "strong") {
+    if result.crash_dump.is_none() && actionable.iter().any(|s| s.strength == "strong") {
         steps.push("Keep the crash dump and a log from the same run together when reporting the issue.".to_string());
     } else if result.crash_dump.is_some() && result.windows_events.is_empty() {
         steps.push("When a crash happens again, export Windows Application events (Event 1026/1000) around the crash time and pass --events-xml.".to_string());
     }
+    if !infra.is_empty() {
+        let names: Vec<&str> = infra.iter().map(|s| s.name.as_str()).collect();
+        steps.push(format!(
+            "Do not move out core components (核心组件，勿移出): {}.",
+            names.join(", ")
+        ));
+    }
+    if steps.is_empty() && !infra.is_empty() {
+        // Only infrastructure entries: nothing should be disabled.
+        steps.push("No user plugin is identifiable; core components stay untouched. If a problem appears later, re-run diagnose with a fresh log.".to_string());
+    }
     if steps.is_empty() {
         steps.push("Nothing to disable; if a problem appears later, re-run diagnose with a fresh log.".to_string());
     }
-    steps
+    dedupe_actions(steps, 6)
 }
 
 fn single_findings(result: &AnalysisResult, opts: &DiagOptions) -> (Vec<Finding>, Vec<String>) {
@@ -551,6 +738,30 @@ fn single_findings(result: &AnalysisResult, opts: &DiagOptions) -> (Vec<Finding>
             }
             let matched = dump.log_match == "match";
             match dump.faulting_category.as_str() {
+                "plugin" if is_known_infrastructure(&dump.faulting_module) => {
+                    // Ijwhost.dll, REFramework.NET.dll, coreclr.dll, ... are
+                    // bundled runtime components, not user plugins to disable.
+                    has_major = true;
+                    let module = dump.faulting_module.rsplit(['\\', '/']).next().unwrap_or(&dump.faulting_module).to_string();
+                    f.push(finding(
+                        "crash-in-reframework-core",
+                        format!("Crash inside REFramework/runtime component {module}"),
+                        "crash",
+                        if matched { "confirmed" } else { "likely" },
+                        "high",
+                        format!(
+                            "The exception happened inside {module} at +{}, which is a runtime/REFramework core component (do not move it out). It is usually triggered by a caller or a mod passing bad data.",
+                            dump.faulting_module_offset
+                        ),
+                        evidence,
+                        vec![
+                            format!("Do not move out {module}: it ships with REFramework/.NET and is required."),
+                            "Update REFramework to the latest build matching this game version and repair/reinstall the .NET Desktop Runtime, then reproduce.".to_string(),
+                            "Disable recently added mods or mods that use .NET finalizers/resources one at a time to find the caller.".to_string(),
+                            "If reproducible on the latest build, attach this dump, log and Windows events (1026/1000) to a REFramework issue.".to_string(),
+                        ],
+                    ));
+                }
                 "plugin" => {
                     has_major = true;
                     let module = dump.faulting_module.clone();
@@ -1433,6 +1644,13 @@ pub fn render_diagnosis_text(report: &DiagnosisReport) -> String {
     lines.push(format!("Verdict: {}", report.verdict));
     lines.push(format!("Confidence: {}", report.confidence));
     lines.push(format!("Status: {}", if report.healthy { "no problem detected" } else { "action needed" }));
+    lines.push(format!("Contact: {}", report.contact.label));
+    if !report.contact.owner.is_empty() {
+        lines.push(format!("  Owner: {}", report.contact.owner));
+    }
+    if !report.contact.reason.is_empty() {
+        lines.push(format!("  Why: {}", report.contact.reason));
+    }
     if !report.healthy && !report.findings.is_empty() {
         lines.push(String::new());
         lines.push(format!("Findings ({}) in priority order:", report.findings.len()));
@@ -1562,7 +1780,7 @@ pub fn render_diagnosis_html(report: &DiagnosisReport) -> String {
     }
     let mut suspects_html = String::new();
     if !report.suspects.is_empty() {
-        suspects_html.push_str("<section class=\"panel\"><h2>Suspects (disable one at a time by moving it out; do not delete files yet)</h2><ul>");
+        suspects_html.push_str("<section class=\"panel\"><h2>Suspects (disable one at a time by moving it out; never move out core components marked infrastructure)</h2><ul>");
         for s in &report.suspects {
             suspects_html.push_str(&format!(
                 "<li><b>[{}]</b> {} <code>{}</code> — {}</li>",
@@ -1598,8 +1816,19 @@ pub fn render_diagnosis_html(report: &DiagnosisReport) -> String {
         }
         steps.push_str("</ol></section>");
     }
+    let contact_html = format!(
+        "<section class=\"panel\"><h2>Who to contact / 该找谁</h2><p><b>{}</b>{}</p><p>{}</p></section>",
+        esc(&report.contact.label),
+        if report.contact.owner.is_empty() { String::new() } else { format!(" — <code>{}</code>", esc(&report.contact.owner)) },
+        esc(&report.contact.reason)
+    );
+    let page_title = if report.healthy {
+        "No problem detected · re-log-triage".to_string()
+    } else {
+        format!("{} · re-log-triage", report.verdict)
+    };
     format!(
-        "<!DOCTYPE html>\n<html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>re-log-triage diagnosis</title><style>\
+        "<!DOCTYPE html>\n<html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>{}</title><style>\
 body{{margin:0;font:15px/1.5 -apple-system,\"Segoe UI\",Roboto,Arial,sans-serif;background:#f4f6f9;color:#1b2430}}\
 main{{max-width:920px;margin:0 auto;padding:24px}}\
 .verdict{{background:#fff;border:1px solid #d9dee7;border-left:6px solid #1f5fbf;border-radius:10px;padding:18px 20px;margin-bottom:16px}}\
@@ -1616,18 +1845,67 @@ main{{max-width:920px;margin:0 auto;padding:24px}}\
 .panel{{background:#fff;border:1px solid #d9dee7;border-radius:10px;padding:14px 18px;margin:12px 0}}.panel h2{{font-size:16px;margin:0 0 6px}}\
 footer{{color:#6b7787;font-size:12px;text-align:center;margin:18px 0}}</style></head><body><main>\
 <div class=\"verdict\"><span class=\"badge {badge_class}\">{badge_text}</span><h1>{}</h1><p>Mode: {} &middot; Persona: {} &middot; Scope: {}</p><p>Confidence: {}</p></div>\
-{}{}{}{}{}\
+{}{}{}{}{}{}\
 <footer>re-log-triage-rs diagnosis &middot; offline, evidence-based, no data leaves this machine</footer>\
 </main></body></html>\n",
+        esc(&page_title),
         esc(&report.verdict),
         esc(&report.mode),
         esc(&report.persona),
         esc(&report.source),
         esc(&report.confidence),
         cards,
+        contact_html,
         suspects_html,
         missing,
         steps,
         retest_html
     )
+}
+
+/// Plain-text card the user can copy into a forum post / issue / chat ("复制给我去提问").
+pub fn render_ask_card(report: &DiagnosisReport) -> String {
+    let mut l: Vec<String> = Vec::new();
+    l.push("【re-log-triage 诊断摘要，请帮我看看 / paste this when asking for help】".to_string());
+    l.push(format!("结论 / Verdict: {} (置信度 confidence: {})", report.verdict, report.confidence));
+    let mut who = format!("该找谁 / Contact: {}", report.contact.label);
+    if !report.contact.owner.is_empty() {
+        who.push_str(&format!(" — {}", report.contact.owner));
+    }
+    l.push(who);
+    if !report.contact.reason.is_empty() {
+        l.push(format!("原因 / Why: {}", report.contact.reason));
+    }
+    if !report.healthy {
+        l.push(String::new());
+        l.push("关键证据 / Key evidence:".to_string());
+        for f in report.findings.iter().filter(|f| confidence_rank(&f.confidence) > 0).take(3) {
+            l.push(format!("- [{}] {}", f.confidence, f.title));
+            l.push(format!("  {}", f.summary));
+            for e in f.evidence.iter().take(3) {
+                l.push(format!("  · {e}"));
+            }
+        }
+        if !report.next_steps.is_empty() {
+            l.push(String::new());
+            l.push("我已尝试/准备做的步骤 / Steps:".to_string());
+            for (i, s) in report.next_steps.iter().enumerate() {
+                l.push(format!("{}. {}", i + 1, s));
+            }
+        }
+        let actionable: Vec<&Suspect> = report.suspects.iter().filter(|s| s.strength != "infrastructure").take(3).collect();
+        if !actionable.is_empty() {
+            let names: Vec<String> = actionable.iter().map(|s| format!("{} [{}]", s.name, s.strength)).collect();
+            l.push(format!("可疑模组 / Suspects: {}", names.join(", ")));
+        }
+        let infra: Vec<&Suspect> = report.suspects.iter().filter(|s| s.strength == "infrastructure").collect();
+        if !infra.is_empty() {
+            let names: Vec<&str> = infra.iter().map(|s| s.name.as_str()).collect();
+            l.push(format!("核心组件（勿移出） / Core components: {}", names.join(", ")));
+        }
+        if !report.missing_evidence.is_empty() {
+            l.push(format!("还缺证据 / Missing: {}", report.missing_evidence.join("; ")));
+        }
+    }
+    l.join("\n")
 }

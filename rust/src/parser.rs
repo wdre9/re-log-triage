@@ -185,22 +185,31 @@ fn strip_tdb(symbol: &str) -> String {
 }
 
 fn extract_frames(stack_lines: &[String], limit: usize) -> Vec<String> {
+    // Frames without a [TDB: ...] annotation are nearest exports / stack-scan
+    // symbols, not verified method names: label them explicitly.
     let mut frames: Vec<String> = Vec::new();
-    let mut symbol: Option<String> = None;
+    let mut symbol: Option<(String, bool)> = None;
     for line in stack_lines {
         if line.trim().is_empty() {
             continue;
         }
         if line.starts_with("  ") {
-            if let Some(sym) = symbol.take() {
+            if let Some((sym, had_tdb)) = symbol.take() {
                 let module = line.trim().to_string();
-                frames.push(format!("{sym} ({module})"));
+                let label = if had_tdb {
+                    sym
+                } else {
+                    format!("{sym} [nearest export, no TDB]")
+                };
+                frames.push(format!("{label} ({module})"));
                 if frames.len() >= limit {
                     break;
                 }
             }
         } else if line.starts_with(' ') {
-            symbol = Some(strip_tdb(line.trim()));
+            let raw = line.trim();
+            let had_tdb = TDB_TRAIL_RE.is_match(raw);
+            symbol = Some((strip_tdb(raw), had_tdb));
         }
     }
     frames

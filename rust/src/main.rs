@@ -11,25 +11,37 @@ const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 fn usage() -> String {
     format!(
-        "re-log-triage (Rust rewrite) {VERSION}\n\
-Offline triage and diagnosis for REFramework logs. Stage 5 of the Rust port.\n\n\
-Running with no arguments (double-click) starts the one-click local web UI.\n\n\
-USAGE:\n  re-log-triage ui [--port 0] [--idle-exit SECONDS] [--no-open]\n\
-  re-log-triage diagnose [LOG] [--dump PATH] [--before OLD] [OPTIONS]\n  re-log-triage analyze [LOG] [OPTIONS]\n  re-log-triage compare BEFORE AFTER [OPTIONS]\n  re-log-triage check LOG [--before OLD] [OPTIONS]\n  re-log-triage matrix PATHS... [OPTIONS]\n  re-log-triage --version\n\n\
+        "re-log-triage {VERSION} — offline triage and diagnosis for REFramework logs (single native executable, no Python needed).\n\
+Running with no arguments (double-click) starts the local one-click web UI, which auto-discovers\n\
+Steam game folders (libraryfolders.vdf + common install paths), picks the newest REFramework log,\n\
+attaches its crash dump / previous log and shows the diagnosis immediately.\n\n\
+USAGE:\n  re-log-triage ui [--port 0] [--idle-exit SECONDS] [--no-open] [--scan-dir DIR]...\n\
+  re-log-triage diagnose [LOG] [--dump PATH] [--before OLD] [OPTIONS]\n\
+  re-log-triage diagnose --auto [--scan-dir DIR]... [OPTIONS]\n\
+  re-log-triage action list|disable-plugin|config-set|undo --game-dir DIR [OPTIONS]\n\
+  re-log-triage analyze [LOG] [OPTIONS]\n  re-log-triage compare BEFORE AFTER [OPTIONS]\n  re-log-triage check LOG [--before OLD] [OPTIONS]\n  re-log-triage matrix PATHS... [OPTIONS]\n  re-log-triage --version\n\n\
+ACTIONS (backup-first, undoable; nothing is deleted, everything is moved/copied into\n<game-dir>\\re_log_triage_backup\\<id>\\ with a manifest):\n\
+  re-log-triage action list --game-dir DIR\n\
+  re-log-triage action disable-plugin --game-dir DIR --plugin NAME.dll\n\
+  re-log-triage action config-set --game-dir DIR --key KEY --value VALUE\n\
+  re-log-triage action undo --game-dir DIR [--id ID]   (default: newest active action)\n\n\
 MATRIX (multi-run evidence table; folders auto-attach sibling dump and issue-bundle companions):\n  --label TEXT       row label per path (repeatable)\n\
   --summary, --md PATH, --html PATH, --json PATH   outputs (default: Markdown to stdout)\n\
   --no-auto-dump     do not attach sibling reframework_crash.dmp\n\
   --no-bundle        do not discover prev log / config / revision / probe metrics\n\
   --events, --events-xml PATH, --event-window MIN, --no-sanitize\n\n\
 UI: serves a self-contained page on http://127.0.0.1:<port>/?token=<session-token> with\n\
-drag-and-drop for a log, an optional older log and an optional crash dump, player/author\n\
-modes, one-click diagnosis with an in-page summary analysis (key facts, tests, crash dump,\n\
-fault groups, error digest, full evidence card text) plus a downloadable HTML card.\n\
+auto-discovery one-click diagnosis (newest log + dump + previous log), drag-and-drop for a\n\
+log, an optional older log and an optional crash dump, player/author modes, who-to-contact\n\
+routing, copy-ready ask card, backup-first disable/undo actions with before/after retest,\n\
+in-page summary analysis, full evidence card text and a downloadable HTML card.\n\
 Hardened: random free port by default (0; falls back to a free port if a fixed port is busy),\n\
 per-run session token required for the page and API, Host/Origin checked, loopback only,\n\
 auto-exits after --idle-exit seconds without requests (default 1800, 0 disables).\n\
 No Python, no external network.\n\n\
-DIAGNOSE (one-shot evidence-based diagnosis: verdict, confidence, evidence, next steps):\n  --dump PATH        attach a crash dump (or diagnose a dump alone without LOG)\n\
+DIAGNOSE (one-shot evidence-based diagnosis: verdict, confidence, evidence, next steps):\n  --auto             auto-discover the newest REFramework log in Steam libraries (and scan dirs)\n\
+  --scan-dir DIR     extra folder to scan with --auto / ui (repeatable; env RE_LOG_TRIAGE_SCAN_DIRS)\n\
+  --dump PATH        attach a crash dump (or diagnose a dump alone without LOG)\n\
   --before OLD       compare LOG against an older log and include regressions\n\
   --for player|author  output persona (default: player; author = mod developer debugging their mod)\n\
   --mod NAME         your mod/plugin name (with --for author; focuses findings on your mod)\n\
@@ -55,8 +67,8 @@ CHECK OPTIONS:\n  --before LOG       check regressions of LOG against this older
                      suite-mismatch,dump-mismatch; default with --before: regression,dump-mismatch)\n\
   --json PATH        write check results as JSON\n\
   Exit codes: 0 pass, 1 check failed, 2 usage error.\n\n\
-Still in progress (use the Python version for now): Markdown/HTML reports, matrix,\n\
---stackwalk, Windows events, and the local web UI.\n"
+Everything (ui, diagnose, analyze, compare, check, matrix, actions, Windows events) runs\n\
+in this single Rust executable. The Python implementation remains only as a parity oracle.\n"
     )
 }
 
@@ -317,9 +329,13 @@ fn cmd_diagnose(args: &[String]) -> Result<u8, String> {
     let mut events_live = false;
     let mut events_xml: Vec<String> = Vec::new();
     let mut event_window = 5.0f64;
+    let mut auto_mode = false;
+    let mut scan_dirs: Vec<String> = Vec::new();
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
+            "--auto" => auto_mode = true,
+            "--scan-dir" => scan_dirs.push(value_arg(args, &mut i, "--scan-dir")?),
             "--dump" => dump = Some(require_file(&value_arg(args, &mut i, "--dump")?, "crash dump")?),
             "--before" => before = Some(require_file(&value_arg(args, &mut i, "--before")?, "before log")?),
             "--metrics" => {
@@ -356,8 +372,44 @@ fn cmd_diagnose(args: &[String]) -> Result<u8, String> {
         }
         i += 1;
     }
+    if auto_mode {
+        let runs = re_log_triage_rs::discover::discover_runs(&scan_dirs);
+        let Some(run) = runs.iter().find(|r| !r.log_path.is_empty() || r.dump.is_some()) else {
+            return Err("auto-discovery found no re2_framework_log.txt / reframework_crash.dmp (use --scan-dir DIR or RE_LOG_TRIAGE_SCAN_DIRS)".to_string());
+        };
+        eprintln!(
+            "Discovered: {} ({}) — log modified {}",
+            run.game,
+            run.game_dir,
+            if run.log_modified.is_empty() { "(no log)" } else { &run.log_modified }
+        );
+        if log.is_none() && !run.log_path.is_empty() {
+            log = Some(PathBuf::from(&run.log_path));
+        }
+        if dump.is_none() {
+            if let Some(d) = &run.dump {
+                dump = Some(PathBuf::from(d));
+            }
+        }
+        if before.is_none() {
+            // Prefer the log snapshot captured right before our own last action.
+            for rec in re_log_triage_rs::actions::list_actions(Path::new(&run.game_dir)) {
+                if let Some(snap) = &rec.log_snapshot {
+                    if Path::new(snap).is_file() {
+                        before = Some(PathBuf::from(snap));
+                        break;
+                    }
+                }
+            }
+            if before.is_none() {
+                if let Some(p) = &run.prev_log {
+                    before = Some(PathBuf::from(p));
+                }
+            }
+        }
+    }
     if log.is_none() && dump.is_none() {
-        return Err("provide a log path, or --dump to diagnose a crash dump".to_string());
+        return Err("provide a log path, or --dump to diagnose a crash dump, or --auto".to_string());
     }
     let opts = DiagOptions {
         persona: persona.clone(),
@@ -489,6 +541,7 @@ fn cmd_ui(args: &[String]) -> Result<u8, String> {
     let mut port: u16 = 0;
     let mut open_browser = true;
     let mut idle_secs: u64 = 1800;
+    let mut scan_dirs: Vec<String> = Vec::new();
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
@@ -500,13 +553,83 @@ fn cmd_ui(args: &[String]) -> Result<u8, String> {
                 let v = value_arg(args, &mut i, "--idle-exit")?;
                 idle_secs = v.parse::<u64>().map_err(|_| "--idle-exit must be a non-negative number of seconds".to_string())?;
             }
+            "--scan-dir" => scan_dirs.push(value_arg(args, &mut i, "--scan-dir")?),
             "--no-open" => open_browser = false,
             other if other.starts_with('-') => return Err(format!("unknown option '{other}'")),
             other => return Err(format!("unexpected argument '{other}'")),
         }
         i += 1;
     }
-    webui::serve(port, open_browser, idle_secs)?;
+    webui::serve_with_dirs(port, open_browser, idle_secs, scan_dirs)?;
+    Ok(0)
+}
+
+fn cmd_action(args: &[String]) -> Result<u8, String> {
+    if args.is_empty() {
+        return Err("action requires: list | disable-plugin | config-set | undo".to_string());
+    }
+    let op = args[0].as_str();
+    let mut game_dir: Option<String> = None;
+    let mut plugin = String::new();
+    let mut key = String::new();
+    let mut value = String::new();
+    let mut id = String::new();
+    let mut as_json = false;
+    let mut i = 1;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--game-dir" => game_dir = Some(value_arg(args, &mut i, "--game-dir")?),
+            "--plugin" => plugin = value_arg(args, &mut i, "--plugin")?,
+            "--key" => key = value_arg(args, &mut i, "--key")?,
+            "--value" => value = value_arg(args, &mut i, "--value")?,
+            "--id" => id = value_arg(args, &mut i, "--id")?,
+            "--json" => as_json = true,
+            other => return Err(format!("unknown action option '{other}'")),
+        }
+        i += 1;
+    }
+    let Some(dir_raw) = game_dir else {
+        return Err("--game-dir DIR is required".to_string());
+    };
+    let dir = PathBuf::from(&dir_raw);
+    if !dir.is_dir() {
+        return Err(format!("game folder not found: {dir_raw}"));
+    }
+    use re_log_triage_rs::actions;
+    let record = match op {
+        "list" => {
+            let list = actions::list_actions(&dir);
+            if as_json {
+                println!("{}", serde_json::to_string_pretty(&list).map_err(|e| e.to_string())?);
+            } else if list.is_empty() {
+                println!("No backup actions in {}", dir.join(actions::BACKUP_DIRNAME).display());
+            } else {
+                for r in &list {
+                    println!("[{}] {} {} -> {} ({})", if r.undone { "undone" } else { "active" }, r.action, r.target, r.backup_path, r.created);
+                }
+            }
+            return Ok(0);
+        }
+        "disable-plugin" => actions::disable_plugin(&dir, &plugin)?,
+        "config-set" => actions::config_set(&dir, &key, &value)?,
+        "undo" => actions::undo(&dir, &id)?,
+        other => return Err(format!("unknown action '{other}' (use list, disable-plugin, config-set, undo)")),
+    };
+    if as_json {
+        println!("{}", serde_json::to_string_pretty(&record).map_err(|e| e.to_string())?);
+    } else {
+        println!(
+            "{} {} [{}]: {} -> backup/{}",
+            if record.undone { "Restored" } else { "Done" },
+            record.action,
+            record.id,
+            record.target,
+            record.backup_path
+        );
+        if let Some(snap) = &record.log_snapshot {
+            println!("Log snapshot before the change: {snap}");
+        }
+    }
     Ok(0)
 }
 
@@ -531,8 +654,9 @@ fn run() -> Result<u8, String> {
         "compare" => cmd_compare(&args[1..]),
         "check" => cmd_check(&args[1..]),
         "matrix" => cmd_matrix(&args[1..]),
+        "action" => cmd_action(&args[1..]),
         other => Err(format!(
-            "unsupported command '{other}' (Rust port stage 6 supports ui, diagnose, analyze, compare, check and matrix)"
+            "unsupported command '{other}' (supported: ui, diagnose, analyze, compare, check, matrix, action)"
         )),
     }
 }

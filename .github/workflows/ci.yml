@@ -34,8 +34,8 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - name: Build and test the Rust rewrite
-        run: cargo test --manifest-path rust/Cargo.toml
+        run: cargo test --locked --manifest-path rust/Cargo.toml
       - name: Build the Rust release binary
-        run: cargo build --release --manifest-path rust/Cargo.toml
+        run: cargo build --release --locked --manifest-path rust/Cargo.toml
       - name: Check the Rust CLI help
         run: rust/target/release/re-log-triage${{ runner.os == 'Windows' && '.exe' || '' }} --help

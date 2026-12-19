@@ -2,6 +2,16 @@
 
 This file records what was deliberately left for later. Nothing here is promised for a specific release; items move into code only when a real triage task needs them.
 
+## Done in v0.15.0 (Rust rewrite stage 8: true one-click + actionable next steps)
+
+- P0-2 auto-discovery (`discover.rs`): Steam registry + `libraryfolders.vdf` + default library paths + `steamapps\common\*` + `--scan-dir` / `RE_LOG_TRIAGE_SCAN_DIRS`; finds `re2_framework_log.txt` / `.prev.txt` / `reframework_crash.dmp` / `re2_fw_config.txt` / `reframework_revision.txt` / `probe.json`, newest first. CLI `diagnose --auto`, UI panel (`GET /api/discover`, `POST /api/diagnose {"auto":{"index":N}}`, `ui --scan-dir`), automatic dump + baseline (pre-action snapshot or previous log), copy-ready `ask_card` + "复制给我去提问" button, page title reflects verdict.
+- P0-1 infrastructure components (`is_known_infrastructure`): coreclr/clrjit/hostfxr/hostpolicy/Ijwhost/REFramework.NET/rftest_plugin/dinput8/System.*/Microsoft.* -> `kind/strength = infrastructure`, last in suspect order, no disable advice, retest says "do not move out (核心组件，勿移出)"; dump fault inside them -> `crash-in-reframework-core`.
+- P1-2 `contact` routing on every report (reframework / mod_author / environment / test_or_mod_call / none) rendered in text/HTML/UI/ask card.
+- P1-1 `actions.rs`: backup-first `disable-plugin`, `config-set`, `list`, `undo` (manifest + before_log snapshot in `<game_dir>\re_log_triage_backup\<id>\`, no deletions), CLI `action`, UI buttons for disable/undo + "我已复现，重新诊断验收" (pre-action snapshot as baseline -> resolution-confirmed).
+- P2: `[nearest export, no TDB]` frame labels in Python + Rust parsers; next-step similarity merge; help/version text updated; release profile lto/strip; SHA256SUMS.txt release asset; security/signing/reproducible-build notes in README.
+- Verification: cargo test 26/26, diagnose eval 15/15, parity 25/25, matrix parity 3/3, UI eval 41/41 (real 2.1 MB dump, live events, auto-discovery, infra, actions/undo, baseline retest).
+- Still pending: full Markdown/HTML renderers for analyze/compare (Python `--md`/`--html`), `--stackwalk`, Linux asset + tag-driven release workflow, Windows Authenticode signing (no certificate in this environment), UI multi-file drop slots, richer config diff in diagnosis.
+
 ## Done in v0.14.0 (Rust rewrite stage 7: hardened UI + in-page summary)
 
 - UI hardening (option A): random free port by default (`--port 0`, busy fixed port falls back to a free port), per-run 32-hex session token required for page (`?token=`) and API (`X-RLT-Token`) -> 403 otherwise, Host must be 127.0.0.1/localhost, foreign Origin -> 403, loopback only, `--idle-exit SECONDS` auto-exit (default 1800, 0 disables), `/healthz` stays open without token.

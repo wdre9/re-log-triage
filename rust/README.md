@@ -5,10 +5,39 @@ Python reference implementation. The Python package stays the oracle for the por
 commands: every Rust stage is verified against it on shared fixtures and real logs
 before release. The Rust binary is self-contained (no Python needed).
 
-## Status: stage 7 (v0.14.0, crate 0.7.0)
+## Status: stage 8 (v0.15.0, crate 0.8.0)
 
 Ported to Rust (dependencies: `serde`, `serde_json` with `preserve_order`, `regex`,
 `sha2`, `chrono`, `base64`):
+
+- **One-click auto-discovery + actionable next steps (v0.15.0)**:
+  - `discover.rs`: reads the Steam path from the registry and `steamapps\libraryfolders.vdf`,
+    adds default library folders and `--scan-dir` / `RE_LOG_TRIAGE_SCAN_DIRS`, scans
+    `steamapps\common\*` and finds `re2_framework_log.txt`, `.prev.txt`,
+    `reframework_crash.dmp`, `re2_fw_config.txt`, `reframework_revision.txt`, `probe.json`;
+    results are sorted by log mtime. CLI: `diagnose --auto [--scan-dir DIR]...`; UI:
+    "自动发现 · 一键诊断" panel, `GET /api/discover`, `POST /api/diagnose {"auto":{"index":N}}`
+    (only server-discovered folders; dump + previous log or pre-action snapshot auto-attached).
+  - `ask_card` in the diagnose response + "复制给我去提问" button; page title shows the verdict.
+  - `contact` routing in every report (`reframework` / `mod_author` / `environment` /
+    `test_or_mod_call` / `none`) shown in text, HTML, UI and ask card.
+  - Infrastructure components (`coreclr.dll`, `clrjit.dll`, `hostfxr.dll`, `hostpolicy.dll`,
+    `Ijwhost.dll`, `REFramework.NET.dll`, `rftest_plugin.dll`, `dinput8.dll`, `System.*`,
+    `Microsoft.*`) are `infrastructure` suspects ("核心组件，勿移出"), never disable advice;
+    a dump fault inside them becomes `crash-in-reframework-core`.
+  - `actions.rs` + `re-log-triage action list|disable-plugin|config-set|undo --game-dir DIR`:
+    moves/copies into `<game_dir>\re_log_triage_backup\<id>\` with `manifest.json` and
+    `before_log.txt`; undo restores; nothing is deleted. UI buttons "移出并备份（可撤销）",
+    "撤销并还原", "我已复现，重新诊断验收" (uses the pre-action log snapshot as baseline).
+  - Frames without `[TDB: ...]` are labelled `[nearest export, no TDB]` (Python + Rust);
+    near-duplicate next steps merged (`actions_similar`).
+  - Release build: static CRT + `lto = "thin"`, `codegen-units = 1`, `strip = true`;
+    `SHA256SUMS.txt` is attached to the GitHub Release. **Signing**: the Windows exe is not
+    Authenticode-signed (no certificate available); SmartScreen/antivirus may warn on first
+    run — verify the SHA-256 against `SHA256SUMS.txt`. **Reproducible build (in progress)**:
+    CI builds with `--locked` against the pinned `Cargo.lock` and the fixed release profile
+    (`lto = "thin"`, `codegen-units = 1`, `strip = true`); byte-for-byte reproducibility
+    across machines has not been verified yet.
 
 - **UI hardening (v0.14.0)**:
   - binds a **random free port by default** (`--port 0`; a busy fixed port falls back to a

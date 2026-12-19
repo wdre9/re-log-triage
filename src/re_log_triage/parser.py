@@ -172,21 +172,30 @@ def _strip_tdb(symbol: str) -> str:
 
 
 def _extract_frames(stack_lines: list[str], limit: int = 12) -> list[str]:
-    """Extract ``symbol (module + 0xoffset)`` frames from a stack dump."""
+    """Extract ``symbol (module + 0xoffset)`` frames from a stack dump.
+
+    Frames without a ``[TDB: ...]`` annotation come from the nearest export /
+    stack scan and are labelled ``[nearest export, no TDB]`` so they are not
+    mistaken for a verified method name.
+    """
     frames: list[str] = []
-    symbol: Optional[str] = None
+    symbol: Optional[tuple[str, bool]] = None
     for line in stack_lines:
         if not line.strip():
             continue
         if line.startswith("  "):  # module + offset line
             if symbol:
+                sym, had_tdb = symbol
                 module = line.strip()
-                frames.append(f"{symbol} ({module})")
+                label = sym if had_tdb else f"{sym} [nearest export, no TDB]"
+                frames.append(f"{label} ({module})")
                 symbol = None
                 if len(frames) >= limit:
                     break
         elif line.startswith(" "):  # symbol line (one leading space in REF logs)
-            symbol = _strip_tdb(line.strip())
+            raw = line.strip()
+            had_tdb = bool(re.search(r"\s*\[TDB: [^\]]+\]\s*$", raw))
+            symbol = (_strip_tdb(raw), had_tdb)
     return frames
 
 

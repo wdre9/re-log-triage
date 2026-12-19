@@ -1,6 +1,6 @@
 [package]
 name = "re-log-triage-rs"
-version = "0.7.0"
+version = "0.8.0"
 edition = "2021"
 description = "Offline triage for REFramework logs (Rust rewrite of re-log-triage)"
 license = "MIT"
@@ -24,3 +24,6 @@ base64 = "0.22"
 
 [profile.release]
 opt-level = 2
+lto = "thin"
+codegen-units = 1
+strip = true
