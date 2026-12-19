@@ -180,45 +180,82 @@ fn check_gate_conditions_and_compare() {
 
 #[test]
 fn diagnose_plugin_crash_and_actions() {
+    use re_log_triage_rs::diagnose::{diagnose_single, render_diagnosis_html, render_diagnosis_text, DiagOptions};
     let path = fixture("env_and_signals.log");
     let mut result = re_log_triage_rs::parser::analyze_file(&path, true, Some(&fixture("sample_crash.dmp")), &[]).unwrap();
-    let report = re_log_triage_rs::diagnose::diagnose_single(&result);
+    let report = diagnose_single(&result, &DiagOptions::default());
+    assert_eq!(report.persona, "player");
     assert_eq!(report.top_finding_id, "crash-in-plugin");
     assert_eq!(report.confidence, "confirmed");
     assert!(!report.healthy);
     assert!(report.verdict.contains("my_mod.dll"));
     let top = &report.findings[0];
+    assert_eq!(top.attribution.side, "mod");
+    assert_eq!(top.attribution.owner, "my_mod.dll");
+    assert_eq!(top.attribution.proof, "strong-suspect");
     assert!(top.evidence.iter().any(|e| e.contains("Log cross-check: match")));
-    assert!(top.actions.iter().any(|a| a.contains("Disable or update my_mod.dll")));
+    assert!(top.actions[0].contains("Disable my_mod.dll first"));
+    assert!(top.actions[0].contains("do not delete"));
+    assert!(top.summary.contains("not final proof"));
     assert!(report.next_steps.len() <= 5);
+    // Player suspect ranking: the faulting plugin is the strong suspect.
+    assert_eq!(report.suspects[0].name, "my_mod.dll");
+    assert_eq!(report.suspects[0].strength, "strong");
+    assert!(report.suspects.iter().any(|s| s.name == "bad.dll" && s.strength == "skipped"));
+    assert!(report.retest.iter().any(|r| r.contains("Disable my_mod.dll first")));
     assert!(report.findings.iter().any(|f| f.id == "plugins-skipped"));
-    let text = re_log_triage_rs::diagnose::render_diagnosis_text(&report);
+    let text = render_diagnosis_text(&report);
     assert!(text.starts_with("re-log-triage diagnosis\n"));
+    assert!(text.contains("Persona: player"));
+    assert!(text.contains("Suspects (disable one at a time"));
+    assert!(text.contains("Retest checklist:"));
     for ch in ['#', '*', '`'] {
         assert!(!text.contains(ch), "diagnosis text contains {ch}");
     }
-    let html = re_log_triage_rs::diagnose::render_diagnosis_html(&report);
+    let html = render_diagnosis_html(&report);
     assert!(html.contains("<!DOCTYPE html>"));
-    assert!(html.contains("Crash inside REFramework plugin my_mod.dll"));
+    assert!(html.contains("my_mod.dll"));
+    assert!(html.contains("Suspects"));
     assert!(!html.contains("https://"));
     // dump mismatch downgrades the cross-check on the same log/dump pair
     result.crash_dump.as_mut().unwrap().log_match = "mismatch".to_string();
     result.crash_dump.as_mut().unwrap().log_note = "test mismatch".to_string();
-    let report2 = re_log_triage_rs::diagnose::diagnose_single(&result);
+    let report2 = diagnose_single(&result, &DiagOptions::default());
     assert!(report2.findings.iter().any(|f| f.id == "dump-log-mismatch"));
 }
 
 #[test]
+fn diagnose_author_mode_focuses_on_own_mod() {
+    use re_log_triage_rs::diagnose::{diagnose_single, DiagOptions};
+    let env = analyze_log("env_and_signals.log");
+    let opts = DiagOptions { persona: "author".to_string(), mod_name: "bad".to_string() };
+    let report = diagnose_single(&env, &opts);
+    assert_eq!(report.persona, "author");
+    assert_eq!(report.top_finding_id, "author-mod-not-loaded");
+    assert!(report.verdict.starts_with("Your mod bad.dll was skipped"));
+    assert_eq!(report.findings[0].attribution.side, "environment");
+    assert!(report.suspects.is_empty());
+    let path = fixture("env_and_signals.log");
+    let with_dump = re_log_triage_rs::parser::analyze_file(&path, true, Some(&fixture("sample_crash.dmp")), &[]).unwrap();
+    let opts2 = DiagOptions { persona: "author".to_string(), mod_name: "my_mod".to_string() };
+    let report2 = diagnose_single(&with_dump, &opts2);
+    assert_eq!(report2.top_finding_id, "crash-in-plugin");
+    assert!(report2.verdict.starts_with("Your mod:"));
+    assert!(report2.findings[0].summary.contains("mod side"));
+}
+
+#[test]
 fn diagnose_failed_tests_failfast_and_regression() {
+    use re_log_triage_rs::diagnose::{diagnose_compare, diagnose_single, DiagOptions};
     let before = analyze_log("rftest_before.log");
-    let r = re_log_triage_rs::diagnose::diagnose_single(&before);
+    let r = diagnose_single(&before, &DiagOptions::default());
     assert_eq!(r.top_finding_id, "tests-failed");
     assert_eq!(r.confidence, "confirmed");
-    assert!(r.findings.iter().any(|f| f.id == "tests-pending-abrupt"));
+    assert!(r.findings.iter().any(|f| f.id == "tests-pending-abrupt" && f.confidence == "likely"));
     assert!(r.missing_evidence.iter().any(|m| m.contains("Windows Application event log")));
     let after = analyze_log("rftest_after.log");
     let cmp = re_log_triage_rs::compare::compare_analyses(&after, &before); // reverse: Test A regresses
-    let r2 = re_log_triage_rs::diagnose::diagnose_compare(&cmp);
+    let r2 = diagnose_compare(&cmp, &DiagOptions::default());
     assert_eq!(r2.top_finding_id, "test-regression");
     assert_eq!(r2.confidence, "confirmed");
     assert!(r2.verdict.contains("Test A"));
@@ -226,7 +263,45 @@ fn diagnose_failed_tests_failfast_and_regression() {
 }
 
 #[test]
+fn diagnose_windows_events_confirm_failfast_and_finalizer() {
+    use re_log_triage_rs::diagnose::{diagnose_single, DiagOptions};
+    let xml = std::fs::read_to_string(fixture("windows_events_1923.xml")).unwrap();
+    let events = re_log_triage_rs::win_events::parse_events_xml(&xml, true).unwrap();
+    assert_eq!(events.len(), 2);
+    let e1026 = events.iter().find(|e| e.event_id == 1026).unwrap();
+    assert_eq!(e1026.provider, ".NET Runtime");
+    assert!(e1026.stack.iter().any(|f| f.contains("GC.RunFinalizers")), "{:?}", e1026.stack);
+    assert!(e1026.stack.iter().any(|f| f.contains("Internal_Finalize")));
+    let e1000 = events.iter().find(|e| e.event_id == 1000).unwrap();
+    assert_eq!(e1000.faulting_module, "coreclr.dll");
+    assert_eq!(e1000.fault_offset, "0x3596cf");
+    let end = re_log_triage_rs::win_events::parse_utc_timestamp("2026-12-18T11:42:03.857Z").unwrap();
+    let matched = re_log_triage_rs::win_events::select_matching_events(&events, end, "re4", 5.0, 30.0);
+    assert_eq!(matched.len(), 2);
+    // Attach to a synthetic pending + abrupt log and diagnose.
+    let log = concat!(
+        "[2026-12-18 19:42:00.000] [REFramework] [info] Game name: re4\n",
+        "[2026-12-18 19:42:01.000] [REFramework] [info] [rftest] csharp: PASS finalizing a released ManagedObject does not read unmapped native memory -- ok\n",
+        "[2026-12-18 19:42:02.000] [REFramework] [info] [rftest] csharp: FAIL Callback(UpdateBehavior, Pre) fires -- pending: needs frames\n",
+        "[2026-12-18 19:42:03.000] [REFramework] [info] [rftest] csharp: DONE pass=1 fail=1 skip=0\n"
+    );
+    let mut result = re_log_triage_rs::parser::analyze_bytes(log.as_bytes(), "1923.log", "", true);
+    let attached = re_log_triage_rs::win_events::attach_windows_events(&mut result, &events, 5.0, Some(end), 30.0);
+    assert_eq!(attached.len(), 2);
+    assert!(result.warnings.iter().any(|w| w.contains("Windows event evidence: .NET Runtime 1026")));
+    let report = diagnose_single(&result, &DiagOptions::default());
+    let pending = report.findings.iter().find(|f| f.id == "tests-pending-abrupt").unwrap();
+    assert_eq!(pending.confidence, "confirmed");
+    let fin = report.findings.iter().find(|f| f.id == "managed-finalizer-crash").unwrap();
+    assert_eq!(fin.confidence, "confirmed");
+    assert!(fin.evidence.iter().any(|e| e.contains("managed frame: REFrameworkNET.ManagedObject.Internal_Finalize()")));
+    assert_eq!(report.confidence, "confirmed");
+    assert!(!report.missing_evidence.iter().any(|m| m.contains("Windows Application event log")));
+}
+
+#[test]
 fn diagnose_healthy_clean_log() {
+    use re_log_triage_rs::diagnose::{diagnose_single, render_diagnosis_text, DiagOptions};
     let log = concat!(
         "[2026-01-01 10:00:00.000] [REFramework] [info] Commit hash: abc123\n",
         "[2026-01-01 10:00:01.000] [REFramework] [info] Game name: re4\n",
@@ -235,12 +310,45 @@ fn diagnose_healthy_clean_log() {
         "[2026-01-01 10:00:04.000] [REFramework] [info] The game shuts down cleanly\n"
     );
     let result = re_log_triage_rs::parser::analyze_bytes(log.as_bytes(), "clean.log", "", true);
-    let report = re_log_triage_rs::diagnose::diagnose_single(&result);
+    let report = diagnose_single(&result, &DiagOptions::default());
     assert!(report.healthy, "{:?}", report.findings);
     assert_eq!(report.top_finding_id, "healthy");
     assert!(report.next_steps.is_empty());
-    let text = re_log_triage_rs::diagnose::render_diagnosis_text(&report);
+    let text = render_diagnosis_text(&report);
     assert!(text.contains("Status: no problem detected"));
+}
+
+#[test]
+fn diagnose_retest_confirms_disabled_plugin() {
+    use re_log_triage_rs::diagnose::{diagnose_compare, DiagOptions};
+    let before_log = concat!(
+        "[2026-01-01 10:00:00.000] [REFramework] [info] Commit hash: abc123\n",
+        "[2026-01-01 10:00:01.000] [REFramework] [info] Game name: re4\n",
+        "[2026-01-01 10:00:02.000] [REFramework] [info] [PluginLoader] Loaded C:\\mods\\plugins\\evil.dll\n",
+        "[2026-01-01 10:00:03.000] [REFramework] [error] Exception occurred: c0000005\n",
+        "[2026-01-01 10:00:04.000] [REFramework] [error] Call stack:\n",
+        "[2026-01-01 10:00:04.000] [REFramework] [error]   evil!crash() [TDB: evil.crash]\n",
+        "[2026-01-01 10:00:04.000] [REFramework] [error]     evil.dll + 0x1000\n",
+        "[2026-01-01 10:00:05.000] [REFramework] [error] Exception thrown in REMethodDefinition::invoke for evil.crash\n"
+    );
+    let after_log = concat!(
+        "[2026-01-01 10:05:00.000] [REFramework] [info] Commit hash: abc123\n",
+        "[2026-01-01 10:05:01.000] [REFramework] [info] Game name: re4\n",
+        "[2026-01-01 10:05:02.000] [REFramework] [info] The game shuts down cleanly\n"
+    );
+    let before = re_log_triage_rs::parser::analyze_bytes(before_log.as_bytes(), "before.log", "", true);
+    let after = re_log_triage_rs::parser::analyze_bytes(after_log.as_bytes(), "after.log", "", true);
+    assert_eq!(before.fault_groups.len(), 1);
+    assert!(after.fault_groups.is_empty());
+    let cmp = re_log_triage_rs::compare::compare_analyses(&before, &after);
+    let report = diagnose_compare(&cmp, &DiagOptions::default());
+    assert_eq!(report.top_finding_id, "resolution-confirmed");
+    assert_eq!(report.confidence, "confirmed");
+    assert!(report.verdict.contains("evil.dll"));
+    let top = report.findings.iter().find(|f| f.id == "resolution-confirmed").unwrap();
+    assert_eq!(top.attribution.side, "mod");
+    assert_eq!(top.attribution.owner, "evil.dll");
+    assert!(top.evidence.iter().any(|e| e.contains("Plugins loaded before but not in the newer log: evil.dll")));
 }
 
 #[test]

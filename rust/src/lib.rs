@@ -8,3 +8,4 @@ pub mod parser;
 pub mod render;
 pub mod sanitize;
 pub mod sidecar;
+pub mod win_events;

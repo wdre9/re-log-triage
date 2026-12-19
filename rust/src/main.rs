@@ -3,21 +3,28 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use re_log_triage_rs::{check, compare, diagnose, parser, render};
+use re_log_triage_rs::diagnose::DiagOptions;
+use re_log_triage_rs::{check, compare, diagnose, parser, render, win_events};
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 fn usage() -> String {
     format!(
         "re-log-triage (Rust rewrite) {VERSION}\n\
-Offline triage and diagnosis for REFramework logs. Stage 3 of the Rust port.\n\n\
+Offline triage and diagnosis for REFramework logs. Stage 4 of the Rust port.\n\n\
 USAGE:\n  re-log-triage diagnose [LOG] [--dump PATH] [--before OLD] [OPTIONS]\n  re-log-triage analyze [LOG] [OPTIONS]\n  re-log-triage compare BEFORE AFTER [OPTIONS]\n  re-log-triage check LOG [--before OLD] [OPTIONS]\n  re-log-triage --version\n\n\
 DIAGNOSE (one-shot evidence-based diagnosis: verdict, confidence, evidence, next steps):\n  --dump PATH        attach a crash dump (or diagnose a dump alone without LOG)\n\
   --before OLD       compare LOG against an older log and include regressions\n\
+  --for player|author  output persona (default: player; author = mod developer debugging their mod)\n\
+  --mod NAME         your mod/plugin name (with --for author; focuses findings on your mod)\n\
+  --events           query the live Windows Application event log (Event 1026 / 1000)\n\
+  --events-xml PATH  attach a saved wevtutil /f:xml export of Event 1026 / 1000 (repeatable)\n\
+  --event-window MIN minutes after the last log line to accept events (default 5)\n\
   --metrics PATH     attach sidecar metrics to the checked log (repeatable)\n\
   --json PATH        write the machine-readable diagnosis report\n\
   --html PATH        write a self-contained HTML diagnosis card\n\
   --no-sanitize      keep user names in paths\n\n\
+ANALYZE also accepts --events, --events-xml and --event-window; CHECK accepts them for the checked log.\n\n\
 ANALYZE OPTIONS:\n  --dump PATH        attach a reframework_crash.dmp (or analyze a dump alone without LOG)\n\
   --metrics PATH     attach a JSON sidecar metrics file (repeatable)\n\
   --summary          print the plain-text evidence card\n\
@@ -71,6 +78,24 @@ fn require_file(path: &str, label: &str) -> Result<PathBuf, String> {
     Ok(p)
 }
 
+fn attach_events_from_args(
+    live: bool,
+    xml_paths: &[String],
+    window: f64,
+    sanitize: bool,
+    result: &mut re_log_triage_rs::models::AnalysisResult,
+) -> Result<(), String> {
+    if !live && xml_paths.is_empty() {
+        return Ok(());
+    }
+    for path in xml_paths {
+        require_file(path, "events XML")?;
+    }
+    let events = win_events::collect_events(live, xml_paths, sanitize)?;
+    win_events::attach_windows_events(result, &events, window, None, 30.0);
+    Ok(())
+}
+
 fn cmd_analyze(args: &[String]) -> Result<u8, String> {
     let mut log: Option<PathBuf> = None;
     let mut dump: Option<PathBuf> = None;
@@ -78,6 +103,9 @@ fn cmd_analyze(args: &[String]) -> Result<u8, String> {
     let mut summary = false;
     let mut json: Option<PathBuf> = None;
     let mut sanitize = true;
+    let mut events_live = false;
+    let mut events_xml: Vec<String> = Vec::new();
+    let mut event_window = 5.0f64;
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
@@ -90,6 +118,11 @@ fn cmd_analyze(args: &[String]) -> Result<u8, String> {
             "--json" => json = Some(PathBuf::from(value_arg(args, &mut i, "--json")?)),
             "--summary" => summary = true,
             "--no-sanitize" => sanitize = false,
+            "--events" => events_live = true,
+            "--events-xml" => events_xml.push(value_arg(args, &mut i, "--events-xml")?),
+            "--event-window" => {
+                event_window = value_arg(args, &mut i, "--event-window")?.parse::<f64>().map_err(|_| "--event-window must be a number".to_string())?;
+            }
             "--md" | "--html" => {
                 return Err(format!("{} is not yet ported to the Rust binary; use --summary or --json", args[i]));
             }
@@ -106,11 +139,12 @@ fn cmd_analyze(args: &[String]) -> Result<u8, String> {
     if log.is_none() && dump.is_none() {
         return Err("provide a log path, or --dump to analyze a crash dump".to_string());
     }
-    let result = if let Some(log) = &log {
+    let mut result = if let Some(log) = &log {
         parser::analyze_file(log, sanitize, dump.as_deref(), &metrics).map_err(|e| e.to_string())?
     } else {
         parser::analyze_dump_only(dump.as_ref().unwrap(), sanitize, &metrics).map_err(|e| e.to_string())?
     };
+    attach_events_from_args(events_live, &events_xml, event_window, sanitize, &mut result)?;
     let mut wrote = false;
     if summary {
         print!("{}", render::render_analysis_summary(&result));
@@ -196,6 +230,9 @@ fn cmd_check(args: &[String]) -> Result<u8, String> {
     let mut checks_arg: Option<String> = None;
     let mut json: Option<PathBuf> = None;
     let mut sanitize = true;
+    let mut events_live = false;
+    let mut events_xml: Vec<String> = Vec::new();
+    let mut event_window = 5.0f64;
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
@@ -209,6 +246,11 @@ fn cmd_check(args: &[String]) -> Result<u8, String> {
             "--checks" => checks_arg = Some(value_arg(args, &mut i, "--checks")?),
             "--json" => json = Some(PathBuf::from(value_arg(args, &mut i, "--json")?)),
             "--no-sanitize" => sanitize = false,
+            "--events" => events_live = true,
+            "--events-xml" => events_xml.push(value_arg(args, &mut i, "--events-xml")?),
+            "--event-window" => {
+                event_window = value_arg(args, &mut i, "--event-window")?.parse::<f64>().map_err(|_| "--event-window must be a number".to_string())?;
+            }
             other if other.starts_with('-') => return Err(format!("unknown option '{other}'")),
             other => {
                 if log.is_some() {
@@ -230,7 +272,8 @@ fn cmd_check(args: &[String]) -> Result<u8, String> {
             defaults.iter().map(|s| s.to_string()).collect()
         }
     };
-    let after = parser::analyze_file(&log, sanitize, dump.as_deref(), &metrics).map_err(|e| e.to_string())?;
+    let mut after = parser::analyze_file(&log, sanitize, dump.as_deref(), &metrics).map_err(|e| e.to_string())?;
+    attach_events_from_args(events_live, &events_xml, event_window, sanitize, &mut after)?;
     let result = if let Some(before_path) = &before {
         let b = parser::analyze_file(before_path, sanitize, None, &[]).map_err(|e| e.to_string())?;
         let cmp = compare::compare_analyses(&b, &after);
@@ -253,6 +296,11 @@ fn cmd_diagnose(args: &[String]) -> Result<u8, String> {
     let mut json: Option<PathBuf> = None;
     let mut html: Option<PathBuf> = None;
     let mut sanitize = true;
+    let mut persona = "player".to_string();
+    let mut mod_name = String::new();
+    let mut events_live = false;
+    let mut events_xml: Vec<String> = Vec::new();
+    let mut event_window = 5.0f64;
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
@@ -265,6 +313,19 @@ fn cmd_diagnose(args: &[String]) -> Result<u8, String> {
             }
             "--json" => json = Some(PathBuf::from(value_arg(args, &mut i, "--json")?)),
             "--html" => html = Some(PathBuf::from(value_arg(args, &mut i, "--html")?)),
+            "--for" => {
+                let v = value_arg(args, &mut i, "--for")?.to_lowercase();
+                if v != "player" && v != "author" {
+                    return Err("--for must be 'player' or 'author'".to_string());
+                }
+                persona = v;
+            }
+            "--mod" => mod_name = value_arg(args, &mut i, "--mod")?,
+            "--events" => events_live = true,
+            "--events-xml" => events_xml.push(value_arg(args, &mut i, "--events-xml")?),
+            "--event-window" => {
+                event_window = value_arg(args, &mut i, "--event-window")?.parse::<f64>().map_err(|_| "--event-window must be a number".to_string())?;
+            }
             "--no-sanitize" => sanitize = false,
             "--md" | "--summary" => {
                 return Err(format!("{} is not a diagnose option; diagnose always prints its text card (use --html/--json for files)", args[i]));
@@ -282,19 +343,26 @@ fn cmd_diagnose(args: &[String]) -> Result<u8, String> {
     if log.is_none() && dump.is_none() {
         return Err("provide a log path, or --dump to diagnose a crash dump".to_string());
     }
+    let opts = DiagOptions {
+        persona: persona.clone(),
+        mod_name: mod_name.clone(),
+    };
     let report = if let Some(before_path) = &before {
         let Some(log_path) = &log else {
             return Err("--before requires a log path".to_string());
         };
         let b = parser::analyze_file(before_path, sanitize, None, &[]).map_err(|e| e.to_string())?;
-        let a = parser::analyze_file(log_path, sanitize, dump.as_deref(), &metrics).map_err(|e| e.to_string())?;
-        diagnose::diagnose_compare(&compare::compare_analyses(&b, &a))
+        let mut a = parser::analyze_file(log_path, sanitize, dump.as_deref(), &metrics).map_err(|e| e.to_string())?;
+        attach_events_from_args(events_live, &events_xml, event_window, sanitize, &mut a)?;
+        diagnose::diagnose_compare(&compare::compare_analyses(&b, &a), &opts)
     } else if let Some(log_path) = &log {
-        let r = parser::analyze_file(log_path, sanitize, dump.as_deref(), &metrics).map_err(|e| e.to_string())?;
-        diagnose::diagnose_single(&r)
+        let mut r = parser::analyze_file(log_path, sanitize, dump.as_deref(), &metrics).map_err(|e| e.to_string())?;
+        attach_events_from_args(events_live, &events_xml, event_window, sanitize, &mut r)?;
+        diagnose::diagnose_single(&r, &opts)
     } else {
-        let r = parser::analyze_dump_only(dump.as_ref().unwrap(), sanitize, &metrics).map_err(|e| e.to_string())?;
-        diagnose::diagnose_single(&r)
+        let mut r = parser::analyze_dump_only(dump.as_ref().unwrap(), sanitize, &metrics).map_err(|e| e.to_string())?;
+        attach_events_from_args(events_live, &events_xml, event_window, sanitize, &mut r)?;
+        diagnose::diagnose_single(&r, &opts)
     };
     if let Some(path) = &html {
         if let Some(parent) = path.parent() {

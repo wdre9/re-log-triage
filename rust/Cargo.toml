@@ -1,6 +1,6 @@
 [package]
 name = "re-log-triage-rs"
-version = "0.3.0"
+version = "0.4.0"
 edition = "2021"
 description = "Offline triage for REFramework logs (Rust rewrite of re-log-triage)"
 license = "MIT"
@@ -19,6 +19,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 regex = "1"
 sha2 = "0.10"
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 
 [profile.release]
 opt-level = 2

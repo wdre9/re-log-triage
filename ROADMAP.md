@@ -2,6 +2,14 @@
 
 This file records what was deliberately left for later. Nothing here is promised for a specific release; items move into code only when a real triage task needs them.
 
+## Done in v0.11.0 (Rust rewrite stage 4: persona diagnosis + Windows events)
+
+- `diagnose --for player|author [--mod NAME]` with attribution (`side`, `owner`, `proof`) on every finding; player mode: cautious suspect ranking (strong = faulting module / managed event frame naming a plugin; loaded; skipped), "disable first, move it out, do not delete; confirm with retest" wording, A/B `resolution-confirmed` rule when a fault group disappears after a plugin is no longer loaded; author mode: "Your mod" framing, `author-mod-not-loaded` (skipped plugin reason e.g. Access is denied), `author-mod-not-observed`, mod-side knowledge rule for repeated call-path exceptions (check `self`/`this` argument), REFramework version/TDB change finding between runs.
+- Windows events ported to Rust (`win_events.rs`): `--events` live wevtutil query and `--events-xml` export parsing for Event 1026 (.NET Runtime managed stack) / Event 1000 (Application Error faulting module), local-timezone log end matching (30s grace before, `--event-window` minutes after), warning replacement, summary rendering, JSON parity; diagnose uses them to promote failfast suspicion to `confirmed`, detect managed finalizer crashes (`GC.RunFinalizers` / `Internal_Finalize`) and cross-check Event 1000 against the dump.
+- analyze/check/diagnose accept `--events`, `--events-xml`, `--event-window`.
+- Verification: `cargo test` 14/14; parity harness `rust_parity.py` 25/25 (10 analyze + 1 with real Windows events + 5 compare + 9 check); `rust_diagnose_eval.py` 15/15 real cases (player/author/events/retest/healthy); HTML cards balanced/self-contained.
+- Next: one-click local UI served by the Rust binary, Markdown/HTML full renderers, matrix + bundle/config discovery, stackwalk, release binaries + CLI switch.
+
 ## Done in v0.10.0 (Rust rewrite stage 3: diagnose MVP)
 
 - New `diagnose` subcommand (diagnose.rs): evidence-driven diagnosis card with verdict, confidence (`confirmed`/`likely`/`possible`/`unknown`/`info`), ranked findings, evidence, actions, missing evidence and next steps; plain-text output, JSON report and a self-contained HTML card (`--html PATH`).

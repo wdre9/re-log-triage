@@ -6,6 +6,36 @@ use crate::render::clip_detail;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct Attribution {
+    pub side: String,  // mod, reframework, game, system, third-party, environment, unknown
+    pub owner: String, // plugin / module / method / script / ""
+    pub proof: String, // fact, strong-suspect, suspect, unverified, info
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct Suspect {
+    pub name: String,
+    pub kind: String,     // plugin, module, script
+    pub strength: String, // strong, loaded, skipped
+    pub reason: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct DiagOptions {
+    pub persona: String, // "player" (default) or "author"
+    pub mod_name: String,
+}
+
+impl Default for DiagOptions {
+    fn default() -> Self {
+        DiagOptions {
+            persona: "player".to_string(),
+            mod_name: String::new(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Finding {
     pub id: String,
@@ -16,19 +46,23 @@ pub struct Finding {
     pub summary: String,
     pub evidence: Vec<String>,
     pub actions: Vec<String>,
+    pub attribution: Attribution,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DiagnosisReport {
     pub mode: String,
+    pub persona: String,
     pub source: String,
     pub verdict: String,
     pub confidence: String,
     pub healthy: bool,
     pub top_finding_id: String,
     pub findings: Vec<Finding>,
+    pub suspects: Vec<Suspect>,
     pub missing_evidence: Vec<String>,
     pub next_steps: Vec<String>,
+    pub retest: Vec<String>,
 }
 
 fn finding(
@@ -50,6 +84,7 @@ fn finding(
         summary: summary.into(),
         evidence,
         actions,
+        attribution: Attribution::default(),
     }
 }
 
@@ -91,15 +126,83 @@ fn dedupe(items: Vec<String>, limit: usize) -> Vec<String> {
     out
 }
 
+fn is_mod_match(f: &Finding, mod_name: &str) -> bool {
+    !mod_name.is_empty()
+        && (f.attribution.owner.to_lowercase().contains(&mod_name.to_lowercase())
+            || f.title.to_lowercase().contains(&mod_name.to_lowercase()))
+}
+
+fn apply_persona_persona(
+    persona: &str,
+    mod_name: &str,
+    findings: &mut [Finding],
+    suspects: &[Suspect],
+) {
+    for f in findings.iter_mut() {
+        if persona == "player" {
+            match f.id.as_str() {
+                "crash-in-plugin" => {
+                    if f.attribution.owner.is_empty() {
+                        f.attribution.owner = "plugin".to_string();
+                    }
+                    let owner = f.attribution.owner.clone();
+                    f.title = format!("Leading suspect: REFramework plugin {owner} (the crash happened inside it)");
+                    f.summary = format!(
+                        "{} This is strong technical evidence, but it is not final proof until a disable-and-retry test confirms it; do not delete files yet.",
+                        f.summary
+                    );
+                    let first = format!(
+                        "Disable {owner} first by moving it out of the plugins folder (do not delete); reproduce once to see whether the crash disappears."
+                    );
+                    if f.actions.is_empty() {
+                        f.actions.push(first);
+                    } else {
+                        f.actions[0] = first;
+                    }
+                }
+                "crash-in-reframework-core" => {
+                    if !f.actions.iter().any(|a| a.contains("bisect")) {
+                        f.actions.push("If the crash disappears with all plugins disabled, enable plugins one at a time (bisect) to find the trigger.".to_string());
+                    }
+                }
+                _ => {}
+            }
+        } else {
+            // Author mode: frame mod-side findings as "your mod", not an REFramework crash.
+            if is_mod_match(f, mod_name) && f.attribution.side == "mod" {
+                if !f.title.starts_with("Your mod") {
+                    f.title = format!("Your mod: {}", f.title);
+                }
+                if matches!(f.id.as_str(), "crash-in-plugin" | "invoke-errors" | "repeated-access-violation") {
+                    if !f.summary.contains("mod side") {
+                        f.summary = format!("This is on the mod side, not an REFramework crash. {}", f.summary);
+                    }
+                }
+            }
+        }
+    }
+    if persona == "player" {
+        let _ = suspects;
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 fn finalize(
     mode: &str,
     label: &str,
+    persona: &str,
+    mod_name: &str,
     mut findings: Vec<Finding>,
+    suspects: Vec<Suspect>,
     missing: Vec<String>,
+    retest: Vec<String>,
 ) -> DiagnosisReport {
+    apply_persona_persona(persona, mod_name, &mut findings, &suspects);
     findings.sort_by(|a, b| {
-        (confidence_rank(&b.confidence), severity_rank(&b.severity))
-            .cmp(&(confidence_rank(&a.confidence), severity_rank(&a.severity)))
+        let ma = is_mod_match(a, mod_name);
+        let mb = is_mod_match(b, mod_name);
+        (mb, confidence_rank(&b.confidence), severity_rank(&b.severity))
+            .cmp(&(ma, confidence_rank(&a.confidence), severity_rank(&a.severity)))
     });
     if !findings.iter().any(|f| confidence_rank(&f.confidence) > 0) {
         let evidence = findings.iter().flat_map(|f| f.evidence.clone()).collect::<Vec<_>>();
@@ -134,18 +237,260 @@ fn finalize(
     let next_steps = dedupe(actions, 5);
     DiagnosisReport {
         mode: mode.to_string(),
+        persona: persona.to_string(),
         source: label.to_string(),
         verdict,
         confidence,
         healthy,
         top_finding_id: top_id,
         findings,
+        suspects,
         missing_evidence: dedupe(missing, 6),
         next_steps,
+        retest: dedupe(retest, 6),
     }
 }
 
-fn single_findings(result: &AnalysisResult) -> (Vec<Finding>, Vec<String>) {
+/// Assign side / owner / proof to each finding (evidence discipline).
+fn annotate(result: &AnalysisResult, findings: &mut [Finding], mod_name: &str) {
+    let _ = mod_name;
+    for f in findings.iter_mut() {
+        let mut attr = match f.id.as_str() {
+            "crash-in-plugin" | "crash-in-game-folder-module" => Attribution {
+                side: "mod".to_string(),
+                owner: result.crash_dump.as_ref().map(|d| d.faulting_module.clone()).unwrap_or_default(),
+                proof: "strong-suspect".to_string(),
+            },
+            "crash-in-reframework-core" => Attribution {
+                side: "reframework".to_string(),
+                owner: "REFramework core (dinput8.dll)".to_string(),
+                proof: if result.crash_dump.as_ref().map(|d| d.log_match == "match").unwrap_or(false) {
+                    "fact".to_string()
+                } else {
+                    "strong-suspect".to_string()
+                },
+            },
+            "crash-in-game-exe" => Attribution {
+                side: "game".to_string(),
+                owner: result.crash_dump.as_ref().map(|d| d.faulting_module.clone()).unwrap_or_default(),
+                proof: "strong-suspect".to_string(),
+            },
+            "crash-in-third-party-module" => Attribution {
+                side: "third-party".to_string(),
+                owner: result.crash_dump.as_ref().map(|d| d.faulting_module.clone()).unwrap_or_default(),
+                proof: "strong-suspect".to_string(),
+            },
+            "crash-in-system-module" => Attribution {
+                side: "system".to_string(),
+                owner: result.crash_dump.as_ref().map(|d| d.faulting_module.clone()).unwrap_or_default(),
+                proof: "suspect".to_string(),
+            },
+            "crash-unmapped-address" | "dump-log-mismatch" => Attribution {
+                side: "unknown".to_string(),
+                owner: String::new(),
+                proof: "suspect".to_string(),
+            },
+            "global-exception" => {
+                let last = result.global_exceptions.last();
+                let lower = last.map(|e| e.module_path.to_lowercase()).unwrap_or_default();
+                let owner = if lower.contains("\\reframework\\plugins\\") {
+                    last.map(|e| e.module_path.rsplit(['\\', '/']).next().unwrap_or("").to_string()).unwrap_or_default()
+                } else {
+                    last.map(|e| e.method.clone()).unwrap_or_default()
+                };
+                let side = if lower.contains("\\reframework\\plugins\\") { "mod" } else { "unknown" };
+                Attribution { side: side.to_string(), owner, proof: "fact".to_string() }
+            }
+            "invoke-errors" | "repeated-access-violation" => {
+                let owner = ordered_counts(&result.invoke_error_methods).first().map(|(m, _)| m.clone()).unwrap_or_default();
+                Attribution { side: "mod".to_string(), owner, proof: "suspect".to_string() }
+            }
+            "invoke-errors-test" => Attribution {
+                side: "mod".to_string(),
+                owner: ordered_counts(&result.invoke_error_methods).first().map(|(m, _)| m.clone()).unwrap_or_default(),
+                proof: "info".to_string(),
+            },
+            "plugins-skipped" | "author-mod-not-loaded" => {
+                let names: Vec<String> = result.environment.plugins.iter().filter(|p| p.status == "skipped").map(|p| p.name.clone()).collect();
+                Attribution { side: "environment".to_string(), owner: names.join(", "), proof: "fact".to_string() }
+            }
+            "managed-finalizer-crash" | "windows-crash-event" => Attribution {
+                side: "reframework".to_string(),
+                owner: "managed (.NET) finalizer / CoreCLR".to_string(),
+                proof: "fact".to_string(),
+            },
+            _ => Attribution::default(),
+        };
+        if attr.proof.is_empty() {
+            attr.proof = match f.confidence.as_str() {
+                "confirmed" => "fact",
+                "likely" => "strong-suspect",
+                "possible" => "suspect",
+                "info" => "info",
+                _ => "unverified",
+            }.to_string();
+        }
+        if attr.side.is_empty() {
+            attr.side = "unknown".to_string();
+        }
+        f.attribution = attr;
+    }
+}
+
+fn build_suspects(result: &AnalysisResult, events_present: bool) -> Vec<Suspect> {
+    let mut out: Vec<Suspect> = Vec::new();
+    let mut add = |s: Suspect| {
+        if !s.name.is_empty() && !out.iter().any(|x| x.name.eq_ignore_ascii_case(&s.name)) {
+            out.push(s);
+        }
+    };
+    let dump = result.crash_dump.as_ref();
+    let managed: String = result
+        .windows_events
+        .iter()
+        .filter(|e| e.provider == ".NET Runtime")
+        .flat_map(|e| e.stack.clone())
+        .collect::<Vec<_>>()
+        .join(" | ")
+        .to_lowercase();
+    if let Some(d) = dump {
+        match d.faulting_category.as_str() {
+            "plugin" | "game_dir" => add(Suspect {
+                name: d.faulting_module.clone(),
+                kind: "plugin".to_string(),
+                strength: "strong".to_string(),
+                reason: format!(
+                    "faulting module in the crash dump is this {} (+{})",
+                    dump_category_label(&d.faulting_category),
+                    d.faulting_module_offset
+                ),
+            }),
+            "other" | "third-party" => add(Suspect {
+                name: d.faulting_module.clone(),
+                kind: "module".to_string(),
+                strength: "strong".to_string(),
+                reason: format!("faulting module in the crash dump (+{})", d.faulting_module_offset),
+            }),
+            _ => {}
+        }
+    }
+    if events_present {
+        for e in &result.windows_events {
+            if e.event_id == 1000 && !e.faulting_module.is_empty()
+                && !e.faulting_module.eq_ignore_ascii_case("dinput8.dll")
+            {
+                let lower = e.faulting_module.to_lowercase();
+                if !lower.contains("windows\\system32") && !lower.starts_with("ntdll") && !lower.starts_with("kernel") {
+                    add(Suspect {
+                        name: e.faulting_module.clone(),
+                        kind: "plugin".to_string(),
+                        strength: "strong".to_string(),
+                        reason: format!("faulting module in Windows Application Error 1000 (+{})", e.fault_offset),
+                    });
+                }
+            }
+        }
+    }
+    // Managed stack frames naming a loaded plugin stem are strong suspects.
+    for p in &result.environment.plugins {
+        if p.status != "loaded" {
+            continue;
+        }
+        let stem = p.name.trim_end_matches(".dll").trim_end_matches(".DLL").to_lowercase();
+        if stem.len() >= 4 && managed.contains(&stem) {
+            add(Suspect {
+                name: p.name.clone(),
+                kind: "plugin".to_string(),
+                strength: "strong".to_string(),
+                reason: "a managed stack frame in Windows Event 1026 names this plugin".to_string(),
+            });
+        }
+    }
+    for p in &result.environment.plugins {
+        if p.status == "loaded" {
+            add(Suspect {
+                name: p.name.clone(),
+                kind: "plugin".to_string(),
+                strength: "loaded".to_string(),
+                reason: "loaded at startup (no direct crash evidence)".to_string(),
+            });
+        }
+    }
+    if let Some(d) = dump {
+        for name in &d.plugins {
+            add(Suspect {
+                name: name.clone(),
+                kind: "plugin".to_string(),
+                strength: "loaded".to_string(),
+                reason: "loaded in the crash dump (no direct fault evidence)".to_string(),
+            });
+        }
+    }
+    for s in &result.scripts {
+        add(Suspect {
+            name: s.path.clone(),
+            kind: "script".to_string(),
+            strength: "loaded".to_string(),
+            reason: format!("Lua script observed at runtime ({} load(s), no direct crash evidence)", s.loads),
+        });
+    }
+    for p in &result.environment.plugins {
+        if p.status == "skipped" {
+            add(Suspect {
+                name: p.name.clone(),
+                kind: "plugin".to_string(),
+                strength: "skipped".to_string(),
+                reason: format!("skipped while loading: {}", if p.detail.is_empty() { "no reason logged" } else { &p.detail }),
+            });
+        }
+    }
+    // Order: strong, loaded, skipped.
+    let rank = |s: &str| match s {
+        "strong" => 0,
+        "loaded" => 1,
+        _ => 2,
+    };
+    out.sort_by(|a, b| (rank(&a.strength), a.name.to_lowercase()).cmp(&(rank(&b.strength), b.name.to_lowercase())));
+    out.truncate(12);
+    out
+}
+
+fn retest_steps(result: &AnalysisResult, persona: &str, mod_name: &str, suspects: &[Suspect]) -> Vec<String> {
+    let mut steps: Vec<String> = Vec::new();
+    if persona == "author" {
+        if !mod_name.is_empty() {
+            steps.push(format!("Re-run the same scenario with '{mod_name}' enabled and info/debug logging on."));
+        }
+        steps.push("If the problem reproduces, collect the info-level log and (for crashes) the dump from the same run.".to_string());
+        if result.crash_dump.is_some() {
+            steps.push("Symbolicate the dump for your plugin (PDB/symbol server + minidump-stackwalk) to map the offset to a function.".to_string());
+        }
+        steps.push("Use re-log-triage diagnose new_log --before old_log after each fix attempt to confirm the finding disappears.".to_string());
+        return steps;
+    }
+    if let Some(top) = suspects.first() {
+        if top.strength == "strong" {
+            steps.push(format!(
+                "Disable {} first by moving it out of the mod folder (do not delete), reproduce once, then run: re-log-triage diagnose new_log --before old_log",
+                top.name
+            ));
+        }
+    }
+    if !suspects.is_empty() && suspects[0].strength != "strong" {
+        steps.push("Disable loaded mods one at a time (most recently added first), reproduce after each change, and compare the new log against the old one with diagnose --before.".to_string());
+    }
+    if result.crash_dump.is_none() && suspects.iter().any(|s| s.strength == "strong") {
+        steps.push("Keep the crash dump and a log from the same run together when reporting the issue.".to_string());
+    } else if result.crash_dump.is_some() && result.windows_events.is_empty() {
+        steps.push("When a crash happens again, export Windows Application events (Event 1026/1000) around the crash time and pass --events-xml.".to_string());
+    }
+    if steps.is_empty() {
+        steps.push("Nothing to disable; if a problem appears later, re-run diagnose with a fresh log.".to_string());
+    }
+    steps
+}
+
+fn single_findings(result: &AnalysisResult, opts: &DiagOptions) -> (Vec<Finding>, Vec<String>) {
     let mut f: Vec<Finding> = Vec::new();
     let mut missing: Vec<String> = Vec::new();
     let mut has_major = false;
@@ -553,15 +898,26 @@ fn single_findings(result: &AnalysisResult) -> (Vec<Finding>, Vec<String>) {
                 if let Some(ts) = &result.meta.last_timestamp {
                     evidence.push(format!("Last log timestamp: {ts}"));
                 }
-                missing.push("Windows Application event log (.NET Runtime 1026 / Application Error 1000) around the end of this session".to_string());
+                let confirmed_by_events = !result.windows_events.is_empty();
+                if confirmed_by_events {
+                    for e in &result.windows_events {
+                        evidence.push(crate::win_events::describe_event(e));
+                    }
+                } else {
+                    missing.push("Windows Application event log (.NET Runtime 1026 / Application Error 1000) around the end of this session".to_string());
+                }
                 missing.push("Crash dump from the failing run, if one was written".to_string());
                 f.push(finding(
                     "tests-pending-abrupt",
                     format!("{pending_t} unresolved pending test(s) with no clean shutdown: possible abrupt termination"),
                     "tests",
-                    "likely",
+                    if confirmed_by_events { "confirmed" } else { "likely" },
                     "high",
-                    "Tests stayed pending and the log has no clean shutdown line. The process was probably terminated abruptly (for example a silent CoreCLR failfast in a finalizer).",
+                    if confirmed_by_events {
+                        "Tests stayed pending and the log has no clean shutdown line; the attached Windows event evidence confirms an abrupt termination (unhandled .NET/CoreCLR exception)."
+                    } else {
+                        "Tests stayed pending and the log has no clean shutdown line. The process was probably terminated abruptly (for example a silent CoreCLR failfast in a finalizer)."
+                    },
                     evidence,
                     vec![
                         "Check the Windows Application event log for .NET Runtime Event 1026 (managed stack) and Application Error 1000 (faulting module) at the end of this session.".to_string(),
@@ -725,17 +1081,173 @@ fn single_findings(result: &AnalysisResult) -> (Vec<Finding>, Vec<String>) {
         }
     }
 
+    // ---- Windows event evidence ----
+    if !result.windows_events.is_empty() {
+        let finalizer = result.windows_events.iter().any(|e| {
+            e.provider == ".NET Runtime"
+                && e.stack.iter().any(|fr| fr.contains("GC.RunFinalizers") || fr.contains("Internal_Finalize") || fr.contains("Finalize"))
+        });
+        let mut evidence: Vec<String> = result
+            .windows_events
+            .iter()
+            .map(crate::win_events::describe_event)
+            .collect();
+        for e in &result.windows_events {
+            for fr in e.stack.iter().take(5) {
+                evidence.push(format!("managed frame: {}", fr.replace('*', "").replace('`', "'")));
+            }
+        }
+        if let Some(d) = &result.crash_dump {
+            if let Some(e) = result.windows_events.iter().find(|e| e.event_id == 1000) {
+                if !e.faulting_module.is_empty()
+                    && e.faulting_module.eq_ignore_ascii_case(&d.faulting_module)
+                    && e.fault_offset == d.faulting_module_offset
+                {
+                    evidence.push(format!(
+                        "Windows Event 1000 matches the crash dump faulting module {} + {}.",
+                        d.faulting_module, d.faulting_module_offset
+                    ));
+                }
+            }
+        }
+        if finalizer {
+            has_major = true;
+            f.push(finding(
+                "managed-finalizer-crash",
+                "Managed finalizer crash confirmed by Windows Event 1026",
+                "crash",
+                "confirmed",
+                "high",
+                "Windows Event 1026 shows an unhandled .NET exception on the GC finalizer thread (GC.RunFinalizers / Internal_Finalize). A managed object's finalizer threw, which usually points at a .NET mod/plugin object lifetime problem.",
+                evidence,
+                vec![
+                    "Check .NET mods/plugins for finalizers or for objects finalized after their native side was released (REFramework.NET ManagedObject lifetime).".to_string(),
+                    "Disable the .NET mod/plugin recently added (or named in the managed frames) and retry.".to_string(),
+                    "Send the dump, log and Windows events to the mod author.".to_string(),
+                ],
+            ));
+        } else if result.windows_events.iter().any(|e| e.provider == ".NET Runtime" || e.event_id == 1000) {
+            has_major = true;
+            f.push(finding(
+                "windows-crash-event",
+                "Windows crash event matched the end of this log",
+                "crash",
+                "confirmed",
+                "high",
+                "Windows Application events (1026/1000) were written for this application around the end of the log.",
+                evidence,
+                vec![
+                    "Inspect the faulting module and managed stack above; disable the owning mod/plugin and retry.".to_string(),
+                    "Attach the events with --events-xml when sharing the report.".to_string(),
+                ],
+            ));
+        }
+    }
+
+    // ---- Knowledge rules: repeated call-path exceptions (mod-side pattern) ----
+    if result.invoke_errors >= 3 && !tests_all_green {
+        let top_methods = ordered_counts(&result.invoke_error_methods);
+        let mut evidence: Vec<String> = Vec::new();
+        for (m, c) in top_methods.iter().take(3) {
+            evidence.push(format!("{c}x {m}"));
+        }
+        if let Some(g) = result.fault_groups.first() {
+            for fr in g.sample_frames.iter().take(3) {
+                evidence.push(format!("frame: {fr}"));
+            }
+        }
+        let owner = top_methods.first().map(|(m, _)| m.clone()).unwrap_or_default();
+        f.push(finding(
+            "repeated-access-violation",
+            format!("Repeated exceptions in the same call path (mod-side pattern): {owner}"),
+            "crash",
+            "likely",
+            "medium",
+            "Repeated access violations in the same call path usually mean an invalid argument passed to an API (for example a wrong, wrong-type or already-released 'this' userdata), not a rendering or font problem. Treat it as a mod-side call-site issue to verify.",
+            evidence,
+            vec![
+                "Check the value passed as self/this at the top call site: it must be a valid, still-alive userdata/object of the expected type.".to_string(),
+                "Log or print argument types before the call and guard nil/released objects.".to_string(),
+                "If it started after a REFramework update, compare the API signature and behaviour between versions.".to_string(),
+            ],
+        ));
+    }
+
+    // ---- Author focus: is the author's own mod loaded? ----
+    if opts.persona == "author" && !opts.mod_name.is_empty() {
+        let needle = opts.mod_name.to_lowercase();
+        let skipped_match = result
+            .environment
+            .plugins
+            .iter()
+            .find(|p| p.status == "skipped" && p.name.to_lowercase().contains(&needle));
+        let loaded_match = result
+            .environment
+            .plugins
+            .iter()
+            .any(|p| p.status == "loaded" && p.name.to_lowercase().contains(&needle));
+        let dump_match = result
+            .crash_dump
+            .as_ref()
+            .map(|d| d.faulting_module.to_lowercase().contains(&needle) || d.plugins.iter().any(|n| n.to_lowercase().contains(&needle)))
+            .unwrap_or(false);
+        let script_match = result.scripts.iter().any(|s| s.path.to_lowercase().contains(&needle));
+        if let Some(p) = skipped_match {
+            let reason = if p.detail.is_empty() { "no reason logged" } else { &p.detail };
+            let mut evidence = vec![format!("skipped {}: {reason}", p.name)];
+            if !p.path.is_empty() {
+                evidence.push(format!("path: {}", p.path));
+            }
+            if !p.required_version.is_empty() {
+                evidence.push(format!("required version: {}", p.required_version));
+            }
+            let mut actions = vec![
+                "Fix the skip reason first: for 'Access is denied' check file permissions, antivirus quarantine and read-only folders.".to_string(),
+                "Verify the plugin filename/folder and that it targets the installed REFramework version.".to_string(),
+            ];
+            if p.required_version.to_lowercase().starts_with("1.1") || p.required_version.to_lowercase().starts_with("1.2") {
+                actions.push("Compare the required REFramework version with the installed tag/commit shown in the log.".to_string());
+            }
+            f.push(finding(
+                "author-mod-not-loaded",
+                format!("Your mod {} was skipped while loading: {reason}", p.name),
+                "plugins",
+                "confirmed",
+                "high",
+                format!("Your plugin {} is present in the log but REFramework skipped it, so your code never ran.", p.name),
+                evidence,
+                actions,
+            ));
+        } else if !loaded_match && !dump_match && !script_match {
+            let loaded: Vec<String> = result.environment.plugins.iter().filter(|p| p.status == "loaded").map(|p| p.name.clone()).collect();
+            f.push(finding(
+                "author-mod-not-observed",
+                format!("Your mod '{}' was not seen in this log or crash dump", opts.mod_name),
+                "plugins",
+                "info",
+                "low",
+                "No plugin, script or crash module matched the mod name you gave.",
+                vec![format!("Loaded plugins: {}", if loaded.is_empty() { "(none)".to_string() } else { loaded.join(", ") })],
+                vec!["Check the plugin file name/folder and that REFramework loads it before debugging further.".to_string()],
+            ));
+        }
+    }
+
     (f, missing)
 }
 
-pub fn diagnose_single(result: &AnalysisResult) -> DiagnosisReport {
-    let (findings, missing) = single_findings(result);
+pub fn diagnose_single(result: &AnalysisResult, opts: &DiagOptions) -> DiagnosisReport {
+    let (mut findings, missing) = single_findings(result, opts);
+    annotate(result, &mut findings, &opts.mod_name);
+    let suspects = build_suspects(result, !result.windows_events.is_empty());
+    let retest = retest_steps(result, &opts.persona, &opts.mod_name, &suspects);
     let mode = if result.meta.total_lines == 0 && result.crash_dump.is_some() { "dump-only" } else { "single" };
-    finalize(mode, &result.meta.source_name, findings, missing)
+    let suspects_out = if opts.persona == "player" { suspects } else { Vec::new() };
+    finalize(mode, &result.meta.source_name, &opts.persona, &opts.mod_name, findings, suspects_out, missing, retest)
 }
 
-pub fn diagnose_compare(cmp: &ComparisonResult) -> DiagnosisReport {
-    let (after_findings, mut missing) = single_findings(&cmp.after);
+pub fn diagnose_compare(cmp: &ComparisonResult, opts: &DiagOptions) -> DiagnosisReport {
+    let (after_findings, mut missing) = single_findings(&cmp.after, opts);
     let mut extra: Vec<Finding> = Vec::new();
     let bad: Vec<&TestCaseDelta> = cmp
         .test_changes
@@ -794,6 +1306,83 @@ pub fn diagnose_compare(cmp: &ComparisonResult) -> DiagnosisReport {
             missing.push("Crash dump from the newer run".to_string());
         }
     }
+    // Environment change between runs (useful for "behaviour changed after a REF update").
+    let be = &cmp.before.environment;
+    let ae = &cmp.after.environment;
+    let ref_changed = (!be.commit.is_empty() && !ae.commit.is_empty() && be.commit != ae.commit)
+        || (!be.tag.is_empty() && !ae.tag.is_empty() && be.tag != ae.tag)
+        || (!be.tdb_version.is_empty() && !ae.tdb_version.is_empty() && be.tdb_version != ae.tdb_version);
+    if ref_changed {
+        let mut evidence = Vec::new();
+        if be.commit != ae.commit {
+            evidence.push(format!("REFramework commit: {} -> {}", if be.commit.is_empty() { "(none)" } else { &be.commit }, if ae.commit.is_empty() { "(none)" } else { &ae.commit }));
+        }
+        if be.tag != ae.tag {
+            evidence.push(format!("REFramework tag: {} -> {}", if be.tag.is_empty() { "(none)" } else { &be.tag }, if ae.tag.is_empty() { "(none)" } else { &ae.tag }));
+        }
+        if be.tdb_version != ae.tdb_version {
+            evidence.push(format!("TDB version: {} -> {}", if be.tdb_version.is_empty() { "(none)" } else { &be.tdb_version }, if ae.tdb_version.is_empty() { "(none)" } else { &ae.tdb_version }));
+        }
+        let breaking = !bad.is_empty() || !cmp.new_groups.is_empty() || !cmp.after.global_exceptions.is_empty();
+        extra.push(finding(
+            "reframework-version-change",
+            "REFramework environment changed between the two runs",
+            "environment",
+            if breaking { "likely" } else { "info" },
+            if breaking { "medium" } else { "low" },
+            if breaking {
+                "The REFramework build/TDB changed and the newer run has regressions or new faults; an API or behaviour change in the update is a likely cause."
+            } else {
+                "The REFramework build/TDB changed between the two runs; keep this in mind when comparing behaviour."
+            },
+            evidence,
+            vec![
+                "Check the REFramework changelog / commit diff for the affected APIs and behaviours.".to_string(),
+                "If a specific call or test regressed, compare its usage and arguments between the two builds.".to_string(),
+            ],
+        ));
+    }
+    // A/B retest closure: a fault group disappeared after disabling a plugin.
+    let disappeared: Vec<&GroupDelta> = cmp.groups.iter().filter(|g| g.before > 0 && g.after == 0).collect();
+    let loaded_set = |r: &AnalysisResult| -> Vec<String> {
+        let mut v: Vec<String> = r.environment.plugins.iter().filter(|p| p.status == "loaded").map(|p| p.name.clone()).collect();
+        if let Some(d) = &r.crash_dump {
+            for n in &d.plugins {
+                if !v.iter().any(|x| x.eq_ignore_ascii_case(n)) {
+                    v.push(n.clone());
+                }
+            }
+        }
+        v
+    };
+    let before_loaded = loaded_set(&cmp.before);
+    let after_loaded = loaded_set(&cmp.after);
+    let disabled: Vec<String> = before_loaded
+        .iter()
+        .filter(|n| !after_loaded.iter().any(|x| x.eq_ignore_ascii_case(n)))
+        .cloned()
+        .collect();
+    if !disappeared.is_empty() && cmp.new_groups.is_empty() && !disabled.is_empty() && bad.is_empty() {
+        let mut evidence: Vec<String> = disappeared
+            .iter()
+            .take(4)
+            .map(|g| format!("Disappeared group: {} {} at RIP {} ({} -> 0 dumps)", g.method, kind_label(&g.kind), format_hex(&g.rip), g.before))
+            .collect();
+        evidence.push(format!("Plugins loaded before but not in the newer log: {}", disabled.join(", ")));
+        extra.push(finding(
+            "resolution-confirmed",
+            format!("Fault disappeared after disabling {} (A/B retest)", disabled.join(", ")),
+            "resolution",
+            "confirmed",
+            "high",
+            "The fault group present in the older log is gone in the newer log, and the listed plugin(s) were no longer loaded. This is retest evidence linking the fault to those plugin(s).",
+            evidence,
+            vec![
+                "Keep the disabled plugin(s) out (or update them) and report the issue to the plugin author.".to_string(),
+                "Re-enable them one at a time to double-check the attribution.".to_string(),
+            ],
+        ));
+    }
     let improved: Vec<&TestCaseDelta> = cmp
         .test_changes
         .iter()
@@ -817,8 +1406,19 @@ pub fn diagnose_compare(cmp: &ComparisonResult) -> DiagnosisReport {
     }
     let mut findings = extra;
     findings.extend(after_findings);
+    annotate(&cmp.after, &mut findings, &opts.mod_name);
+    for f in findings.iter_mut() {
+        if f.id == "reframework-version-change" {
+            f.attribution = Attribution { side: "environment".to_string(), owner: "REFramework upgrade".to_string(), proof: if f.confidence == "likely" { "suspect".to_string() } else { "info".to_string() } };
+        } else if f.id == "resolution-confirmed" {
+            f.attribution = Attribution { side: "mod".to_string(), owner: disabled.join(", "), proof: "fact".to_string() };
+        }
+    }
+    let suspects = build_suspects(&cmp.after, !cmp.after.windows_events.is_empty());
+    let retest = retest_steps(&cmp.after, &opts.persona, &opts.mod_name, &suspects);
     let label = format!("{} -> {}", cmp.before.meta.source_name, cmp.after.meta.source_name);
-    finalize("compare", &label, findings, missing)
+    let suspects_out = if opts.persona == "player" { suspects } else { Vec::new() };
+    finalize("compare", &label, &opts.persona, &opts.mod_name, findings, suspects_out, missing, retest)
 }
 
 // ---------------- Rendering ----------------
@@ -828,6 +1428,7 @@ pub fn render_diagnosis_text(report: &DiagnosisReport) -> String {
     lines.push("re-log-triage diagnosis".to_string());
     lines.push(String::new());
     lines.push(format!("Mode: {}", report.mode));
+    lines.push(format!("Persona: {}", report.persona));
     lines.push(format!("Scope: {}", report.source));
     lines.push(format!("Verdict: {}", report.verdict));
     lines.push(format!("Confidence: {}", report.confidence));
@@ -836,7 +1437,18 @@ pub fn render_diagnosis_text(report: &DiagnosisReport) -> String {
         lines.push(String::new());
         lines.push(format!("Findings ({}) in priority order:", report.findings.len()));
         for (i, f) in report.findings.iter().enumerate() {
-            lines.push(format!("  {}. [{}/{}] {}: {}", i + 1, f.confidence, f.severity, f.category, f.title));
+            let attr = &f.attribution;
+            let mut tag = format!("{}/{}", f.confidence, f.severity);
+            if !attr.proof.is_empty() {
+                tag.push_str(&format!(", proof: {}", attr.proof));
+            }
+            if !attr.side.is_empty() && attr.side != "unknown" {
+                tag.push_str(&format!(", side: {}", attr.side));
+            }
+            if !attr.owner.is_empty() {
+                tag.push_str(&format!(", owner: {}", attr.owner));
+            }
+            lines.push(format!("  {}. [{tag}] {}: {}", i + 1, f.category, f.title));
             lines.push(format!("     {}", f.summary));
             if !f.evidence.is_empty() {
                 lines.push("     Evidence:".to_string());
@@ -850,6 +1462,13 @@ pub fn render_diagnosis_text(report: &DiagnosisReport) -> String {
                     lines.push(format!("       - {a}"));
                 }
             }
+        }
+    }
+    if !report.suspects.is_empty() {
+        lines.push(String::new());
+        lines.push("Suspects (disable one at a time by moving it out; do not delete files yet):".to_string());
+        for (i, s) in report.suspects.iter().enumerate() {
+            lines.push(format!("  {}. [{}] {} {}: {}", i + 1, s.strength, s.kind, s.name, s.reason));
         }
     }
     if !report.missing_evidence.is_empty() {
@@ -866,7 +1485,14 @@ pub fn render_diagnosis_text(report: &DiagnosisReport) -> String {
             lines.push(format!("  {}. {step}", i + 1));
         }
     }
-    format!("{}\n", lines.join("\n").replace('`', "'"))
+    if !report.retest.is_empty() {
+        lines.push(String::new());
+        lines.push("Retest checklist:".to_string());
+        for (i, step) in report.retest.iter().enumerate() {
+            lines.push(format!("  {}. {step}", i + 1));
+        }
+    }
+    format!("{}\n", lines.join("\n").replace('`', "'").replace('*', ""))
 }
 
 fn esc(text: &str) -> String {
@@ -893,11 +1519,22 @@ pub fn render_diagnosis_html(report: &DiagnosisReport) -> String {
             "info" => "info",
             _ => "unknown",
         };
+        let mut attr_bits: Vec<String> = Vec::new();
+        if !f.attribution.side.is_empty() && f.attribution.side != "unknown" {
+            attr_bits.push(format!("side: {}", f.attribution.side));
+        }
+        if !f.attribution.owner.is_empty() {
+            attr_bits.push(format!("owner: {}", f.attribution.owner));
+        }
+        if !f.attribution.proof.is_empty() {
+            attr_bits.push(format!("proof: {}", f.attribution.proof));
+        }
         cards.push_str(&format!(
-            "<article class=\"card\"><div class=\"row\"><span class=\"badge {conf}\">{}</span><span class=\"sev\">severity: {}</span><span class=\"cat\">{}</span></div><h3>{}</h3><p>{}</p>",
+            "<article class=\"card\"><div class=\"row\"><span class=\"badge {conf}\">{}</span><span class=\"sev\">severity: {}</span><span class=\"cat\">{}</span><span class=\"cat\">{}</span></div><h3>{}</h3><p>{}</p>",
             esc(&f.confidence),
             esc(&f.severity),
             esc(&f.category),
+            esc(&attr_bits.join(" · ")),
             esc(&f.title),
             esc(&f.summary)
         ));
@@ -922,6 +1559,28 @@ pub fn render_diagnosis_html(report: &DiagnosisReport) -> String {
             "<article class=\"card\"><h3>No problem detected</h3><p>{}</p></article>",
             esc(&report.findings.first().map(|f| f.summary.clone()).unwrap_or_default())
         ));
+    }
+    let mut suspects_html = String::new();
+    if !report.suspects.is_empty() {
+        suspects_html.push_str("<section class=\"panel\"><h2>Suspects (disable one at a time by moving it out; do not delete files yet)</h2><ul>");
+        for s in &report.suspects {
+            suspects_html.push_str(&format!(
+                "<li><b>[{}]</b> {} <code>{}</code> — {}</li>",
+                esc(&s.strength),
+                esc(&s.kind),
+                esc(&s.name),
+                esc(&s.reason)
+            ));
+        }
+        suspects_html.push_str("</ul></section>");
+    }
+    let mut retest_html = String::new();
+    if !report.retest.is_empty() {
+        retest_html.push_str("<section class=\"panel\"><h2>Retest checklist</h2><ol>");
+        for s in &report.retest {
+            retest_html.push_str(&format!("<li>{}</li>", esc(s)));
+        }
+        retest_html.push_str("</ol></section>");
     }
     let mut missing = String::new();
     if !report.missing_evidence.is_empty() {
@@ -956,16 +1615,19 @@ main{{max-width:920px;margin:0 auto;padding:24px}}\
 .row{{display:flex;gap:10px;align-items:center;flex-wrap:wrap}}.sev,.cat{{font-size:12px;color:#5b6675}}\
 .panel{{background:#fff;border:1px solid #d9dee7;border-radius:10px;padding:14px 18px;margin:12px 0}}.panel h2{{font-size:16px;margin:0 0 6px}}\
 footer{{color:#6b7787;font-size:12px;text-align:center;margin:18px 0}}</style></head><body><main>\
-<div class=\"verdict\"><span class=\"badge {badge_class}\">{badge_text}</span><h1>{}</h1><p>Mode: {} &middot; Scope: {}</p><p>Confidence: {}</p></div>\
-{}{}{}\
+<div class=\"verdict\"><span class=\"badge {badge_class}\">{badge_text}</span><h1>{}</h1><p>Mode: {} &middot; Persona: {} &middot; Scope: {}</p><p>Confidence: {}</p></div>\
+{}{}{}{}{}\
 <footer>re-log-triage-rs diagnosis &middot; offline, evidence-based, no data leaves this machine</footer>\
 </main></body></html>\n",
         esc(&report.verdict),
         esc(&report.mode),
+        esc(&report.persona),
         esc(&report.source),
         esc(&report.confidence),
         cards,
+        suspects_html,
         missing,
-        steps
+        steps,
+        retest_html
     )
 }

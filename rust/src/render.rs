@@ -530,6 +530,21 @@ pub fn render_analysis_summary(result: &AnalysisResult) -> String {
     if let Some(dump) = &result.crash_dump {
         lines.extend(summary_crash_dump(dump));
     }
+    if !result.windows_events.is_empty() {
+        lines.push(String::new());
+        lines.push(format!("Windows events: {} matched", result.windows_events.len()));
+        for event in &result.windows_events {
+            lines.push(format!("  {}", crate::win_events::describe_event(event).replace('`', "'")));
+            if !event.stack.is_empty() {
+                for frame in event.stack.iter().take(8) {
+                    lines.push(format!("    at {}", frame.replace('*', "").replace('`', "'")));
+                }
+                if event.stack.len() > 8 {
+                    lines.push(format!("    ... {} more frame(s) in the full report", event.stack.len() - 8));
+                }
+            }
+        }
+    }
     if !result.event_groups.is_empty() {
         lines.extend(summary_event_groups(result));
     }
