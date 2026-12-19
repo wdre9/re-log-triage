@@ -1,0 +1,159 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>REFramework log triage — env_and_signals.log</title>
+<style>
+:root{--bg:#f6f7f9;--card:#fff;--ink:#17202a;--muted:#5b6775;--line:#dfe4ea;--accent:#1f6feb;--accent-soft:#e8f0ff;--red:#b42318;--red-soft:#fef0ee;--amber:#8a5a00;--amber-soft:#fff6df;--green:#176b3a;--green-soft:#eaf7ef;--code:#f2f4f7;--radius:12px}
+@media (prefers-color-scheme:dark){:root{--bg:#0f1419;--card:#161d26;--ink:#e7ecf2;--muted:#9aa7b6;--line:#2a3441;--accent:#6aa5ff;--accent-soft:#18263b;--red:#ff8f84;--red-soft:#361c1a;--amber:#f2c56b;--amber-soft:#33280f;--green:#7ddba3;--green-soft:#15301f;--code:#0c1117}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.55 "Segoe UI",system-ui,-apple-system,"Helvetica Neue",Arial,"Microsoft YaHei",sans-serif}
+.wrap{max-width:1120px;margin:0 auto;padding:28px 18px 48px}
+header.top{display:flex;flex-direction:column;gap:8px;margin-bottom:22px}
+.eyebrow{font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:var(--accent);font-weight:700}
+h1{font-size:28px;line-height:1.2;margin:0}
+h2{font-size:19px;margin:28px 0 10px}
+h3{font-size:16px;margin:18px 0 8px}
+.sub{color:var(--muted);word-break:break-word}
+code{font:12.5px/1.45 Consolas,"Cascadia Mono",ui-monospace,SFMono-Regular,Menlo,monospace;background:var(--code);padding:1px 5px;border-radius:5px;word-break:break-word}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin:14px 0 6px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:12px 14px}
+.card .num{font-size:24px;font-weight:700;line-height:1.15;font-variant-numeric:tabular-nums}
+.card .lbl{font-size:12px;color:var(--muted);margin-top:3px}
+.panel{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:14px 16px;margin:10px 0}
+.signals{border-left:4px solid var(--amber);background:var(--amber-soft)}
+.signals ul{margin:6px 0 0;padding-left:20px}
+.meta{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:6px 18px;margin:0}
+.meta div{color:var(--muted);word-break:break-word}
+.meta b{color:var(--ink);font-weight:600}
+table{width:100%;border-collapse:collapse;font-size:13.5px}
+th,td{text-align:left;padding:8px 9px;border-bottom:1px solid var(--line);vertical-align:top}
+th{font-size:12px;color:var(--muted);text-transform:uppercase;letter-spacing:.04em;font-weight:700}
+td.num,th.num{text-align:right;font-variant-numeric:tabular-nums}
+tr:last-child td{border-bottom:0}
+.table-wrap{overflow-x:auto;border:1px solid var(--line);border-radius:var(--radius);background:var(--card)}
+.badge{display:inline-block;font-size:11.5px;font-weight:700;padding:2px 7px;border-radius:999px;white-space:nowrap}
+.k-invoke{background:var(--amber-soft);color:var(--amber)}
+.k-global_crash{background:var(--red-soft);color:var(--red)}
+.k-other{background:var(--accent-soft);color:var(--accent)}
+.bar{height:5px;background:var(--line);border-radius:99px;margin-top:5px;overflow:hidden}
+.bar span{display:block;height:100%;background:var(--accent);border-radius:99px}
+.toolbar{display:flex;gap:10px;align-items:center;margin:8px 0 10px;flex-wrap:wrap}
+.toolbar input{flex:1;min-width:220px;padding:8px 11px;border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--ink);font:inherit}
+.toolbar .hint{font-size:12.5px;color:var(--muted)}
+details{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:9px 12px;margin:8px 0}
+details summary{cursor:pointer;font-weight:600;word-break:break-word}
+details[open] summary{margin-bottom:8px}
+pre{background:var(--code);padding:10px 12px;border-radius:8px;overflow-x:auto;font:12px/1.5 Consolas,"Cascadia Mono",ui-monospace,monospace;white-space:pre;}
+.regs{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0 10px}
+.regs code{font-size:12px}
+.small{font-size:12.5px;color:var(--muted)}
+.delta-pos{color:var(--red);font-weight:700}
+.delta-neg{color:var(--green);font-weight:700}
+.delta-zero{color:var(--muted)}
+.two{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:12px}
+footer{margin-top:32px;color:var(--muted);font-size:12px;border-top:1px solid var(--line);padding-top:12px}
+@media(max-width:640px){h1{font-size:23px}.wrap{padding:18px 12px 36px}.card .num{font-size:21px}}
+</style>
+</head>
+<body>
+<div class="wrap">
+<header class="top">
+<div class="eyebrow">re-log-triage {{VERSION}} · REFramework log report</div>
+<h1>REFramework Log Triage</h1>
+<div class="sub"><code>env_and_signals.log</code> · SHA-256 <code>c93234946dfbeec2…</code> · 3,834 bytes</div>
+</header>
+<div class="cards"><div class="card"><div class="num">1</div><div class="lbl">Call stack dumps</div></div><div class="card"><div class="num">0</div><div class="lbl">Invoke dump blocks</div></div><div class="card"><div class="num">1</div><div class="lbl">Global crash blocks</div></div><div class="card"><div class="num">0</div><div class="lbl">Invoke errors</div></div><div class="card"><div class="num">0</div><div class="lbl">Suppressed repeats</div></div><div class="card"><div class="num">0</div><div class="lbl">Managed exceptions</div></div><div class="card"><div class="num">1</div><div class="lbl">Unique fault groups</div></div><div class="card"><div class="num">10.1s</div><div class="lbl">Session length</div></div><div class="card"><div class="num">1</div><div class="lbl">Tests passed</div></div><div class="card"><div class="num">0</div><div class="lbl">Tests failed / pending</div></div></div>
+<div class="panel"><div class="meta"><div><b>Lines</b> · 42 total, 41 non-empty, 1 blank</div><div><b>Session</b> · 2026-12-18 10:00:00.000 → 2026-12-18 10:00:10.100</div><div><b>Log levels</b> · error=16, info=22, warning=1</div><div><b>Info lines</b> · 22 (last: 2026-12-18 10:00:05.100)</div><div><b>SHA-256</b> · <code>c93234946dfbeec287e6caf32e75ecb0b0c6ac6692475f682ff6ff0de56efa0b</code></div></div></div>
+<h2>Environment</h2>
+<div class="panel"><div class="meta"><div><b>REFramework</b> · commit abcdef1234567890abcdef1234567890abcdef12, tag v1.2.3, branch master, built 18.12.2026 09:30, 4 commits past tag</div><div><b>Game</b> · <code>re4</code>, module base <code>7ff7667b0000</code>, size <code>e405000</code></div><div><b>Game path</b> · <code>C:\Users\&lt;USER&gt;\Games\TestGame</code></div><div><b>TDB version</b> · <code>71</code></div><div><b>OS</b> · Windows <code>10.0.22631</code></div><div><b>Plugins</b> · 1 loaded, 1 skipped</div><div><b>Scripts</b> · 1 path(s) seen (see Scripts observed)</div></div></div>
+<div class="table-wrap"><table><thead><tr><th>Plugin</th><th>Status</th><th>Required version</th><th>Detail</th></tr></thead><tbody>
+<tr><td><code>good.dll</code></td><td>loaded</td><td><code>1.4.0</code></td><td>—</td></tr>
+<tr><td><code>bad.dll</code></td><td>skipped</td><td>—</td><td><code>Access is denied.</code></td></tr>
+</tbody></table></div>
+<div class="panel signals"><b>Signals</b><ul>
+<li>This log also contains rftest suite results; Call stack dumps in a test run may be triggered on purpose by one of the tests.</li>
+<li>The crash dump exception is inside REFramework plugin my_mod.dll (+0x1234).</li>
+</ul></div>
+<h2>Crash dump</h2>
+<div class="panel"><div class="meta"><div><b>File</b> · <code>sample_crash.dmp</code> (1,468 bytes)</div><div><b>SHA-256</b> · <code>81e2c9145bf4d3b95aaeeb48b180340dd44248b413174aed799ccd4198712441</code></div><div><b>Dump</b> · x64, Windows 10.0.22631, 6 module(s)</div><div><b>Exception</b> · <code>0xc0000005</code> — access violation (read, null pointer) at <code>0x7ff100001234</code> (thread 4321); data address <code>0x0</code></div><div><b>Exception parameters</b> · #1 <code>0x0</code>, #2 <code>0x0</code></div><div><b>Faulting module</b> · <code>my_mod.dll</code> + <code>0x1234</code> — REFramework plugin</div><div><b>Faulting path</b> · <code>C:\Games\TestGame\reframework\plugins\my_mod.dll</code></div><div><b>Log cross-check</b> · The dump exception (c0000005 at 0x7ff100001234) matches the last &#x27;Exception occurred&#x27; block in the log (same module my_mod.dll, module base matches).</div><div><b>Plugins loaded at crash</b> · <code>my_mod.dll</code></div></div></div>
+<p class="small">Non-system modules loaded at crash (5):</p><div class="table-wrap"><table><thead><tr><th>Module</th><th>Category</th><th>Base</th><th class="num">Size</th><th>Path</th></tr></thead><tbody>
+<tr><td><code>game.exe</code></td><td>game executable</td><td><code>0x140000000</code></td><td class="num">16,777,216</td><td><code>C:\Games\TestGame\game.exe</code></td></tr>
+<tr><td><code>dinput8.dll</code></td><td>REFramework core (dinput8.dll)</td><td><code>0x7ff000000000</code></td><td class="num">23,068,672</td><td><code>C:\Games\TestGame\dinput8.dll</code></td></tr>
+<tr><td><code>my_mod.dll</code></td><td>REFramework plugin</td><td><code>0x7ff100000000</code></td><td class="num">65,536</td><td><code>C:\Games\TestGame\reframework\plugins\my_mod.dll</code></td></tr>
+<tr><td><code>dxgi.dll</code></td><td>DLL in the game folder</td><td><code>0x7ff300000000</code></td><td class="num">5,242,880</td><td><code>C:\Games\TestGame\dxgi.dll</code></td></tr>
+<tr><td><code>gameoverlayrenderer64.dll</code></td><td>third-party / outside the game folder</td><td><code>0x7ff200000000</code></td><td class="num">1,572,864</td><td><code>C:\Program Files (x86)\Steam\gameoverlayrenderer64.dll</code></td></tr>
+</tbody></table></div>
+<h2>Test suites</h2>
+<div class="panel"><b>1 suite(s)</b> · 1 passed · 0 failed · 0 skipped · 0 pending unresolved</div>
+<div class="table-wrap"><table><thead><tr><th>Suite</th><th class="num">Passed</th><th class="num">Failed</th><th class="num">Skipped</th><th class="num">Pending</th><th class="num">Pending resolved</th><th>Last DONE</th><th>Matches DONE</th></tr></thead><tbody>
+<tr><td><code>api</code></td><td class="num">1</td><td class="num">0</td><td class="num">0</td><td class="num">0</td><td class="num">0</td><td>pass=1 fail=0 skip=0 (1 snapshot(s))</td><td>yes</td></tr>
+</tbody></table></div>
+<p class="small">Test states are the last outcome logged per test name (pending entries overwritten by a later PASS are counted as pending resolved, not as failures).</p>
+<h2>Error and warning digest</h2>
+<div class="panel">3 actionable group(s) (5 line(s)) · 3 known-noise group(s) (4 line(s))<div class="small">Errors and warnings outside register dumps, invoke errors, managed exceptions and test results, grouped by component and message pattern (addresses are replaced with 0xADDR and numbers with N).</div></div>
+<div class="table-wrap"><table><thead><tr><th class="num">Lines</th><th>Level</th><th>Component</th><th>Example</th><th>Last seen</th></tr></thead><tbody>
+<tr><td class="num">2</td><td>error</td><td><code>JSON</code></td><td><code>[JSON] Failed to load file EnemyResistanceOverhaul\ch230004.json: parse error at line 1, column 1</code></td><td>2026-12-18 10:00:04.300</td></tr>
+<tr><td class="num">2</td><td>error</td><td><code>Scan.cpp</code></td><td><code>[Scan.cpp:3101] Failed to find function start for 0x7ff657655c19, cannot resolve instruction</code></td><td>2026-12-18 10:00:04.100</td></tr>
+<tr><td class="num">1</td><td>warning</td><td><code>MyMod</code></td><td><code>[MyMod] optional config missing</code></td><td>2026-12-18 10:00:04.400</td></tr>
+</tbody></table></div>
+<div class="panel"><b>Known noise (3 group(s), 4 line(s))</b><ul>
+<li><code>IntegrityCheckBypass</code>: <code>Could not find sussy_result_N!</code> × 2 (error)</li>
+<li><code>IntegrityCheckBypass</code>: <code>Could not find stack destroyer!</code> × 1 (error)</li>
+<li><code>IntegrityCheckBypass</code>: <code>Could not find sussy_constant usage!</code> × 1 (error)</li>
+</ul></div>
+<h2>Sidecar metrics</h2>
+<h3><code>sample_metrics.json</code></h3>
+<div class="table-wrap"><table><thead><tr><th>Key</th><th>Value</th></tr></thead><tbody>
+<tr><td><code>probe</code></td><td>repeat-av</td></tr>
+<tr><td><code>calls</code></td><td>21</td></tr>
+<tr><td><code>errors</code></td><td>21</td></tr>
+<tr><td><code>ok</code></td><td>0</td></tr>
+<tr><td><code>done</code></td><td>true</td></tr>
+<tr><td><code>first_error</code></td><td>lua: error: Invoke threw an exception</td></tr>
+<tr><td><code>probe_ms</code></td><td>8</td></tr>
+<tr><td><code>loop_ms</code></td><td>11</td></tr>
+<tr><td><code>nested.mib</code></td><td>16</td></tr>
+<tr><td><code>nested.phase</code></td><td>after</td></tr>
+<tr><td><code>frames[0]</code></td><td>1</td></tr>
+<tr><td><code>frames[1]</code></td><td>2</td></tr>
+<tr><td><code>frames[2]</code></td><td>3</td></tr>
+<tr><td><code>path</code></td><td>C:\Users\&lt;USER&gt;\re2_framework_log.txt</td></tr>
+</tbody></table></div>
+<p class="small">Note: 12 large/unflattenable item(s) skipped.</p>
+<h2>Fault groups</h2>
+<div class="toolbar"><input id="group-filter" type="search" placeholder="Filter by method, RIP or kind…" aria-label="Filter fault groups"><span class="hint" id="group-count">1 / 1 shown</span></div><div class="table-wrap"><table id="group-table"><thead><tr><th class="num">Dumps</th><th class="num">Share</th><th>Kind</th><th>Faulting RIP</th><th>Method (TDB or top frame)</th><th class="num">Avg lines</th><th>First seen</th><th>Last seen</th></tr></thead><tbody><tr data-search="global_crash 7ff100001234 0x7ff100001234 foo.bar global unhandled exception"><td class="num"><b>1</b><div class="bar"><span style="width:100.0%"></span></div></td><td class="num">100.0%</td><td><span class="badge k-global_crash">global unhandled exception</span></td><td><code>0x7ff100001234</code></td><td><code>Foo.bar</code></td><td class="num">4</td><td>2026-12-18 10:00:10.000</td><td>2026-12-18 10:00:10.000</td></tr></tbody></table></div><p class="small">Block size definition: physical lines from the Call stack: line up to, but not including, the terminating Exception thrown in REMethodDefinition::invoke line or the Attempting to write dump line. Interleaved info/scan lines and blank lines are included. For other blocks, counting stops at the next Call stack: line or end of file.</p>
+<h2>Global unhandled exceptions</h2>
+<div class="table-wrap"><table><thead><tr><th>Timestamp</th><th>Exception code</th><th>RIP</th><th>Method (TDB or top frame)</th></tr></thead><tbody>
+<tr><td>2026-12-18 10:00:10.000</td><td><code>0xc0000005</code></td><td><code>0x7ff100001234</code></td><td><code>Foo.bar</code></td></tr>
+</tbody></table></div>
+<h2>Scripts observed</h2>
+<div class="table-wrap"><table><thead><tr><th class="num">Loads</th><th>First seen</th><th>Last seen</th><th>Path</th></tr></thead><tbody>
+<tr><td class="num">1</td><td>2026-12-18 10:00:03.000</td><td>2026-12-18 10:00:03.000</td><td><code>C:\Users\&lt;USER&gt;\Games\TestGame\reframework\autorun\probe.lua</code></td></tr>
+</tbody></table></div>
+<h2>Fault details</h2>
+<details><summary>1. <code>Foo.bar</code> — 1 dump(s), global unhandled exception, RIP <code>0x7ff100001234</code></summary><div class="small">First seen 2026-12-18 10:00:10.000 · last seen 2026-12-18 10:00:10.000 · average block 4 lines (4–4)</div><div class="regs"><code>RIP=0x7ff100001234</code><code>RSP=2efc3fdd08</code></div><pre>my_mod!boom (C:\Users\&lt;USER&gt;\Games\TestGame\reframework\plugins\my_mod.dll + 0x1234)</pre></details>
+<footer>Generated offline by re-log-triage {{VERSION}} at {{STAMP}}. Numbers are computed directly from the log file; no symbols, game process or network service were used. Paths are sanitised unless --no-sanitize was passed.</footer>
+</div>
+<script>
+(function(){
+  var input=document.getElementById('group-filter');
+  if(input){
+    input.addEventListener('input',function(){
+      var q=input.value.trim().toLowerCase();
+      var rows=document.querySelectorAll('#group-table tbody tr');
+      var shown=0;
+      rows.forEach(function(r){
+        var ok=!q||(r.getAttribute('data-search')||'').indexOf(q)!==-1;
+        r.style.display=ok?'':'none';
+        if(ok)shown++;
+      });
+      var c=document.getElementById('group-count');
+      if(c)c.textContent=shown+' / '+rows.length+' shown';
+    });
+  }
+})();
+</script>
+</body>
+</html>

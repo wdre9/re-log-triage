@@ -1,0 +1,96 @@
+{
+  "meta": {
+    "source_path": "C:\\Users\\<USER>\\.qwenworkcn\\workspace\\2026-12-17\\mwnqf9mv1xczmjuo\\work\\auto\\repo\\tests\\fixtures\\global_no_tdb.log",
+    "source_name": "global_no_tdb.log",
+    "sha256": "fd298bf786b3689a05b17e8bed4f374a81c7c65c7af50b7265d9980558485de8",
+    "size_bytes": 932,
+    "total_lines": 16,
+    "non_empty_lines": 14,
+    "reframework_lines": 10,
+    "first_timestamp": "2026-02-01 12:00:00.000",
+    "last_timestamp": "2026-02-01 12:00:06.000",
+    "duration_seconds": 6.0,
+    "level_counts": {
+      "debug": 1,
+      "error": 8,
+      "info": 1
+    },
+    "first_info_timestamp": "2026-02-01 12:00:00.000",
+    "last_info_timestamp": "2026-02-01 12:00:00.000",
+    "info_line_count": 1
+  },
+  "call_stack_total": 1,
+  "kind_counts": {
+    "global_crash": 1
+  },
+  "fault_groups": [
+    {
+      "kind": "global_crash",
+      "rip": "7ff001234567",
+      "method": "SomeTopFrame [nearest export, no TDB]",
+      "count": 1,
+      "first_seen": "2026-02-01 12:00:05.000",
+      "last_seen": "2026-02-01 12:00:05.000",
+      "sample_frames": [
+        "SomeTopFrame [nearest export, no TDB] (C:\\Users\\<USER>\\Games\\RE4\\DD2.exe + 0x5f45)",
+        "Unknown symbol [nearest export, no TDB] (C:\\Users\\<USER>\\Games\\RE4\\DD2.exe + 0x9999)"
+      ],
+      "registers": {
+        "RCX": "1",
+        "RIP": "7ff001234567",
+        "RIP (exception record)": "7ff001234567"
+      },
+      "avg_block_lines": 9.0,
+      "min_block_lines": 9,
+      "max_block_lines": 9
+    }
+  ],
+  "invoke_errors": 0,
+  "invoke_error_methods": {},
+  "managed_exceptions": 0,
+  "managed_exception_types": {},
+  "suppressed_total": 0,
+  "suppressed_repeats": [],
+  "vmcontext_caught": 0,
+  "global_exceptions": [
+    {
+      "timestamp": "2026-02-01 12:00:05.000",
+      "code": "c0000005",
+      "rip": "7ff001234567",
+      "method": "SomeTopFrame [nearest export, no TDB]",
+      "module_base": "7ff00000",
+      "module_path": "C:\\Users\\<USER>\\Games\\RE4\\DD2.exe"
+    }
+  ],
+  "scripts": [
+    {
+      "path": "C:\\Users\\<USER>\\Games\\RE4\\reframework\\autorun\\test.lua",
+      "first_seen": "2026-02-01 12:00:00.000",
+      "last_seen": "2026-02-01 12:00:00.000",
+      "loads": 1
+    }
+  ],
+  "test_suites": [],
+  "environment": {
+    "commit": "",
+    "tag": "",
+    "branch": "",
+    "build_date": "",
+    "build_time": "",
+    "commits_past_tag": "",
+    "game": "",
+    "game_module_base": "",
+    "game_module_size": "",
+    "game_path": "",
+    "tdb_version": "",
+    "os_version": "",
+    "plugins": []
+  },
+  "event_groups": [],
+  "sidecar": [],
+  "crash_dump": null,
+  "windows_events": [],
+  "warnings": [],
+  "avg_invoke_block_lines": null,
+  "median_invoke_block_lines": null
+}

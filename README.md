@@ -4,13 +4,23 @@ Offline triage reports for REFramework logs. Point it at `re2_framework_log.txt`
 
 REFramework asks users to upload the whole log, but a single log can contain hundreds of repeated `Call stack:` dumps. `re-log-triage` separates the noise from the signal without running the game or sending anything over the network.
 
-Status: **v0.15.0 — Rust rewrite stage 8: true one-click (auto-discovery of Steam game folders), who-to-contact routing + copy-ready ask card, infrastructure-aware suspects, and backup-first undoable actions with A/B retest** (the Python package remains the reference implementation at 0.8.1 and is validated against real REFramework logs from RE4, Dragons Dogma 2, the in-game `rftest` suites, real `reframework_crash.dmp` files, real Windows Application events from a CoreCLR finalizer crash, a 5-run RE4 experiment for REFramework PR #1923 and real issue bundles).
+Status: **v0.16.0 — Rust rewrite stage 9: full Markdown/HTML renderers, `--stackwalk`, evaluation harness + golden snapshots in-repo, automated Windows/Linux release pipeline, version alignment, discover/actions fixes** (the Python package remains the reference implementation at 0.8.1 and is validated against real REFramework logs from RE4, Dragons Dogma 2, the in-game `rftest` suites, real `reframework_crash.dmp` files, real Windows Application events from a CoreCLR finalizer crash, a 5-run RE4 experiment for REFramework PR #1923 and real issue bundles).
 
 ## Rust rewrite (`rust/`)
 
 The tool is being rewritten in Rust in `rust/` (`re-log-triage-rs`, binary `re-log-triage`), stage by stage, with the Python version kept as the test oracle. The Rust binary is self-contained: **download one executable and run it, no Python needed** (Windows x64 release asset `re-log-triage-windows-x64.exe` is attached to the GitHub Release; it is built with static CRT and imports only Windows system DLLs).
 
-**Stage 8 (this release, crate 0.8.0): true one-click + actionable, verified next steps.**
+**Stage 9 (this release, crate 0.16.0): feature completion + engineering cleanup.**
+- **Version alignment**: tag `v0.16.0` = Rust crate `0.16.0`; `re-log-triage --version` prints `re-log-triage 0.16.0`; history mapping is in [`CHANGELOG.md`](CHANGELOG.md).
+- **`discover` fix**: `--scan-dir` / `RE_LOG_TRIAGE_SCAN_DIRS` scans two levels deep (bench layouts like `rftest-bench\runs\1923-1page-master` are now found) and prunes `re_log_triage_backup` at every level so action snapshots never leak into live evidence.
+- **`actions` fix**: `action disable-plugin` prints clean backup paths (no `backup/` prefix on an absolute path), stores the moved DLL directly under `<backup>\<id>\plugin\<file>` (shorter path), and `action list --json` is covered by tests.
+- **Full Markdown + HTML renderers in Rust** (`render_md.rs`, `render_html.rs`): `analyze --md/--html`, `compare --md/--html`, default stdout is Markdown like the Python CLI; byte-identical to the Python reference (version/generated-at stamp normalized) across all fixture and real parity cases.
+- **`--stackwalk [PATH]` / `--symbols-url URL` in Rust** (`stackwalk.rs`): external `minidump-stackwalk` process with stable JSON parsing, frames rendered in summary/Markdown/HTML/JSON; no auto-download (`cargo install minidump-stackwalk`); verified on the real 2.1 MB dump (48 frames, frame 0 `dinput8.dll + 0x4b5764` matches the built-in dump attribution; saved-context RIP `ntdll.dll + 0xa1864` note preserved).
+- **Verification harness in-repo** (`scripts/eval/`): `rust_parity.py` (fixture layer in CI + real-log layer with `--bench-dir` + golden snapshots in `scripts/eval/golden/`), `rust_diagnose_eval.py` (stratified accuracy/calibration report), `rust_matrix_eval.py`, `rust_ui_eval.py`; CI gains an `eval-fixtures` job (fixture parity + golden check + fixture diagnosis eval).
+- **Release pipeline**: `.github/workflows/release.yml` builds/tests/uploads Windows + Linux binaries and `SHA256SUMS.txt` on `v*` tags (manual dispatch supports `-rc` test tags).
+- **Docs**: Install now leads with the downloadable Windows exe and a PowerShell `iwr` one-liner; Python installation moved to the Development appendix; integration templates in `docs/integrations/`.
+
+**Stage 8 (v0.15.0, crate 0.8.0): true one-click + actionable, verified next steps.**
 - **P0-2 auto-discovery / true one-click**: double-clicking the binary (or `re-log-triage diagnose --auto [--scan-dir DIR]...`) reads the Steam path from the registry and `steamapps\libraryfolders.vdf`, scans `steamapps\common\*` plus extra scan folders (also `RE_LOG_TRIAGE_SCAN_DIRS`), and picks the newest `re2_framework_log.txt`/`re2_framework_log.prev.txt`/`reframework_crash.dmp`/`re2_fw_config.txt`. The UI shows a "自动发现 · 一键诊断" panel (`GET /api/discover`, `POST /api/diagnose {"auto":{"index":N}}`); the server only reads folders it discovered itself and automatically attaches the dump and the previous log (or the pre-action log snapshot) as comparison baseline. The page title and a "复制给我去提问" button (`ask_card` from the API, in-page copy + manual fallback) complete the flow.
 - **P0-1 infrastructure-aware suspects**: `coreclr.dll`, `clrjit.dll`, `hostfxr.dll`, `hostpolicy.dll`, `Ijwhost.dll`, `REFramework.NET.dll`, `rftest_plugin.dll`, `System.*`/`Microsoft.*` and `dinput8.dll` are classified as `kind: infrastructure`, `strength: infrastructure` ("REFramework/runtime core component — do not move out (核心组件，勿移出)"), sorted last, never offered as "move out and disable"; a dump crash inside one of them is routed to `crash-in-reframework-core` instead of blaming a "plugin".
 - **P1-2 who-to-contact routing**: every diagnosis report now carries `contact: {target, label, owner, reason}` (`reframework` / `mod_author` / `environment` / `test_or_mod_call` / `none`) derived from the ranked findings (managed finalizer crash -> REFramework; crash inside a plugin/game-folder mod -> mod author; core/system/third-party/game-exe/dump mismatch -> REFramework or environment; exceptions/invoke errors/failing tests -> test or mod call), rendered in text, HTML, the UI and the ask card.
@@ -88,70 +98,66 @@ The tool is being rewritten in Rust in `rust/` (`re-log-triage-rs`, binary `re-l
 
 ## Install
 
-Python 3.10 or newer, no runtime dependencies.
+**Download one executable and run it — no Python, no installer.**
 
-```bash
-pip install .
+1. Download `re-log-triage-windows-x64.exe` from the [latest release](https://github.com/wdre9/re-log-triage/releases/latest) (also `SHA256SUMS.txt`; Linux builds `re-log-triage-linux-x64` are attached by the release workflow).
+2. Double-click it. A local-only page opens in your browser (`127.0.0.1`, random port, session token) and scans Steam libraries for the newest REFramework log/dump — click **一键诊断**.
+3. Browser downloads may carry the Mark of the Web, so SmartScreen can ask for “More info → Run anyway”. To avoid that prompt, download with PowerShell (no MOTW flag):
+
+```powershell
+$r = "https://github.com/wdre9/re-log-triage/releases/latest/download"
+iwr "$r/re-log-triage-windows-x64.exe" -OutFile re-log-triage.exe
+iwr "$r/SHA256SUMS.txt" -OutFile SHA256SUMS.txt
+Get-FileHash re-log-triage.exe -Algorithm SHA256   # compare with SHA256SUMS.txt
+.\re-log-triage.exe
 ```
 
-or run directly from a checkout:
+The exe is not Authenticode-signed (no certificate); verify the SHA-256 above. It is built with the static CRT, so no VC++ redistributable is needed. The binary is tiny (~3.5 MB) and offline: no network calls unless you pass `--symbols-url` explicitly.
 
-```bash
-# Windows PowerShell
-$env:PYTHONPATH = "src"
-python -m re_log_triage analyze path\to\re2_framework_log.txt
+## Usage (Rust binary)
+
+```powershell
+# One-click: local UI with auto-discovery (same as double-click)
+.\re-log-triage.exe
+.\re-log-triage.exe ui --scan-dir E:\Dev\rftest-bench     # extra folders to scan (two levels deep)
+.\re-log-triage.exe diagnose --auto --scan-dir E:\Dev\rftest-bench
+
+# Diagnose a log (text card + JSON + HTML), optionally with a dump / older log
+.\re-log-triage.exe diagnose re2_framework_log.txt --dump reframework_crash.dmp --html card.html
+.\re-log-triage.exe diagnose new.log --before old.log --json report.json
+
+# Backup-first, undoable actions on a discovered game folder (nothing is deleted)
+.\re-log-triage.exe action list --game-dir "D:\SteamLibrary\steamapps\common\RESIDENT EVIL 4  BIOHAZARD RE4" --json
+.\re-log-triage.exe action disable-plugin --game-dir <game_dir> --plugin my_mod.dll
+.\re-log-triage.exe action config-set --game-dir <game_dir> --key VerboseLogging --value true
+.\re-log-triage.exe action undo --game-dir <game_dir>        # newest active action, or --id ID
+
+# Reports: analyze/compare default to Markdown on stdout; write files explicitly
+.\re-log-triage.exe analyze re2_framework_log.txt --md report.md --html report.html --json report.json
+.\re-log-triage.exe analyze re2_framework_log.txt --summary          # plain-text evidence card
+.\re-log-triage.exe analyze re2_framework_log.txt --dump reframework_crash.dmp --metrics probe.json --summary
+.\re-log-triage.exe analyze --dump reframework_crash.dmp --summary
+.\re-log-triage.exe compare before.log after.log --md diff.md --html diff.html --summary
+
+# Optional: real unwind frames from minidump-stackwalk (cargo install minidump-stackwalk)
+.\re-log-triage.exe analyze log.txt --dump reframework_crash.dmp --stackwalk --summary
+.\re-log-triage.exe analyze log.txt --dump reframework_crash.dmp --stackwalk C:\Tools\minidump-stackwalk.exe `
+    --symbols-url https://msdl.microsoft.com/download/symbols/ --summary   # opt-in network
+
+# Windows Application events (live wevtutil or saved XML export)
+.\re-log-triage.exe analyze log.txt --events --summary
+.\re-log-triage.exe analyze log.txt --events-xml events.xml --event-window 5 --summary
+
+# CI gate (exit 0 pass / 1 check failed / 2 usage error)
+.\re-log-triage.exe check run-after.log --checks test-failed,test-pending,suite-mismatch,dump-mismatch --json check.json
+.\re-log-triage.exe check run-after.log --before run-before.log --checks regression,new-fault-groups,dump-mismatch
+
+# Multi-run evidence matrix (summary / JSON / Markdown match Python; HTML is a simplified self-contained table)
+.\re-log-triage.exe matrix run-master run-pr --md matrix.md --html matrix.html --json matrix.json
+.\re-log-triage.exe matrix issue-upload-folder --summary   # picks up prev log, config, revision, probe JSON
 ```
 
-## Usage
-
-```bash
-# Analyze one log (prints Markdown when no output flag is given)
-re-log-triage analyze re2_framework_log.txt --md report.md --html report.html --json report.json
-
-# Print a plain-text evidence card (can be combined with --md/--html/--json)
-re-log-triage analyze re2_framework_log.txt --summary
-
-# Correlate the log with a crash dump and attach probe JSON metrics
-re-log-triage analyze re2_framework_log.txt --dump reframework_crash.dmp --metrics probe.json --summary
-
-# Analyze a crash dump on its own (no log)
-re-log-triage analyze --dump reframework_crash.dmp --summary
-
-# Local-only web UI (drag-and-drop one log, or two logs to compare)
-re-log-triage ui
-re-log-triage ui --port 9000 --no-open
-
-# CI gate: exit 0 when tests pass, nothing is pending, DONE counts match and an attached dump matches the log
-re-log-triage check run-after.log --checks test-failed,test-pending,suite-mismatch,dump-mismatch --json check.json
-re-log-triage check run-after.log --before run-before.log --checks regression,new-fault-groups,dump-mismatch
-re-log-triage check run.log --before old.log --checks test-failed,test-pending
-
-# Optional: add crashing-thread frames from minidump-stackwalk (cargo install minidump-stackwalk)
-re-log-triage analyze re2_framework_log.txt --dump reframework_crash.dmp --stackwalk --summary
-re-log-triage analyze --dump reframework_crash.dmp --stackwalk C:\Tools\minidump-stackwalk.exe --symbols-url https://msdl.microsoft.com/download/symbols/ --summary
-
-# Add Windows Application events (live wevtutil query on Windows, or a saved XML export)
-re-log-triage analyze re2_framework_log.txt --events --summary
-re-log-triage analyze re2_framework_log.txt --events-xml events.xml --event-window 5 --summary
-wevtutil qe Application /q:"*[System[(EventID=1026 or EventID=1000)]]" /f:xml /rd:true /c:1000 > events.xml
-
-# Compare before/after logs, including numeric sidecar metrics
-re-log-triage compare before.txt after.txt --before-metrics before.json --after-metrics after.json --md diff.md --html diff.html
-re-log-triage compare before.txt after.txt --summary
-
-# Summarize several runs (log files or run folders) in one evidence matrix
-re-log-triage matrix run-master run-pr run-pr-probe --label "RE4 master" --label "RE4 PR" --label "RE4 PR probe" --summary
-re-log-triage matrix run-master run-pr --md matrix.md --html matrix.html --json matrix.json
-re-log-triage matrix issue-upload-folder --summary   # also picks up prev log, config, revision and probe JSON
-re-log-triage matrix issue-upload-folder --no-bundle --summary   # only the log (+ sibling dump)
-
-# Keep original paths in a private report
-re-log-triage analyze re2_framework_log.txt --no-sanitize --html private.html
-```
-
-On Windows, `python -m re_log_triage ...` works without installing the console script.
-
-See [`examples/sample_report.md`](examples/sample_report.md) and [`examples/sample_report.html`](examples/sample_report.html) for output generated from `tests/fixtures/sample.log`.
+The Python implementation has the same CLI (`python -m re_log_triage ...`) and the same reports; `examples/sample_report.md` / `.html` show output generated from `tests/fixtures/sample.log`.
 
 ### What the numbers mean
 
@@ -311,8 +317,42 @@ One additional faithful-order probe run crashed a game thread inside the protect
 
 ## Development
 
+Rust build and tests (single crate, static CRT, `Cargo.lock` committed; CI uses `--locked`):
+
 ```bash
-python -m unittest discover -s tests -v
+cargo test --locked --manifest-path rust/Cargo.toml
+cargo build --release --locked --manifest-path rust/Cargo.toml
+rust/target/release/re-log-triage --help
+```
+
+Verification harness (`scripts/eval/`, see [`scripts/eval/README.md`](scripts/eval/README.md)):
+
+```bash
+# Fixture layer (CI-safe, no local files needed): Python<->Rust parity incl. Markdown/HTML,
+# golden snapshot check (works without Python), diagnosis eval + stratified accuracy report
+python scripts/eval/rust_parity.py --fixtures-only --rust rust/target/release/re-log-triage
+python scripts/eval/rust_parity.py --fixtures-only --check-golden --rust rust/target/release/re-log-triage
+python scripts/eval/rust_diagnose_eval.py --fixtures-only --rust rust/target/release/re-log-triage
+
+# Real-log layer (local, before a release; skipped automatically when the bench folder is missing)
+python scripts/eval/rust_parity.py --bench-dir E:\Dev\rftest-bench --events-xml events_1923.xml
+python scripts/eval/rust_diagnose_eval.py --bench-dir E:\Dev\rftest-bench --events-xml events_1923.xml
+python scripts/eval/rust_matrix_eval.py --bench-dir E:\Dev\rftest-bench --events-xml events_1923.xml
+python scripts/eval/rust_ui_eval.py --bench-dir E:\Dev\rftest-bench
+# Maintainers only: refresh golden snapshots from the Python oracle (fixture layer)
+python scripts/eval/rust_parity.py --fixtures-only --update-golden
+```
+
+Release automation: `.github/workflows/release.yml` runs on `v*` tags (and `workflow_dispatch` with a tag input for `-rc` dry runs): builds/tests Windows + Linux with `--locked`, smoke-tests the binaries, creates the GitHub Release and uploads `re-log-triage-windows-x64.exe`, `re-log-triage-linux-x64` and `SHA256SUMS.txt`.
+
+### Python reference (appendix, development only)
+
+End users do **not** need Python. The Python package (`re-log-triage` 0.8.1) stays in `src/` and `tests/` as the reference oracle until the Rust rewrite is fully independent (golden snapshots already allow retiring it later):
+
+```bash
+pip install .                                   # optional, development only
+python -m unittest discover -s tests -v         # 117 reference tests
+$env:PYTHONPATH = "src"; python -m re_log_triage analyze path\to\re2_framework_log.txt
 python scripts/verify_evidence_logs.py --help
 ```
 

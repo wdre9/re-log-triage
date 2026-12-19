@@ -2,6 +2,19 @@
 
 This file records what was deliberately left for later. Nothing here is promised for a specific release; items move into code only when a real triage task needs them.
 
+## Done in v0.16.0 (Rust rewrite stage 9: feature completion + engineering cleanup)
+
+- `discover.rs`: extra scan dirs now two levels deep; `re_log_triage_backup` pruned at every level (never re-discovered as live evidence).
+- `actions.rs`: clean backup path output (no `backup/` prefix bug), plugin backup stored flat under `plugin\<file>` to keep paths short; `action list --json` verified.
+- Rust `render_md.rs` + `render_html.rs`: full Markdown/HTML renderers for `analyze`/`compare` (byte-identical to Python modulo version/generated-at), CLI defaults to Markdown like Python; **matrix full HTML stays the simplified version (final)**.
+- `stackwalk.rs`: external `minidump-stackwalk` runner + JSON parser ported, wired to `analyze --stackwalk [PATH] --symbols-url URL`; verified on the real 2.1 MB dump (48 frames, frame 0 = `dinput8.dll + 0x4b5764`, saved-context RIP `ntdll.dll + 0xa1864` note).
+- Verification harness moved into `scripts/eval/` (`rust_parity.py`, `rust_diagnose_eval.py`, `rust_matrix_eval.py`, `rust_ui_eval.py`), fixture layer in CI (`eval-fixtures` job), normalized golden snapshots in `scripts/eval/golden/` (Python-free `--check-golden`), real-log layer local via `--bench-dir`.
+- Version alignment: tag `v0.16.0` = crate `0.16.0`; `CHANGELOG.md` records the historical mapping; README Install leads with the Windows exe + PowerShell `iwr`.
+- `.github/workflows/release.yml`: tag/dispatch driven Windows + Linux build/test/smoke, GitHub Release creation/update and asset upload incl. `SHA256SUMS.txt`.
+- Integration templates: `docs/integrations/` (rftest bench `check` hook, mod-page troubleshooting snippet).
+- Verification (release binary): `cargo test` 33/33 (12 unit + 21 integration), Python 117/117, parity full real+fixture identical (incl. md/html; stackwalk real dump identical), diagnose eval 15/15 (contact 15/15, confirmed 10/10), matrix 3/3, UI 41/41; CI green.
+- Next: remove the Python oracle from the main branch after golden snapshots have proven sufficient for a release (kept for now by user request); Authenticode signing is permanently out (no certificate).
+
 ## Done in v0.15.0 (Rust rewrite stage 8: true one-click + actionable next steps)
 
 - P0-2 auto-discovery (`discover.rs`): Steam registry + `libraryfolders.vdf` + default library paths + `steamapps\common\*` + `--scan-dir` / `RE_LOG_TRIAGE_SCAN_DIRS`; finds `re2_framework_log.txt` / `.prev.txt` / `reframework_crash.dmp` / `re2_fw_config.txt` / `reframework_revision.txt` / `probe.json`, newest first. CLI `diagnose --auto`, UI panel (`GET /api/discover`, `POST /api/diagnose {"auto":{"index":N}}`, `ui --scan-dir`), automatic dump + baseline (pre-action snapshot or previous log), copy-ready `ask_card` + "复制给我去提问" button, page title reflects verdict.

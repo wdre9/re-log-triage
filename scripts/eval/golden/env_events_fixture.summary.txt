@@ -1,0 +1,45 @@
+REFramework log triage summary
+
+File: env_and_signals.log
+SHA-256: c93234946dfbeec287e6caf32e75ecb0b0c6ac6692475f682ff6ff0de56efa0b
+Lines: 42 total, 41 non-empty, 1 blank
+Session: 2026-12-18 10:00:00.000 to 2026-12-18 10:00:10.100 (10.1s)
+Environment: commit abcdef1234567890abcdef1234567890abcdef12, tag v1.2.3, branch master, built 18.12.2026 09:30, 4 commits past tag; game re4, TDB 71, OS Windows 10.0.22631
+  Game path: C:\Users\<USER>\Games\TestGame
+Plugins: 1 loaded (good.dll), 1 skipped
+  skipped bad.dll: Access is denied.
+Call stack dumps: 1 total (0 invoke/translator, 1 global crash, 0 other)
+Invoke errors: 0; suppressed repeat lines: 0; managed exceptions: 0
+Unique fault groups: 1
+Test suites: 1 suite(s), 1 passed, 0 failed, 0 skipped, 0 pending unresolved
+  api: 1 passed, 0 failed, 0 skipped, 0 pending
+
+Crash dump:
+  File: sample_crash.dmp (1,468 bytes, SHA-256 81e2c9145bf4d3b95aaeeb48b180340dd44248b413174aed799ccd4198712441)
+  Dump: x64, Windows 10.0.22631, 6 module(s)
+  Exception: 0xc0000005 — access violation (read, null pointer) at 0x7ff100001234 (thread 4321), data address 0x0
+  Exception parameters: param 1 0x0, param 2 0x0
+  Faulting module: my_mod.dll + 0x1234 (REFramework plugin)
+  Faulting module path: C:\Games\TestGame\reframework\plugins\my_mod.dll
+  Log cross-check: The dump exception (c0000005 at 0x7ff100001234) matches the last 'Exception occurred' block in the log (same module my_mod.dll, module base matches).
+  Plugins loaded at crash: my_mod.dll
+  Non-system modules: game executable 1: game.exe; REFramework core (dinput8.dll) 1: dinput8.dll; REFramework plugin 1: my_mod.dll; DLL in the game folder 1: dxgi.dll; third-party / outside the game folder 1: gameoverlayrenderer64.dll
+
+Error/warning digest: 3 actionable group(s), 5 line(s); 3 known-noise group(s), 4 line(s)
+  Top actionable groups:
+    2x [error] JSON: Failed to load file EnemyResistanceOverhaul\chN.json: parse error at line N, column N (last 2026-12-18 10:00:04.300)
+    2x [error] Scan.cpp: Failed to find function start for 0xADDR, cannot resolve instruction (last 2026-12-18 10:00:04.100)
+    1x [warning] MyMod: optional config missing (last 2026-12-18 10:00:04.400)
+  Known noise: IntegrityCheckBypass: Could not find sussy_result_N! x2; IntegrityCheckBypass: Could not find stack destroyer! x1; IntegrityCheckBypass: Could not find sussy_constant usage! x1
+
+Fault groups:
+  1 dump: global unhandled exception, RIP 0x7ff100001234, method Foo.bar
+
+Global unhandled exceptions:
+  2026-12-18 10:00:10.000: 0xc0000005 at RIP 0x7ff100001234, method Foo.bar
+
+Signals:
+  This log also contains rftest suite results; Call stack dumps in a test run may be triggered on purpose by one of the tests.
+  The crash dump exception is inside REFramework plugin my_mod.dll (+0x1234).
+
+Block size definition: physical lines from the Call stack: line up to, but not including, the terminating Exception thrown in REMethodDefinition::invoke line or the Attempting to write dump line. Interleaved info/scan lines and blank lines are included. For other blocks, counting stops at the next Call stack: line or end of file.

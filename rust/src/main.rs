@@ -5,7 +5,7 @@ use std::process::ExitCode;
 
 use re_log_triage_rs::diagnose::DiagOptions;
 use re_log_triage_rs::matrix::{build_matrix, render_matrix_html, render_matrix_markdown, render_matrix_summary, MatrixOptions};
-use re_log_triage_rs::{check, compare, diagnose, parser, render, webui, win_events};
+use re_log_triage_rs::{check, compare, diagnose, parser, render, render_html, render_md, stackwalk, webui, win_events};
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -56,10 +56,19 @@ ANALYZE also accepts --events, --events-xml and --event-window; CHECK accepts th
 ANALYZE OPTIONS:\n  --dump PATH        attach a reframework_crash.dmp (or analyze a dump alone without LOG)\n\
   --metrics PATH     attach a JSON sidecar metrics file (repeatable)\n\
   --summary          print the plain-text evidence card\n\
+  --md PATH          write the full Markdown report\n\
+  --html PATH        write the full self-contained HTML report\n\
   --json PATH        write machine-readable JSON to PATH\n\
-  --no-sanitize      keep user names in paths\n\n\
+  --stackwalk [PATH] run minidump-stackwalk on --dump for real crashing-thread frames\n\
+                     (PATH optional; default looks for minidump-stackwalk on PATH;\n\
+                     install with: cargo install minidump-stackwalk)\n\
+  --symbols-url URL  symbol server URL passed to minidump-stackwalk (repeatable; implies\n\
+                     network access; requires --stackwalk; default offline)\n\
+  --no-sanitize      keep user names in paths\n\
+  Without --summary/--md/--html/--json the Markdown report is printed to stdout.\n\n\
 COMPARE OPTIONS:\n  --before-metrics PATH / --after-metrics PATH   sidecar metrics (repeatable)\n\
-  --summary, --json PATH, --no-sanitize\n\n\
+  --summary, --md PATH, --html PATH, --json PATH, --no-sanitize\n\
+  Without --summary/--md/--html/--json the comparison Markdown is printed to stdout.\n\n\
 CHECK OPTIONS:\n  --before LOG       check regressions of LOG against this older log\n\
   --dump PATH        attach a crash dump to the checked log\n\
   --metrics PATH     attach sidecar metrics to the checked log (repeatable)\n\
@@ -134,6 +143,10 @@ fn cmd_analyze(args: &[String]) -> Result<u8, String> {
     let mut events_live = false;
     let mut events_xml: Vec<String> = Vec::new();
     let mut event_window = 5.0f64;
+    let mut md: Option<PathBuf> = None;
+    let mut html: Option<PathBuf> = None;
+    let mut stackwalk_bin: Option<String> = None;
+    let mut symbols_urls: Vec<String> = Vec::new();
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
@@ -144,6 +157,8 @@ fn cmd_analyze(args: &[String]) -> Result<u8, String> {
                 metrics.push(v);
             }
             "--json" => json = Some(PathBuf::from(value_arg(args, &mut i, "--json")?)),
+            "--md" => md = Some(PathBuf::from(value_arg(args, &mut i, "--md")?)),
+            "--html" => html = Some(PathBuf::from(value_arg(args, &mut i, "--html")?)),
             "--summary" => summary = true,
             "--no-sanitize" => sanitize = false,
             "--events" => events_live = true,
@@ -151,9 +166,16 @@ fn cmd_analyze(args: &[String]) -> Result<u8, String> {
             "--event-window" => {
                 event_window = value_arg(args, &mut i, "--event-window")?.parse::<f64>().map_err(|_| "--event-window must be a number".to_string())?;
             }
-            "--md" | "--html" => {
-                return Err(format!("{} is not yet ported to the Rust binary; use --summary or --json", args[i]));
+            "--stackwalk" => {
+                // argparse nargs="?": optional PATH value, default "auto".
+                if i + 1 < args.len() && !args[i + 1].starts_with('-') {
+                    i += 1;
+                    stackwalk_bin = Some(args[i].clone());
+                } else {
+                    stackwalk_bin = Some("auto".to_string());
+                }
             }
+            "--symbols-url" => symbols_urls.push(value_arg(args, &mut i, "--symbols-url")?),
             other if other.starts_with('-') => return Err(format!("unknown option '{other}'")),
             other => {
                 if log.is_some() {
@@ -167,15 +189,42 @@ fn cmd_analyze(args: &[String]) -> Result<u8, String> {
     if log.is_none() && dump.is_none() {
         return Err("provide a log path, or --dump to analyze a crash dump".to_string());
     }
+    if !symbols_urls.is_empty() && stackwalk_bin.is_none() {
+        return Err("--symbols-url requires --stackwalk".to_string());
+    }
+    if stackwalk_bin.is_some() && dump.is_none() {
+        return Err("--stackwalk requires --dump".to_string());
+    }
     let mut result = if let Some(log) = &log {
         parser::analyze_file(log, sanitize, dump.as_deref(), &metrics).map_err(|e| e.to_string())?
     } else {
         parser::analyze_dump_only(dump.as_ref().unwrap(), sanitize, &metrics).map_err(|e| e.to_string())?
     };
     attach_events_from_args(events_live, &events_xml, event_window, sanitize, &mut result)?;
+    if let (Some(sw), Some(dump_path)) = (&stackwalk_bin, &dump) {
+        if let Some(dump_info) = result.crash_dump.as_mut() {
+            let binary = if sw == "auto" { None } else { Some(sw.as_str()) };
+            let info = stackwalk::run_stackwalk(
+                &dump_path.to_string_lossy(),
+                binary,
+                &symbols_urls,
+                90,
+                sanitize,
+            )?;
+            dump_info.stackwalk = Some(info);
+        }
+    }
     let mut wrote = false;
     if summary {
         print!("{}", render::render_analysis_summary(&result));
+        wrote = true;
+    }
+    if let Some(path) = &md {
+        write_text(path, &render_md::render_analysis_markdown(&result), "Markdown")?;
+        wrote = true;
+    }
+    if let Some(path) = &html {
+        write_text(path, &render_html::render_analysis_html(&result), "HTML")?;
         wrote = true;
     }
     if let Some(path) = &json {
@@ -183,7 +232,7 @@ fn cmd_analyze(args: &[String]) -> Result<u8, String> {
         wrote = true;
     }
     if !wrote {
-        print!("{}", render::render_analysis_summary(&result));
+        print!("{}", render_md::render_analysis_markdown(&result));
     }
     Ok(0)
 }
@@ -195,6 +244,8 @@ fn cmd_compare(args: &[String]) -> Result<u8, String> {
     let mut after_metrics: Vec<String> = Vec::new();
     let mut summary = false;
     let mut json: Option<PathBuf> = None;
+    let mut md: Option<PathBuf> = None;
+    let mut html: Option<PathBuf> = None;
     let mut sanitize = true;
     let mut i = 0;
     while i < args.len() {
@@ -210,11 +261,10 @@ fn cmd_compare(args: &[String]) -> Result<u8, String> {
                 after_metrics.push(v);
             }
             "--json" => json = Some(PathBuf::from(value_arg(args, &mut i, "--json")?)),
+            "--md" => md = Some(PathBuf::from(value_arg(args, &mut i, "--md")?)),
+            "--html" => html = Some(PathBuf::from(value_arg(args, &mut i, "--html")?)),
             "--summary" => summary = true,
             "--no-sanitize" => sanitize = false,
-            "--md" | "--html" => {
-                return Err(format!("{} is not yet ported to the Rust binary; use --summary or --json", args[i]));
-            }
             other if other.starts_with('-') => return Err(format!("unknown option '{other}'")),
             other => {
                 let path = require_file(other, "log file")?;
@@ -240,12 +290,20 @@ fn cmd_compare(args: &[String]) -> Result<u8, String> {
         print!("{}", render::render_comparison_summary(&cmp));
         wrote = true;
     }
+    if let Some(path) = &md {
+        write_text(path, &render_md::render_comparison_markdown(&cmp), "Markdown")?;
+        wrote = true;
+    }
+    if let Some(path) = &html {
+        write_text(path, &render_html::render_comparison_html(&cmp), "HTML")?;
+        wrote = true;
+    }
     if let Some(path) = &json {
         write_json(path, &cmp)?;
         wrote = true;
     }
     if !wrote {
-        print!("{}", render::render_comparison_summary(&cmp));
+        print!("{}", render_md::render_comparison_markdown(&cmp));
     }
     Ok(0)
 }
@@ -617,15 +675,16 @@ fn cmd_action(args: &[String]) -> Result<u8, String> {
     };
     if as_json {
         println!("{}", serde_json::to_string_pretty(&record).map_err(|e| e.to_string())?);
+    } else if record.undone {
+        println!("Restored {} [{}]: {} -> {}", record.action, record.id, record.target, record.original_path);
     } else {
-        println!(
-            "{} {} [{}]: {} -> backup/{}",
-            if record.undone { "Restored" } else { "Done" },
-            record.action,
-            record.id,
-            record.target,
-            record.backup_path
-        );
+        // Backup paths are absolute; show the path relative to the game folder
+        // instead of gluing a "backup/" prefix onto a drive-letter path.
+        let shown = Path::new(&record.backup_path)
+            .strip_prefix(&dir)
+            .map(|p| p.to_string_lossy().to_string())
+            .unwrap_or_else(|_| record.backup_path.clone());
+        println!("Done {} [{}]: {} -> backup folder: {}", record.action, record.id, record.target, shown);
         if let Some(snap) = &record.log_snapshot {
             println!("Log snapshot before the change: {snap}");
         }
@@ -644,7 +703,7 @@ fn run() -> Result<u8, String> {
         return Ok(0);
     }
     if args.iter().any(|a| a == "--version" || a == "-V") {
-        println!("re-log-triage-rs {VERSION}");
+        println!("re-log-triage {VERSION}");
         return Ok(0);
     }
     match args[0].as_str() {

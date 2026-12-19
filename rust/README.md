@@ -5,10 +5,26 @@ Python reference implementation. The Python package stays the oracle for the por
 commands: every Rust stage is verified against it on shared fixtures and real logs
 before release. The Rust binary is self-contained (no Python needed).
 
-## Status: stage 8 (v0.15.0, crate 0.8.0)
+## Status: stage 9 (v0.16.0, crate 0.16.0 — tag and crate version aligned)
 
 Ported to Rust (dependencies: `serde`, `serde_json` with `preserve_order`, `regex`,
 `sha2`, `chrono`, `base64`):
+
+- **Feature completion + cleanup (v0.16.0)**:
+  - `render_md.rs` / `render_html.rs`: full Markdown + HTML reports for `analyze` and
+    `compare` (`--md PATH`, `--html PATH`; default stdout is Markdown), byte-identical to
+    the Python reference except the version and generated-at stamp; matrix HTML remains the
+    simplified self-contained table (final).
+  - `stackwalk.rs`: optional external `minidump-stackwalk` integration (`analyze --dump ...
+    --stackwalk [PATH] [--symbols-url URL]...`); stable JSON parsed into `StackwalkInfo`
+    frames rendered in summary/Markdown/HTML/JSON; nothing is downloaded automatically.
+  - `discover.rs`: extra scan dirs two levels deep, `re_log_triage_backup` pruned at every
+    level; `actions.rs`: clean backup path output, plugin backup stored at
+    `<backup>\<id>\plugin\<file>`.
+  - Version: tag `v0.16.0` = crate `0.16.0`; `--version` prints `re-log-triage 0.16.0`;
+    history mapping in `../CHANGELOG.md`.
+  - Verification: `scripts/eval/` (fixture layer in CI + golden snapshots + local real-log
+    layer) and `.github/workflows/release.yml` (Windows + Linux assets + SHA256SUMS).
 
 - **One-click auto-discovery + actionable next steps (v0.15.0)**:
   - `discover.rs`: reads the Steam path from the registry and `steamapps\libraryfolders.vdf`,

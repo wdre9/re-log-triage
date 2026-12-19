@@ -1,0 +1,28 @@
+{
+  "label": "env_and_signals.log",
+  "mode": "single",
+  "passed": true,
+  "failed_count": 0,
+  "conditions": [
+    {
+      "name": "test-failed",
+      "passed": true,
+      "detail": "0 failed tests"
+    },
+    {
+      "name": "test-pending",
+      "passed": true,
+      "detail": "0 unresolved pending tests"
+    },
+    {
+      "name": "suite-mismatch",
+      "passed": true,
+      "detail": "1 suite(s) match their last DONE snapshot"
+    },
+    {
+      "name": "dump-mismatch",
+      "passed": true,
+      "detail": "no crash dump attached"
+    }
+  ]
+}

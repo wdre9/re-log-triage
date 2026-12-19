@@ -39,3 +39,22 @@ jobs:
         run: cargo build --release --locked --manifest-path rust/Cargo.toml
       - name: Check the Rust CLI help
         run: rust/target/release/re-log-triage${{ runner.os == 'Windows' && '.exe' || '' }} --help
+
+  eval-fixtures:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build the Rust release binary
+        run: cargo build --release --locked --manifest-path rust/Cargo.toml
+      - name: Fixture parity (Python vs Rust, incl. Markdown/HTML)
+        run: python scripts/eval/rust_parity.py --fixtures-only --rust rust/target/release/re-log-triage
+      - name: Golden snapshot check (no Python oracle needed)
+        run: python scripts/eval/rust_parity.py --fixtures-only --check-golden --rust rust/target/release/re-log-triage
+      - name: Fixture diagnosis eval + accuracy report
+        run: python scripts/eval/rust_diagnose_eval.py --fixtures-only --rust rust/target/release/re-log-triage
+      - name: Fixture matrix parity
+        run: python scripts/eval/rust_matrix_eval.py --fixtures-only --rust rust/target/release/re-log-triage

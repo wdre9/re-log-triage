@@ -1,0 +1,93 @@
+name: release
+
+# Triggered by version tags (v*) or manually with a tag input (e.g. v0.16.0-rc1).
+# Builds and tests Windows + Linux binaries with --locked, smoke-tests them,
+# creates/updates the GitHub Release and attaches the binaries + SHA256SUMS.txt.
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag to create/publish (e.g. v0.16.0 or v0.16.0-rc1)"
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            artifact: re-log-triage-windows-x64.exe
+            bin: rust/target/release/re-log-triage.exe
+          - os: ubuntu-latest
+            artifact: re-log-triage-linux-x64
+            bin: rust/target/release/re-log-triage
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Test the Rust crate
+        run: cargo test --locked --manifest-path rust/Cargo.toml
+      - name: Build the release binary
+        run: cargo build --release --locked --manifest-path rust/Cargo.toml
+      - name: Smoke test the binary
+        shell: bash
+        run: |
+          "${{ matrix.bin }}" --version
+          "${{ matrix.bin }}" --help > /dev/null
+      - name: Stage artifact
+        shell: bash
+        run: |
+          mkdir -p dist
+          cp "${{ matrix.bin }}" "dist/${{ matrix.artifact }}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist-${{ matrix.os }}
+          path: dist/*
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          pattern: dist-*
+          merge-multiple: true
+      - name: Collect artifacts and generate SHA256SUMS.txt
+        run: |
+          mkdir -p release
+          cp artifacts/re-log-triage-windows-x64.exe release/
+          cp artifacts/re-log-triage-linux-x64 release/
+          cd release
+          sha256sum re-log-triage-windows-x64.exe re-log-triage-linux-x64 > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+      - name: Create or update the GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            TAG="${{ github.event.inputs.tag }}"
+          else
+            TAG="${GITHUB_REF_NAME}"
+          fi
+          echo "TAG=$TAG" >> "$GITHUB_ENV"
+          PRERELEASE=""
+          case "$TAG" in *-*) PRERELEASE="--prerelease" ;; esac
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" release/* --clobber
+          else
+            gh release create "$TAG" release/* --target "$GITHUB_SHA" \
+              --title "re-log-triage $TAG" --generate-notes $PRERELEASE
+          fi
+      - name: Verify release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release view "$TAG" --json tagName,isPrerelease,assets

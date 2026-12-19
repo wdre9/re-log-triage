@@ -1,0 +1,55 @@
+# Changelog
+
+All notable changes to `re-log-triage` are recorded here.
+
+## Version mapping (tag vs crate)
+
+- Python-only releases `v0.6.0` ... `v0.8.1`: the git tag and the Python package (`re-log-triage`) share the same version. The Python package stays at **0.8.1** and is kept as the reference oracle / test suite in `src/` and `tests/`.
+- Rust releases `v0.9.0` ... `v0.15.0`: the git tag `vX.Y.Z` and the Rust crate `re-log-triage-rs` used different numbers (`v0.9.0` = crate 0.1.0, `v0.9.1` = 0.2.0, `v0.10.0` = 0.3.0, `v0.11.0` = 0.4.0, `v0.12.0` = 0.5.0, `v0.12.1` = 0.5.1, `v0.13.0` = 0.6.0, `v0.14.0` = 0.7.0, `v0.15.0` = 0.8.0).
+- **From `v0.16.0` on, the tag and the Rust crate share one version: `v0.16.0` = crate `0.16.0`.** `re-log-triage --version` prints `re-log-triage 0.16.0`.
+
+## v0.16.0 (Rust crate 0.16.0) — correctness, feature completion, engineering cleanup
+
+### Fixed
+- `discover`: `--scan-dir` / `RE_LOG_TRIAGE_SCAN_DIRS` now scans two levels below each folder (e.g. `rftest-bench\runs\1923-1page-master`), and prunes `re_log_triage_backup` subtrees at every level so action snapshots (old `re2_fw_config.txt` / logs) can never be re-discovered as live evidence.
+- `action disable-plugin` text output no longer glues a `backup/` prefix onto an absolute path; backup files are stored directly under `<backup>\<id>\plugin\<file>` to stay below legacy Windows path limits. `action list --json` verified.
+- Python/Rust rendering order of full crash-dump registers now matches the reference parser on real dumps.
+
+### Added
+- **Full Markdown and HTML renderers in Rust** (`render_md.rs`, `render_html.rs`) for `analyze` and `compare`: `--md PATH`, `--html PATH`; without `--summary/--md/--html/--json` the Markdown report (analyze) or comparison Markdown (compare) is printed, matching the Python CLI. Byte-identical to the Python reference (version/generated-at stamp normalized) across all fixture and real parity cases.
+- **`--stackwalk [PATH]` and `--symbols-url URL`** in Rust `analyze`: external `minidump-stackwalk` process with the stable JSON schema, crash type/address/thread, crashing-thread frames (module, offset, function, file/line, trust), module/symbol counts, rendered in summary, Markdown, HTML and JSON. No automatic download; install with `cargo install minidump-stackwalk`. Verified on the real 2.1 MB `re4-original` dump (48 frames, frame 0 `dinput8.dll + 0x4b5764` matches the built-in dump attribution; saved-context RIP `ntdll.dll + 0xa1864` note preserved).
+- **Verification harness moved into the repo** (`scripts/eval/`):
+  - `rust_parity.py`: Python↔Rust parity for analyze/compare/check incl. summary, JSON, Markdown, HTML; fixture layer by default, real-log layer with `--bench-dir`; `--update-golden` / `--check-golden` with normalized golden snapshots in `scripts/eval/golden/` (70 files, fixture-only; no third-party logs committed).
+  - `rust_diagnose_eval.py`: fixture + real diagnosis evaluation with a stratified accuracy/calibration report (top-1, healthy negatives, contact routing, confirmed precision); 15/15 on the current corpus (8 fixture + 7 real), contact 15/15, confirmed 10/10.
+  - `rust_matrix_eval.py`, `rust_ui_eval.py` (41 HTTP checks; 38 with `--fixtures-only`).
+  - `.github/workflows/ci.yml` new `eval-fixtures` job builds the Rust binary and runs fixture parity, golden check and fixture diagnosis eval.
+- **Release pipeline** `.github/workflows/release.yml`: on `v*` tags (or manual dispatch, also supports `-rc` test tags) builds and tests Windows + Linux binaries with `--locked`, smoke-tests the binaries, creates the GitHub Release and uploads `re-log-triage-windows-x64.exe`, `re-log-triage-linux-x64`, `SHA256SUMS.txt`.
+- README: Install section now leads with downloading the Windows exe (double-click) and a PowerShell `iwr` one-liner (no Markdown-of-the-Web flag); Python installation moved to the Development appendix. Integrations templates added under `docs/integrations/` (rftest bench `check` hook + mod-page troubleshooting snippet).
+
+### Changed
+- Version alignment: tag `v0.16.0` = crate `0.16.0`; `--version` prints `re-log-triage 0.16.0`.
+- ROADMAP: matrix full HTML is explicitly simplified-version-is-final; remaining Python-oracle removal after golden snapshots is scheduled for a later release; pending items (event matching tightening, config diff in diagnose, ask-card issue prefill) remain deferred until a real triage case needs them.
+
+## v0.15.0 (crate 0.8.0)
+- True one-click auto-discovery (`discover.rs`, UI panel, `diagnose --auto`), who-to-contact routing + copy-ready ask card, infrastructure-aware suspects (coreclr/Ijwhost/REFramework.NET/rftest_plugin/... never disable advice), backup-first undoable actions (`action list|disable-plugin|config-set|undo`, UI buttons) with pre-action snapshot retest baseline; `[nearest export, no TDB]` labels; merged next steps; SHA256SUMS release asset.
+
+## v0.14.0 (crate 0.7.0)
+- Hardened local UI (random free port, per-run session token, Host/Origin checks, `--idle-exit`) and in-page "汇总分析 Summary analysis".
+
+## v0.13.0 (crate 0.6.0)
+- `matrix` + issue-bundle discovery (summary/JSON/Markdown parity, simplified HTML).
+
+## v0.12.x (crate 0.5.x)
+- Pure-Rust local `ui`, no-arg double-click launch, portable static-CRT Windows exe asset.
+
+## v0.11.0 (crate 0.4.0)
+- Player/author personas, attribution, suspect ranking, A/B retest closure, Windows events (1026/1000) in Rust.
+
+## v0.10.0 (crate 0.3.0)
+- Evidence-based `diagnose` (verdict, confidence, findings, evidence, actions, missing evidence, HTML card, JSON).
+
+## v0.9.x (crate 0.2.0)
+- Rust rewrite stages 1–2: `analyze`, `compare`, `check` with Python parity.
+
+## v0.8.1 and earlier (Python)
+- Python CLI, markdown/HTML reports, matrix, `check` gate, `--stackwalk`, Windows events, dump deep parsing and local web UI; kept at 0.8.1 as the reference oracle.

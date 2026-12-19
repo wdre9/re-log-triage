@@ -1,0 +1,152 @@
+{
+  "meta": {
+    "source_path": "C:\\Users\\<USER>\\.qwenworkcn\\workspace\\2026-12-17\\mwnqf9mv1xczmjuo\\work\\auto\\repo\\tests\\fixtures\\rftest_run.log",
+    "source_name": "rftest_run.log",
+    "sha256": "c25693ead9e3b7d08f4da859bd2c5045705ecc0a8c769cac79f59038fe377b9e",
+    "size_bytes": 2167,
+    "total_lines": 15,
+    "non_empty_lines": 15,
+    "reframework_lines": 15,
+    "first_timestamp": "2026-12-18 17:23:29.384",
+    "last_timestamp": "2026-12-18 17:23:30.500",
+    "duration_seconds": 1.116,
+    "level_counts": {
+      "info": 15
+    },
+    "first_info_timestamp": "2026-12-18 17:23:29.384",
+    "last_info_timestamp": "2026-12-18 17:23:30.500",
+    "info_line_count": 15
+  },
+  "call_stack_total": 0,
+  "kind_counts": {},
+  "fault_groups": [],
+  "invoke_errors": 0,
+  "invoke_error_methods": {},
+  "managed_exceptions": 0,
+  "managed_exception_types": {},
+  "suppressed_total": 0,
+  "suppressed_repeats": [],
+  "vmcontext_caught": 0,
+  "global_exceptions": [],
+  "scripts": [],
+  "test_suites": [
+    {
+      "suite": "regression",
+      "passed": 1,
+      "failed": 0,
+      "skipped": 1,
+      "pending": 0,
+      "pending_resolved": 0,
+      "done_pass": 1,
+      "done_fail": 0,
+      "done_skip": 1,
+      "done_snapshots": 1,
+      "counts_match_done": true,
+      "tests": [
+        {
+          "suite": "regression",
+          "name": "a string written into a two-dimensional string array is stored",
+          "status": "SKIP",
+          "detail": "no System.String[,] instance known in this game"
+        },
+        {
+          "suite": "regression",
+          "name": "require inside a coroutine that is collected afterwards",
+          "status": "PASS",
+          "detail": "300 coroutines, each collected right after its require, in 12 frames"
+        }
+      ]
+    },
+    {
+      "suite": "csharp",
+      "passed": 3,
+      "failed": 0,
+      "skipped": 0,
+      "pending": 1,
+      "pending_resolved": 1,
+      "done_pass": 3,
+      "done_fail": 1,
+      "done_skip": 0,
+      "done_snapshots": 2,
+      "counts_match_done": true,
+      "tests": [
+        {
+          "suite": "csharp",
+          "name": "Callback(UpdateBehavior, Pre) fires",
+          "status": "PASS",
+          "detail": "30 calls"
+        },
+        {
+          "suite": "csharp",
+          "name": "finalizing a released ManagedObject does not read unmapped native memory",
+          "status": "PENDING",
+          "detail": "pending: waiting for other tests before testing released ManagedObject finalization"
+        },
+        {
+          "suite": "csharp",
+          "name": "ValueType address stays fixed across compacting GC",
+          "status": "PASS",
+          "detail": "0 of 32 ValueTypes moved across compacting GC"
+        },
+        {
+          "suite": "csharp",
+          "name": "callback path check",
+          "status": "PASS",
+          "detail": "log C:\\Users\\<USER>\\AppData\\Local\\re2_framework_log.txt"
+        }
+      ]
+    },
+    {
+      "suite": "api",
+      "passed": 2,
+      "failed": 0,
+      "skipped": 0,
+      "pending": 0,
+      "pending_resolved": 0,
+      "done_pass": 2,
+      "done_fail": 0,
+      "done_skip": 0,
+      "done_snapshots": 1,
+      "counts_match_done": true,
+      "tests": [
+        {
+          "suite": "api",
+          "name": "sdk.hook: args, return value, SKIP_ORIGINAL, hook storage",
+          "status": "PASS",
+          "detail": ""
+        },
+        {
+          "suite": "api",
+          "name": "ValueType System.Enum calls stay correct under load (2000 per frame, 30 frames)",
+          "status": "PASS",
+          "detail": ""
+        }
+      ]
+    }
+  ],
+  "environment": {
+    "commit": "",
+    "tag": "",
+    "branch": "",
+    "build_date": "",
+    "build_time": "",
+    "commits_past_tag": "",
+    "game": "",
+    "game_module_base": "",
+    "game_module_size": "",
+    "game_path": "",
+    "tdb_version": "",
+    "os_version": "",
+    "plugins": []
+  },
+  "event_groups": [],
+  "sidecar": [],
+  "crash_dump": null,
+  "windows_events": [],
+  "warnings": [
+    "No Call stack dumps or invoke errors were found in this log, but rftest suite results are present (3 suite(s): 6 passed, 0 failed, 1 skipped, 1 pending unresolved).",
+    "1 test(s) are still pending/unresolved and the log has no clean shutdown line; the process may have been terminated abruptly (for example a silent CoreCLR failfast). Check the Windows Application event log (.NET Runtime / Application Error) for an unhandled exception stack."
+  ],
+  "avg_invoke_block_lines": null,
+  "median_invoke_block_lines": null
+}

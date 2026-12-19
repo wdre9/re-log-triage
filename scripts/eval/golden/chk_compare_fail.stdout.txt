@@ -1,0 +1,4 @@
+Check: rftest_after.log -> rftest_before.log (compare)
+  FAIL regression: 1 regressed/new failing test(s): csharp: Test A [PASS -> FAIL]
+  PASS dump-mismatch: no crash dump attached
+RESULT: FAIL (1 of 2 condition(s) failed)

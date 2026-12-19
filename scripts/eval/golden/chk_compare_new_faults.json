@@ -1,0 +1,18 @@
+{
+  "label": "rftest_after.log -> env_and_signals.log",
+  "mode": "compare",
+  "passed": false,
+  "failed_count": 1,
+  "conditions": [
+    {
+      "name": "new-fault-groups",
+      "passed": false,
+      "detail": "1 new fault group(s): global_crash 7ff100001234 Foo.bar x1"
+    },
+    {
+      "name": "dump-mismatch",
+      "passed": true,
+      "detail": "no crash dump attached"
+    }
+  ]
+}

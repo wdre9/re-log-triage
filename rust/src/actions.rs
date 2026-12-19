@@ -119,8 +119,11 @@ pub fn disable_plugin(game_dir: &Path, plugin: &str) -> Result<ActionRecord, Str
         )
     })?;
     let (id, dir) = new_action_dir(game_dir)?;
-    let rel = src.strip_prefix(game_dir).map(|p| p.to_path_buf()).unwrap_or_else(|_| PathBuf::from(name));
-    let dst = dir.join("plugin").join(&rel);
+    // Keep the backup path short (plugin file directly under plugin\) so long
+    // Steam library paths stay below the legacy Windows 260-character limit;
+    // the original location is recorded in manifest.json.
+    let file_name = src.file_name().map(|n| n.to_os_string()).unwrap_or_else(|| name.into());
+    let dst = dir.join("plugin").join(&file_name);
     if let Some(parent) = dst.parent() {
         std::fs::create_dir_all(parent).map_err(|e| format!("cannot create {}: {e}", parent.display()))?;
     }

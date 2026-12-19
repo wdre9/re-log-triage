@@ -1,0 +1,91 @@
+{
+  "meta": {
+    "source_path": "C:\\Users\\<USER>\\.qwenworkcn\\workspace\\2026-12-17\\mwnqf9mv1xczmjuo\\work\\auto\\repo\\tests\\fixtures\\scan_interleaved.log",
+    "source_name": "scan_interleaved.log",
+    "sha256": "1b09bf47058146f255108b90440b1c42477b7b5b24dc3ee5926d30ca6bef694d",
+    "size_bytes": 1017,
+    "total_lines": 19,
+    "non_empty_lines": 16,
+    "reframework_lines": 10,
+    "first_timestamp": "2026-02-01 12:00:00.000",
+    "last_timestamp": "2026-02-01 12:00:01.010",
+    "duration_seconds": 1.01,
+    "level_counts": {
+      "error": 7,
+      "info": 3
+    },
+    "first_info_timestamp": "2026-02-01 12:00:00.000",
+    "last_info_timestamp": "2026-02-01 12:00:01.001",
+    "info_line_count": 3
+  },
+  "call_stack_total": 1,
+  "kind_counts": {
+    "invoke": 1
+  },
+  "fault_groups": [
+    {
+      "kind": "invoke",
+      "rip": "aaaa1111",
+      "method": "Foo.bar",
+      "count": 1,
+      "first_seen": "2026-02-01 12:00:01.000",
+      "last_seen": "2026-02-01 12:00:01.000",
+      "sample_frames": [
+        "igTreeNode_StrStr0 [nearest export, no TDB] (C:\\Users\\<USER>\\Games\\RE4\\reframework\\dinput8.dll + 0x1111)",
+        "Foo.bar (C:\\Users\\<USER>\\Games\\RE4\\DD2.exe + 0x2222)",
+        "Deeper.other (C:\\Users\\<USER>\\Games\\RE4\\DD2.exe + 0x3333)"
+      ],
+      "registers": {
+        "SS": "2b",
+        "RCX": "0",
+        "RIP": "aaaa1111"
+      },
+      "avg_block_lines": 13.0,
+      "min_block_lines": 13,
+      "max_block_lines": 13
+    }
+  ],
+  "invoke_errors": 1,
+  "invoke_error_methods": {
+    "Foo.bar": 1
+  },
+  "managed_exceptions": 0,
+  "managed_exception_types": {},
+  "suppressed_total": 0,
+  "suppressed_repeats": [],
+  "vmcontext_caught": 0,
+  "global_exceptions": [],
+  "scripts": [
+    {
+      "path": "C:\\Users\\<USER>\\Games\\RE4\\reframework\\autorun\\test.lua",
+      "first_seen": "2026-02-01 12:00:00.000",
+      "last_seen": "2026-02-01 12:00:00.000",
+      "loads": 1
+    }
+  ],
+  "test_suites": [],
+  "environment": {
+    "commit": "",
+    "tag": "",
+    "branch": "",
+    "build_date": "",
+    "build_time": "",
+    "commits_past_tag": "",
+    "game": "",
+    "game_module_base": "",
+    "game_module_size": "",
+    "game_path": "",
+    "tdb_version": "",
+    "os_version": "",
+    "plugins": []
+  },
+  "event_groups": [],
+  "sidecar": [],
+  "crash_dump": null,
+  "windows_events": [],
+  "warnings": [
+    "1 invoke error line(s) were found, but no \"VMContext: Caught exception\" info lines are present. The translator's info messages were probably filtered by the log level. The last [info] line is at 2026-02-01 12:00:01.001."
+  ],
+  "avg_invoke_block_lines": 13.0,
+  "median_invoke_block_lines": 13
+}

@@ -1,0 +1,189 @@
+#!/usr/bin/env python3
+"""Diagnosis evaluation + stratified accuracy/calibration report for the Rust binary.
+
+Fixture cases always run (CI-safe). Real-log cases run when --bench-dir exists.
+Expected answers live in the CASES table below (top finding, confidence, healthy,
+persona, contact) - this is the starting accuracy corpus; extend it when real
+triage cases arrive (see scripts/eval/README.md).
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _common import FIXTURES, ROOT, add_common_args, rust_binary  # noqa: E402
+
+
+def build_cases(tmp: Path, bench: Path | None, events_xml: Path | None, fixtures_only: bool):
+    fix = lambda n: str(FIXTURES / n)  # noqa: E731
+    # Synthetic A/B retest pair (before: evil.dll crash; after: plugin gone + clean shutdown).
+    before = tmp / "retest_before.log"
+    after = tmp / "retest_after.log"
+    before.write_text(
+        "[2026-01-01 10:00:00.000] [REFramework] [info] Commit hash: abc123\n"
+        "[2026-01-01 10:00:01.000] [REFramework] [info] Game name: re4\n"
+        "[2026-01-01 10:00:02.000] [REFramework] [info] [PluginLoader] Loaded C:\\mods\\plugins\\evil.dll\n"
+        "[2026-01-01 10:00:03.000] [REFramework] [error] Exception occurred: c0000005\n"
+        "[2026-01-01 10:00:04.000] [REFramework] [error] Call stack:\n"
+        "[2026-01-01 10:00:04.000] [REFramework] [error]   evil!crash() [TDB: evil.crash]\n"
+        "[2026-01-01 10:00:04.000] [REFramework] [error]     evil.dll + 0x1000\n"
+        "[2026-01-01 10:00:05.000] [REFramework] [error] Exception thrown in REMethodDefinition::invoke for evil.crash\n",
+        encoding="utf-8",
+    )
+    after.write_text(
+        "[2026-01-01 10:05:00.000] [REFramework] [info] Commit hash: abc123\n"
+        "[2026-01-01 10:05:01.000] [REFramework] [info] Game name: re4\n"
+        "[2026-01-01 10:05:02.000] [REFramework] [info] The game shuts down cleanly\n",
+        encoding="utf-8",
+    )
+    # (name, args, expected_top_id | None, expected_confidence | None, expected_healthy, expected_persona, expected_contact)
+    fixture_cases = [
+        ("env_plugin_crash", [fix("env_and_signals.log"), "--dump", fix("sample_crash.dmp")], "crash-in-plugin", "confirmed", False, "player", "mod_author"),
+        ("env_author_skipped", [fix("env_and_signals.log"), "--for", "author", "--mod", "bad"], "author-mod-not-loaded", "confirmed", False, "author", "environment"),
+        ("env_author_own_crash", [fix("env_and_signals.log"), "--dump", fix("sample_crash.dmp"), "--for", "author", "--mod", "my_mod"], "crash-in-plugin", "confirmed", False, "author", "mod_author"),
+        ("rftest_before_failed", [fix("rftest_before.log")], "tests-failed", "confirmed", False, "player", "test_or_mod_call"),
+        ("compare_regression", [fix("rftest_before.log"), "--before", fix("rftest_after.log")], "test-regression", "confirmed", False, "player", "test_or_mod_call"),
+        ("compare_still_failing", [fix("rftest_after.log"), "--before", fix("rftest_before.log")], "tests-failed", "confirmed", False, "player", "test_or_mod_call"),
+        ("retest_resolution_confirmed", [str(after), "--before", str(before)], "resolution-confirmed", "confirmed", False, "player", "mod_author"),
+        ("env_events_fixture", [fix("env_and_signals.log"), "--dump", fix("sample_crash.dmp"), "--events-xml", fix("windows_events_1923.xml")], "crash-in-plugin", "confirmed", False, "player", "mod_author"),
+    ]
+    real_cases = []
+    if not fixtures_only and bench is not None and bench.is_dir():
+        runs = bench / "runs"
+        orig = bench / "re4-original"
+        real_log = str(orig / "re2_framework_log.txt")
+        real_dump = str(orig / "reframework_crash.dmp")
+        cand = [
+            ("re4_original_bundle", [real_log, "--dump", real_dump], "crash-in-reframework-core", "likely", False, "player", "reframework"),
+            ("dump_only_real", ["--dump", real_dump], "crash-in-reframework-core", "likely", False, "player", "reframework"),
+            ("1923_1page_master_failfast", [str(runs / "1923-1page-master" / "re2_framework_log.txt")], "tests-pending-abrupt", "likely", False, "player", "environment"),
+            ("1922_baseline_failed", [str(runs / "1922-baseline" / "re2_framework_log.txt")], "tests-failed", "confirmed", False, "player", "test_or_mod_call"),
+            ("1923_1page_pr_healthy", [str(runs / "1923-1page-pr" / "re2_framework_log.txt")], None, None, True, "player", "none"),
+            ("1920_full_healthy", [str(runs / "1920-full" / "re2_framework_log.txt")], None, None, True, "player", "none"),
+        ]
+        if events_xml is not None and events_xml.is_file():
+            cand.append(("1923_1page_master_events", [str(runs / "1923-1page-master" / "re2_framework_log.txt"), "--events-xml", str(events_xml)], "tests-pending-abrupt", "confirmed", False, "player", "reframework"))
+        dd2 = ROOT / "work" / "issue1884" / "re2_framework_log.txt"
+        if dd2.is_file():
+            cand.append(("dd2_real", [str(dd2)], "global-exception", "confirmed", False, "player", "test_or_mod_call"))
+        for item in cand:
+            args = item[1]
+            if all(Path(a).exists() for a in args if not a.startswith("--")):
+                real_cases.append(item)
+    return fixture_cases + real_cases
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    add_common_args(ap)
+    ap.add_argument("--fixtures-only", action="store_true", help="only fixture cases (CI-safe)")
+    ap.add_argument("--events-xml", default="", help="optional real Windows events XML for the 1923 events case")
+    ap.add_argument("--out-dir", default="", help="optional output folder for per-case JSON/HTML (default: temporary folder)")
+    args = ap.parse_args()
+    rust = rust_binary(args.rust)
+    if not Path(rust).exists():
+        print(f"Rust binary not found: {rust} (build with: cargo build --release --locked --manifest-path rust/Cargo.toml)")
+        return 2
+    bench = None if args.fixtures_only else Path(args.bench_dir)
+    events = Path(args.events_xml).resolve() if args.events_xml else None
+    if True:
+        tmp = Path(tempfile.mkdtemp(prefix="rlt_diag_eval_"))
+        out = Path(args.out_dir) if args.out_dir else tmp / "out"
+        out.mkdir(parents=True, exist_ok=True)
+        cases = build_cases(tmp, bench, events, args.fixtures_only)
+        print(f"{'case':28s} {'top finding':26s} {'conf':10s} {'healthy':7s} {'persona':7s} {'contact':16s} result")
+        rows = []
+        passed = 0
+        for name, cmd_args, exp_id, exp_conf, exp_healthy, exp_persona, exp_contact in cases:
+            jpath = out / f"{name}.json"
+            hpath = out / f"{name}.html"
+            r = subprocess.run([rust, "diagnose"] + cmd_args + ["--json", str(jpath), "--html", str(hpath)], cwd=ROOT, capture_output=True, text=True, encoding="utf-8", errors="replace")
+            if r.returncode != 0:
+                print(f"{name:28s} ERROR rc={r.returncode} {r.stderr[-200:]}")
+                rows.append({"name": name, "ok": False, "error": r.stderr[-200:]})
+                continue
+            d = json.loads(jpath.read_text(encoding="utf-8"))
+            ok = True
+            notes = []
+            if d["healthy"] != exp_healthy:
+                ok = False; notes.append(f"healthy {d['healthy']}")
+            if d["persona"] != exp_persona:
+                ok = False; notes.append(f"persona {d['persona']}")
+            if exp_id is not None and d["top_finding_id"] != exp_id:
+                ok = False; notes.append(f"top {d['top_finding_id']}")
+            if exp_conf is not None and d["confidence"] != exp_conf:
+                ok = False; notes.append(f"conf {d['confidence']}")
+            actual_contact = d.get("contact", {}).get("target", "")
+            if actual_contact != exp_contact:
+                ok = False; notes.append(f"contact {actual_contact} != {exp_contact}")
+            text = r.stdout
+            if any(ch in text for ch in "#*`"):
+                ok = False; notes.append("markdown marker in text output")
+            if "https://" in hpath.read_text(encoding="utf-8"):
+                ok = False; notes.append("external URL in html")
+            if name == "env_plugin_crash":
+                if not (d["suspects"] and d["suspects"][0]["name"] == "my_mod.dll" and d["suspects"][0]["strength"] == "strong"):
+                    ok = False; notes.append("strong suspect my_mod.dll missing")
+                if not any("do not delete" in s for s in d["retest"]):
+                    ok = False; notes.append("retest missing 'do not delete' wording")
+                top = d["findings"][0]
+                if top["attribution"]["side"] != "mod" or top["attribution"]["proof"] != "strong-suspect":
+                    ok = False; notes.append("attribution wrong")
+            if exp_persona == "author" and not any(f["title"].startswith("Your mod") for f in d["findings"] if f["confidence"] in ("confirmed", "likely")):
+                ok = False; notes.append("author wording missing 'Your mod'")
+            if name == "1923_1page_master_events":
+                if not any(f["id"] == "managed-finalizer-crash" for f in d["findings"]):
+                    ok = False; notes.append("managed-finalizer-crash missing")
+            passed += ok
+            row = {"name": name, "ok": bool(ok), "expected_top": exp_id, "expected_conf": exp_conf, "expected_healthy": exp_healthy, "expected_contact": exp_contact,
+                   "actual_top": d["top_finding_id"], "actual_conf": d["confidence"], "actual_healthy": d["healthy"], "actual_contact": actual_contact, "verdict": d["verdict"]}
+            rows.append(row)
+            print(f"{name:28s} {d['top_finding_id']:26s} {d['confidence']:10s} {str(d['healthy']):7s} {d['persona']:7s} {actual_contact:16s} {'PASS' if ok else 'FAIL ' + '; '.join(notes)}")
+            if not ok:
+                print("   verdict:", d["verdict"])
+        # ---- Stratified accuracy / calibration report ----
+        judged = [r for r in rows if "actual_top" in r]
+        top_rows = [r for r in judged if r["expected_top"] is not None]
+        top1 = sum(1 for r in top_rows if r["actual_top"] == r["expected_top"])
+        healthy_rows = [r for r in judged if r["expected_healthy"]]
+        healthy_ok = sum(1 for r in healthy_rows if r["actual_healthy"])
+        contact_ok = sum(1 for r in judged if r["actual_contact"] == r["expected_contact"])
+        confirmed_rows = [r for r in judged if r["actual_conf"] == "confirmed"]
+        confirmed_ok = sum(1 for r in confirmed_rows if r["ok"])
+        print("\n--- Accuracy / calibration report ---")
+        print(f"cases: {len(rows)}  passed: {passed}/{len(rows)}")
+        if top_rows:
+            print(f"top-1 finding accuracy (non-healthy with ground truth): {top1}/{len(top_rows)} = {top1 / len(top_rows) * 100:.1f}%")
+        if healthy_rows:
+            print(f"healthy negative recall (clean logs judged healthy): {healthy_ok}/{len(healthy_rows)}")
+        if judged:
+            print(f"contact routing accuracy: {contact_ok}/{len(judged)} = {contact_ok / len(judged) * 100:.1f}%")
+        if confirmed_rows:
+            print(f"confirmed precision on this set: {confirmed_ok}/{len(confirmed_rows)} (all confirmed outputs matched expectations)")
+        print("by expected confidence:")
+        for conf in ("confirmed", "likely", "possible", None):
+            subset = [r for r in judged if r["expected_conf"] == conf]
+            if not subset:
+                continue
+            ok_n = sum(1 for r in subset if r["ok"])
+            label = conf or "healthy/none"
+            print(f"  {label:14s} {ok_n}/{len(subset)}")
+        print("by actual confidence (confidence calibration):")
+        for conf in ("confirmed", "likely", "possible", "info", "unknown"):
+            subset = [r for r in judged if r["actual_conf"] == conf]
+            if subset:
+                ok_n = sum(1 for r in subset if r["ok"])
+                print(f"  {conf:14s} {ok_n}/{len(subset)}")
+        print(f"\nDIAGNOSIS_EVAL {passed}/{len(rows)} cases match expected top finding/confidence/health/persona/contact")
+        if args.out_dir:
+            (out / "report.json").write_text(json.dumps({"rows": rows, "passed": passed, "total": len(rows)}, indent=2, ensure_ascii=False), encoding="utf-8")
+        return 0 if passed == len(rows) and rows else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -85,6 +85,18 @@ fn steam_root_from_registry() -> Option<String> {
     None
 }
 
+pub const BACKUP_DIRNAME: &str = "re_log_triage_backup";
+
+/// True when any path component is our own backup folder. Backup snapshots
+/// (including the original `re2_fw_config.txt` / `re2_framework_log.txt` copies)
+/// must never be mistaken for live game evidence.
+pub fn is_backup_path(p: &Path) -> bool {
+    p.components().any(|c| {
+        let s = c.as_os_str().to_string_lossy();
+        s.eq_ignore_ascii_case(BACKUP_DIRNAME)
+    })
+}
+
 fn push_unique(list: &mut Vec<PathBuf>, p: PathBuf) {
     if p.as_os_str().is_empty() {
         return;
@@ -92,6 +104,31 @@ fn push_unique(list: &mut Vec<PathBuf>, p: PathBuf) {
     let key = p.to_string_lossy().to_lowercase();
     if !list.iter().any(|x| x.to_string_lossy().to_lowercase() == key) {
         list.push(p);
+    }
+}
+
+/// Scan a user/Steam-provided folder up to `max_depth` levels below it
+/// (0 = the folder itself, 2 = folder + children + grandchildren, e.g.
+/// `E:\Dev\rftest-bench\runs\1923-1page-master`). `re_log_triage_backup` subtrees
+/// are pruned at every level so action snapshots are never re-discovered.
+fn collect_scan_dir(dir: &Path, depth: usize, max_depth: usize, dirs: &mut Vec<PathBuf>) {
+    if depth > max_depth || is_backup_path(dir) {
+        return;
+    }
+    push_unique(dirs, dir.to_path_buf());
+    if depth == max_depth {
+        return;
+    }
+    if let Ok(rd) = std::fs::read_dir(dir) {
+        let mut children: Vec<PathBuf> = rd
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.is_dir() && !is_backup_path(p))
+            .collect();
+        children.sort();
+        for child in children {
+            collect_scan_dir(&child, depth + 1, max_depth, dirs);
+        }
     }
 }
 
@@ -128,10 +165,10 @@ fn candidate_game_dirs(extra_dirs: &[String]) -> Vec<PathBuf> {
         if let Ok(rd) = std::fs::read_dir(&common) {
             for entry in rd.flatten() {
                 let p = entry.path();
-                if p.is_dir() {
+                if p.is_dir() && !is_backup_path(&p) {
                     // Skip Steam's own runtime/tool folders to keep the scan quick.
                     let name = entry.file_name().to_string_lossy().to_lowercase();
-                    if name.contains("steamworks") || name.contains("proton") || name.contains("steam linux runtime") {
+                    if name.contains("steamworks") || name.contains("proton") || name.contains("steam linux runtime") || name == BACKUP_DIRNAME {
                         continue;
                     }
                     push_unique(&mut dirs, p);
@@ -152,16 +189,10 @@ fn candidate_game_dirs(extra_dirs: &[String]) -> Vec<PathBuf> {
     }
     for raw in scan {
         let base = PathBuf::from(raw.trim().trim_matches('"'));
-        if base.is_dir() {
-            push_unique(&mut dirs, base.clone());
-            if let Ok(rd) = std::fs::read_dir(&base) {
-                for entry in rd.flatten() {
-                    let p = entry.path();
-                    if p.is_dir() {
-                        push_unique(&mut dirs, p);
-                    }
-                }
-            }
+        if base.is_dir() && !is_backup_path(&base) {
+            // Depth 2: base, direct children and grandchildren (bench layout:
+            // rftest-bench\runs\<run-name>\re2_framework_log.txt).
+            collect_scan_dir(&base, 0, 2, &mut dirs);
         }
     }
     dirs
@@ -169,6 +200,9 @@ fn candidate_game_dirs(extra_dirs: &[String]) -> Vec<PathBuf> {
 
 /// Inspect one game folder and build a DiscoveredRun if it holds any REFramework evidence.
 pub fn probe_dir(dir: &Path) -> Option<DiscoveredRun> {
+    if is_backup_path(dir) {
+        return None;
+    }
     let log = file_str(&dir.join("re2_framework_log.txt"));
     let prev = file_str(&dir.join("re2_framework_log.prev.txt"));
     let dump = file_str(&dir.join("reframework_crash.dmp"));
@@ -246,5 +280,54 @@ mod tests {
         assert!(run.dump.is_some());
         assert!(run.prev_log.is_none());
         // Scratch files stay on disk: this project never deletes user-visible files.
+    }
+
+    #[test]
+    fn scan_depth_two_finds_bench_layout() {
+        let base = std::env::temp_dir().join(format!("rlt_discover_depth2_{}", std::process::id()));
+        let run_dir = base.join("runs").join("1923-1page-master");
+        let _ = std::fs::create_dir_all(&run_dir);
+        std::fs::write(run_dir.join("re2_framework_log.txt"), "x").unwrap();
+        std::fs::write(run_dir.join("re2_fw_config.txt"), "A=1\n").unwrap();
+        // Depth 3 (base/runs/a/b) must NOT be scanned.
+        let too_deep = base.join("runs").join("group").join("too-deep-run");
+        let _ = std::fs::create_dir_all(&too_deep);
+        std::fs::write(too_deep.join("re2_framework_log.txt"), "x").unwrap();
+        let runs = discover_runs(&[base.to_string_lossy().into_owned()]);
+        let hit = runs.iter().find(|r| r.game == "1923-1page-master");
+        assert!(hit.is_some(), "depth-2 run folder should be discovered");
+        let hit = hit.unwrap();
+        assert_eq!(hit.game_dir, run_dir.to_string_lossy());
+        assert!(hit.config.as_ref().map(|p| p.ends_with("re2_fw_config.txt")).unwrap_or(false));
+        assert!(runs.iter().all(|r| r.game != "too-deep-run"), "depth 3 must stay unscanned");
+    }
+
+    #[test]
+    fn backup_dirs_are_pruned_and_never_become_evidence() {
+        let base = std::env::temp_dir().join(format!("rlt_discover_backup_{}", std::process::id()));
+        let game = base.join("runs").join("GameActioned");
+        let backup = game.join(BACKUP_DIRNAME).join("20261219-010101");
+        let _ = std::fs::create_dir_all(&backup);
+        std::fs::write(game.join("re2_framework_log.txt"), "live log").unwrap();
+        std::fs::write(game.join("re2_fw_config.txt"), "LiveKey=1\n").unwrap();
+        // Snapshot copies inside the backup folder (older config + log + manifest).
+        std::fs::write(backup.join("re2_fw_config.txt"), "StaleBackupKey=1\n").unwrap();
+        std::fs::write(backup.join("before_log.txt"), "old log").unwrap();
+        std::fs::write(backup.join("re2_framework_log.txt"), "backup log").unwrap();
+        // A game-looking folder nested inside the backup must never be discovered.
+        let decoy = backup.join("DecoyGame");
+        let _ = std::fs::create_dir_all(&decoy);
+        std::fs::write(decoy.join("re2_framework_log.txt"), "decoy").unwrap();
+        // Passing the backup dir itself as a scan dir yields nothing.
+        let direct_backup = discover_runs(&[game.join(BACKUP_DIRNAME).to_string_lossy().into_owned()]);
+        assert!(direct_backup.iter().all(|r| !r.game_dir.to_lowercase().contains(BACKUP_DIRNAME)));
+        let runs = discover_runs(&[base.to_string_lossy().into_owned()]);
+        assert!(runs.iter().all(|r| !r.game_dir.to_lowercase().contains(BACKUP_DIRNAME) && r.game != "DecoyGame"));
+        let live = runs.iter().find(|r| r.game == "GameActioned").expect("live game discovered");
+        assert!(live.config.as_ref().unwrap().ends_with("GameActioned\\re2_fw_config.txt") || live.config.as_ref().unwrap().ends_with("GameActioned/re2_fw_config.txt"));
+        assert!(!live.config.as_ref().unwrap().to_lowercase().contains(BACKUP_DIRNAME));
+        assert!(probe_dir(&backup).is_none());
+        assert!(is_backup_path(&backup.join("anything")));
+        assert!(!is_backup_path(&game));
     }
 }

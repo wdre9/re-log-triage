@@ -1,0 +1,266 @@
+{
+  "meta": {
+    "source_path": "C:\\Users\\<USER>\\.qwenworkcn\\workspace\\2026-12-17\\mwnqf9mv1xczmjuo\\work\\auto\\repo\\tests\\fixtures\\env_and_signals.log",
+    "source_name": "env_and_signals.log",
+    "sha256": "c93234946dfbeec287e6caf32e75ecb0b0c6ac6692475f682ff6ff0de56efa0b",
+    "size_bytes": 3834,
+    "total_lines": 42,
+    "non_empty_lines": 41,
+    "reframework_lines": 39,
+    "first_timestamp": "2026-12-18 10:00:00.000",
+    "last_timestamp": "2026-12-18 10:00:10.100",
+    "duration_seconds": 10.1,
+    "level_counts": {
+      "error": 16,
+      "info": 22,
+      "warning": 1
+    },
+    "first_info_timestamp": "2026-12-18 10:00:00.000",
+    "last_info_timestamp": "2026-12-18 10:00:05.100",
+    "info_line_count": 22
+  },
+  "call_stack_total": 1,
+  "kind_counts": {
+    "global_crash": 1
+  },
+  "fault_groups": [
+    {
+      "kind": "global_crash",
+      "rip": "7ff100001234",
+      "method": "Foo.bar",
+      "count": 1,
+      "first_seen": "2026-12-18 10:00:10.000",
+      "last_seen": "2026-12-18 10:00:10.000",
+      "sample_frames": [
+        "my_mod!boom (C:\\Users\\<USER>\\Games\\TestGame\\reframework\\plugins\\my_mod.dll + 0x1234)"
+      ],
+      "registers": {
+        "RSP": "2efc3fdd08",
+        "RIP": "7ff100001234",
+        "RIP (exception record)": "7ff100001234"
+      },
+      "avg_block_lines": 4.0,
+      "min_block_lines": 4,
+      "max_block_lines": 4
+    }
+  ],
+  "invoke_errors": 0,
+  "invoke_error_methods": {},
+  "managed_exceptions": 0,
+  "managed_exception_types": {},
+  "suppressed_total": 0,
+  "suppressed_repeats": [],
+  "vmcontext_caught": 0,
+  "global_exceptions": [
+    {
+      "timestamp": "2026-12-18 10:00:10.000",
+      "code": "c0000005",
+      "rip": "7ff100001234",
+      "method": "Foo.bar",
+      "module_base": "7ff100000000",
+      "module_path": "C:\\Users\\<USER>\\Games\\TestGame\\reframework\\plugins\\my_mod.dll"
+    }
+  ],
+  "scripts": [
+    {
+      "path": "C:\\Users\\<USER>\\Games\\TestGame\\reframework\\autorun\\probe.lua",
+      "first_seen": "2026-12-18 10:00:03.000",
+      "last_seen": "2026-12-18 10:00:03.000",
+      "loads": 1
+    }
+  ],
+  "test_suites": [
+    {
+      "suite": "api",
+      "passed": 1,
+      "failed": 0,
+      "skipped": 0,
+      "pending": 0,
+      "pending_resolved": 0,
+      "done_pass": 1,
+      "done_fail": 0,
+      "done_skip": 0,
+      "done_snapshots": 1,
+      "counts_match_done": true,
+      "tests": [
+        {
+          "suite": "api",
+          "name": "log functions accept strings",
+          "status": "PASS",
+          "detail": "3 rows"
+        }
+      ]
+    }
+  ],
+  "environment": {
+    "commit": "abcdef1234567890abcdef1234567890abcdef12",
+    "tag": "v1.2.3",
+    "branch": "master",
+    "build_date": "18.12.2026",
+    "build_time": "09:30",
+    "commits_past_tag": "4",
+    "game": "re4",
+    "game_module_base": "7ff7667b0000",
+    "game_module_size": "e405000",
+    "game_path": "C:\\Users\\<USER>\\Games\\TestGame",
+    "tdb_version": "71",
+    "os_version": "10.0.22631",
+    "plugins": [
+      {
+        "name": "good.dll",
+        "path": "C:\\Users\\<USER>\\Games\\TestGame\\reframework\\plugins\\good.dll",
+        "status": "loaded",
+        "detail": "",
+        "required_version": "1.4.0"
+      },
+      {
+        "name": "bad.dll",
+        "path": "C:\\Users\\<USER>\\Games\\TestGame\\reframework\\plugins\\bad.dll",
+        "status": "skipped",
+        "detail": "Access is denied.",
+        "required_version": ""
+      }
+    ]
+  },
+  "event_groups": [
+    {
+      "component": "JSON",
+      "signature": "Failed to load file EnemyResistanceOverhaul\\chN.json: parse error at line N, column N",
+      "level": "error",
+      "count": 2,
+      "example": "[JSON] Failed to load file EnemyResistanceOverhaul\\ch230004.json: parse error at line 1, column 1",
+      "first_seen": "2026-12-18 10:00:04.200",
+      "last_seen": "2026-12-18 10:00:04.300",
+      "is_noise": false
+    },
+    {
+      "component": "Scan.cpp",
+      "signature": "Failed to find function start for 0xADDR, cannot resolve instruction",
+      "level": "error",
+      "count": 2,
+      "example": "[Scan.cpp:3101] Failed to find function start for 0x7ff657655c19, cannot resolve instruction",
+      "first_seen": "2026-12-18 10:00:04.000",
+      "last_seen": "2026-12-18 10:00:04.100",
+      "is_noise": false
+    },
+    {
+      "component": "MyMod",
+      "signature": "optional config missing",
+      "level": "warning",
+      "count": 1,
+      "example": "[MyMod] optional config missing",
+      "first_seen": "2026-12-18 10:00:04.400",
+      "last_seen": "2026-12-18 10:00:04.400",
+      "is_noise": false
+    },
+    {
+      "component": "IntegrityCheckBypass",
+      "signature": "Could not find sussy_result_N!",
+      "level": "error",
+      "count": 2,
+      "example": "[IntegrityCheckBypass]: Could not find sussy_result_2!",
+      "first_seen": "2026-12-18 10:00:04.600",
+      "last_seen": "2026-12-18 10:00:04.700",
+      "is_noise": true
+    },
+    {
+      "component": "IntegrityCheckBypass",
+      "signature": "Could not find stack destroyer!",
+      "level": "error",
+      "count": 1,
+      "example": "[IntegrityCheckBypass]: Could not find stack destroyer!",
+      "first_seen": "2026-12-18 10:00:04.800",
+      "last_seen": "2026-12-18 10:00:04.800",
+      "is_noise": true
+    },
+    {
+      "component": "IntegrityCheckBypass",
+      "signature": "Could not find sussy_constant usage!",
+      "level": "error",
+      "count": 1,
+      "example": "[IntegrityCheckBypass]: Could not find sussy_constant usage!",
+      "first_seen": "2026-12-18 10:00:04.500",
+      "last_seen": "2026-12-18 10:00:04.500",
+      "is_noise": true
+    }
+  ],
+  "sidecar": [],
+  "crash_dump": {
+    "source_name": "sample_crash.dmp",
+    "sha256": "81e2c9145bf4d3b95aaeeb48b180340dd44248b413174aed799ccd4198712441",
+    "size_bytes": 1468,
+    "exception_code": "c0000005",
+    "exception_address": "7ff100001234",
+    "exception_thread_id": 4321,
+    "faulting_module": "my_mod.dll",
+    "faulting_module_path": "C:\\Games\\TestGame\\reframework\\plugins\\my_mod.dll",
+    "faulting_module_base": "0x7ff100000000",
+    "faulting_module_offset": "0x1234",
+    "faulting_category": "plugin",
+    "module_count": 6,
+    "processor_arch": "x64",
+    "os_version": "10.0.22631",
+    "non_system_modules": [
+      {
+        "name": "game.exe",
+        "path": "C:\\Games\\TestGame\\game.exe",
+        "base": "0x140000000",
+        "size": 16777216,
+        "category": "game_exe"
+      },
+      {
+        "name": "dinput8.dll",
+        "path": "C:\\Games\\TestGame\\dinput8.dll",
+        "base": "0x7ff000000000",
+        "size": 23068672,
+        "category": "reframework"
+      },
+      {
+        "name": "my_mod.dll",
+        "path": "C:\\Games\\TestGame\\reframework\\plugins\\my_mod.dll",
+        "base": "0x7ff100000000",
+        "size": 65536,
+        "category": "plugin"
+      },
+      {
+        "name": "dxgi.dll",
+        "path": "C:\\Games\\TestGame\\dxgi.dll",
+        "base": "0x7ff300000000",
+        "size": 5242880,
+        "category": "game_dir"
+      },
+      {
+        "name": "gameoverlayrenderer64.dll",
+        "path": "C:\\Program Files (x86)\\Steam\\gameoverlayrenderer64.dll",
+        "base": "0x7ff200000000",
+        "size": 1572864,
+        "category": "other"
+      }
+    ],
+    "plugins": [
+      "my_mod.dll"
+    ],
+    "log_match": "match",
+    "log_note": "The dump exception (c0000005 at 0x7ff100001234) matches the last 'Exception occurred' block in the log (same module my_mod.dll, module base matches).",
+    "stackwalk": null,
+    "exception_kind": "access violation (read, null pointer)",
+    "exception_operation": "read",
+    "exception_access_address": "0x0",
+    "exception_parameters": [
+      "0x0",
+      "0x0"
+    ],
+    "registers": {},
+    "context_note": "",
+    "module_base_check": "match",
+    "stack_candidates": [],
+    "stack_scan_note": ""
+  },
+  "windows_events": [],
+  "warnings": [
+    "This log also contains rftest suite results; Call stack dumps in a test run may be triggered on purpose by one of the tests.",
+    "The crash dump exception is inside REFramework plugin my_mod.dll (+0x1234)."
+  ],
+  "avg_invoke_block_lines": null,
+  "median_invoke_block_lines": null
+}

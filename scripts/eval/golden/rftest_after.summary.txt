@@ -1,0 +1,18 @@
+REFramework log triage summary
+
+File: rftest_after.log
+SHA-256: 084e1012468664c3e764fabf8efba7929fe48b986c1adb0f47800d7da47e8284
+Lines: 6 total, 6 non-empty, 0 blank
+Session: 2026-12-18 16:51:20.000 to 2026-12-18 16:51:21.300 (1.3s)
+Call stack dumps: 0 total (0 invoke/translator, 0 global crash, 0 other)
+Invoke errors: 0; suppressed repeat lines: 0; managed exceptions: 0
+Unique fault groups: 0
+Test suites: 1 suite(s), 3 passed, 1 failed, 0 skipped, 0 pending unresolved
+  csharp: 3 passed, 1 failed, 0 skipped, 0 pending
+  Failed tests (1):
+    csharp: Test B -- 16 MiB array remained mapped after 120 frames
+
+Signals:
+  No Call stack dumps or invoke errors were found in this log, but rftest suite results are present (1 suite(s): 3 passed, 1 failed, 0 skipped, 0 pending unresolved).
+
+Block size definition: physical lines from the Call stack: line up to, but not including, the terminating Exception thrown in REMethodDefinition::invoke line or the Attempting to write dump line. Interleaved info/scan lines and blank lines are included. For other blocks, counting stops at the next Call stack: line or end of file.

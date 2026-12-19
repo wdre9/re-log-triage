@@ -1,0 +1,23 @@
+REFramework log triage summary
+
+File: rftest_run.log
+SHA-256: c25693ead9e3b7d08f4da859bd2c5045705ecc0a8c769cac79f59038fe377b9e
+Lines: 15 total, 15 non-empty, 0 blank
+Session: 2026-12-18 17:23:29.384 to 2026-12-18 17:23:30.500 (1.1s)
+Call stack dumps: 0 total (0 invoke/translator, 0 global crash, 0 other)
+Invoke errors: 0; suppressed repeat lines: 0; managed exceptions: 0
+Unique fault groups: 0
+Test suites: 3 suite(s), 6 passed, 0 failed, 1 skipped, 1 pending unresolved
+  regression: 1 passed, 0 failed, 1 skipped, 0 pending
+  csharp: 3 passed, 0 failed, 0 skipped, 1 pending, 1 pending resolved
+  api: 2 passed, 0 failed, 0 skipped, 0 pending
+  Unresolved pending tests (1):
+    csharp: finalizing a released ManagedObject does not read unmapped native memory -- pending: waiting for other tests before testing released ManagedObject finalization
+  Skipped tests (1):
+    regression: a string written into a two-dimensional string array is stored -- no System.String[,] instance known in this game
+
+Signals:
+  No Call stack dumps or invoke errors were found in this log, but rftest suite results are present (3 suite(s): 6 passed, 0 failed, 1 skipped, 1 pending unresolved).
+  1 test(s) are still pending/unresolved and the log has no clean shutdown line; the process may have been terminated abruptly (for example a silent CoreCLR failfast). Check the Windows Application event log (.NET Runtime / Application Error) for an unhandled exception stack.
+
+Block size definition: physical lines from the Call stack: line up to, but not including, the terminating Exception thrown in REMethodDefinition::invoke line or the Attempting to write dump line. Interleaved info/scan lines and blank lines are included. For other blocks, counting stops at the next Call stack: line or end of file.

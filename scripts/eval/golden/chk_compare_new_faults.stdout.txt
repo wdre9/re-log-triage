@@ -1,0 +1,4 @@
+Check: rftest_after.log -> env_and_signals.log (compare)
+  FAIL new-fault-groups: 1 new fault group(s): global_crash 7ff100001234 Foo.bar x1
+  PASS dump-mismatch: no crash dump attached
+RESULT: FAIL (1 of 2 condition(s) failed)

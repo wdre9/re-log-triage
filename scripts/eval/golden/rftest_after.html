@@ -1,0 +1,105 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>REFramework log triage — rftest_after.log</title>
+<style>
+:root{--bg:#f6f7f9;--card:#fff;--ink:#17202a;--muted:#5b6775;--line:#dfe4ea;--accent:#1f6feb;--accent-soft:#e8f0ff;--red:#b42318;--red-soft:#fef0ee;--amber:#8a5a00;--amber-soft:#fff6df;--green:#176b3a;--green-soft:#eaf7ef;--code:#f2f4f7;--radius:12px}
+@media (prefers-color-scheme:dark){:root{--bg:#0f1419;--card:#161d26;--ink:#e7ecf2;--muted:#9aa7b6;--line:#2a3441;--accent:#6aa5ff;--accent-soft:#18263b;--red:#ff8f84;--red-soft:#361c1a;--amber:#f2c56b;--amber-soft:#33280f;--green:#7ddba3;--green-soft:#15301f;--code:#0c1117}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.55 "Segoe UI",system-ui,-apple-system,"Helvetica Neue",Arial,"Microsoft YaHei",sans-serif}
+.wrap{max-width:1120px;margin:0 auto;padding:28px 18px 48px}
+header.top{display:flex;flex-direction:column;gap:8px;margin-bottom:22px}
+.eyebrow{font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:var(--accent);font-weight:700}
+h1{font-size:28px;line-height:1.2;margin:0}
+h2{font-size:19px;margin:28px 0 10px}
+h3{font-size:16px;margin:18px 0 8px}
+.sub{color:var(--muted);word-break:break-word}
+code{font:12.5px/1.45 Consolas,"Cascadia Mono",ui-monospace,SFMono-Regular,Menlo,monospace;background:var(--code);padding:1px 5px;border-radius:5px;word-break:break-word}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin:14px 0 6px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:12px 14px}
+.card .num{font-size:24px;font-weight:700;line-height:1.15;font-variant-numeric:tabular-nums}
+.card .lbl{font-size:12px;color:var(--muted);margin-top:3px}
+.panel{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:14px 16px;margin:10px 0}
+.signals{border-left:4px solid var(--amber);background:var(--amber-soft)}
+.signals ul{margin:6px 0 0;padding-left:20px}
+.meta{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:6px 18px;margin:0}
+.meta div{color:var(--muted);word-break:break-word}
+.meta b{color:var(--ink);font-weight:600}
+table{width:100%;border-collapse:collapse;font-size:13.5px}
+th,td{text-align:left;padding:8px 9px;border-bottom:1px solid var(--line);vertical-align:top}
+th{font-size:12px;color:var(--muted);text-transform:uppercase;letter-spacing:.04em;font-weight:700}
+td.num,th.num{text-align:right;font-variant-numeric:tabular-nums}
+tr:last-child td{border-bottom:0}
+.table-wrap{overflow-x:auto;border:1px solid var(--line);border-radius:var(--radius);background:var(--card)}
+.badge{display:inline-block;font-size:11.5px;font-weight:700;padding:2px 7px;border-radius:999px;white-space:nowrap}
+.k-invoke{background:var(--amber-soft);color:var(--amber)}
+.k-global_crash{background:var(--red-soft);color:var(--red)}
+.k-other{background:var(--accent-soft);color:var(--accent)}
+.bar{height:5px;background:var(--line);border-radius:99px;margin-top:5px;overflow:hidden}
+.bar span{display:block;height:100%;background:var(--accent);border-radius:99px}
+.toolbar{display:flex;gap:10px;align-items:center;margin:8px 0 10px;flex-wrap:wrap}
+.toolbar input{flex:1;min-width:220px;padding:8px 11px;border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--ink);font:inherit}
+.toolbar .hint{font-size:12.5px;color:var(--muted)}
+details{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:9px 12px;margin:8px 0}
+details summary{cursor:pointer;font-weight:600;word-break:break-word}
+details[open] summary{margin-bottom:8px}
+pre{background:var(--code);padding:10px 12px;border-radius:8px;overflow-x:auto;font:12px/1.5 Consolas,"Cascadia Mono",ui-monospace,monospace;white-space:pre;}
+.regs{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0 10px}
+.regs code{font-size:12px}
+.small{font-size:12.5px;color:var(--muted)}
+.delta-pos{color:var(--red);font-weight:700}
+.delta-neg{color:var(--green);font-weight:700}
+.delta-zero{color:var(--muted)}
+.two{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:12px}
+footer{margin-top:32px;color:var(--muted);font-size:12px;border-top:1px solid var(--line);padding-top:12px}
+@media(max-width:640px){h1{font-size:23px}.wrap{padding:18px 12px 36px}.card .num{font-size:21px}}
+</style>
+</head>
+<body>
+<div class="wrap">
+<header class="top">
+<div class="eyebrow">re-log-triage {{VERSION}} · REFramework log report</div>
+<h1>REFramework Log Triage</h1>
+<div class="sub"><code>rftest_after.log</code> · SHA-256 <code>084e1012468664c3…</code> · 660 bytes</div>
+</header>
+<div class="cards"><div class="card"><div class="num">0</div><div class="lbl">Call stack dumps</div></div><div class="card"><div class="num">0</div><div class="lbl">Invoke dump blocks</div></div><div class="card"><div class="num">0</div><div class="lbl">Global crash blocks</div></div><div class="card"><div class="num">0</div><div class="lbl">Invoke errors</div></div><div class="card"><div class="num">0</div><div class="lbl">Suppressed repeats</div></div><div class="card"><div class="num">0</div><div class="lbl">Managed exceptions</div></div><div class="card"><div class="num">0</div><div class="lbl">Unique fault groups</div></div><div class="card"><div class="num">1.3s</div><div class="lbl">Session length</div></div><div class="card"><div class="num">3</div><div class="lbl">Tests passed</div></div><div class="card"><div class="num">1</div><div class="lbl">Tests failed / pending</div></div></div>
+<div class="panel"><div class="meta"><div><b>Lines</b> · 6 total, 6 non-empty, 0 blank</div><div><b>Session</b> · 2026-12-18 16:51:20.000 → 2026-12-18 16:51:21.300</div><div><b>Log levels</b> · info=6</div><div><b>Info lines</b> · 6 (last: 2026-12-18 16:51:21.300)</div><div><b>SHA-256</b> · <code>084e1012468664c3e764fabf8efba7929fe48b986c1adb0f47800d7da47e8284</code></div></div></div>
+<div class="panel signals"><b>Signals</b><ul>
+<li>No Call stack dumps or invoke errors were found in this log, but rftest suite results are present (1 suite(s): 3 passed, 1 failed, 0 skipped, 0 pending unresolved).</li>
+</ul></div>
+<h2>Test suites</h2>
+<div class="panel"><b>1 suite(s)</b> · 3 passed · 1 failed · 0 skipped · 0 pending unresolved</div>
+<div class="table-wrap"><table><thead><tr><th>Suite</th><th class="num">Passed</th><th class="num">Failed</th><th class="num">Skipped</th><th class="num">Pending</th><th class="num">Pending resolved</th><th>Last DONE</th><th>Matches DONE</th></tr></thead><tbody>
+<tr><td><code>csharp</code></td><td class="num">3</td><td class="num">1</td><td class="num">0</td><td class="num">0</td><td class="num">0</td><td>pass=3 fail=1 skip=0 (1 snapshot(s))</td><td>yes</td></tr>
+</tbody></table></div>
+<p class="small">Test states are the last outcome logged per test name (pending entries overwritten by a later PASS are counted as pending resolved, not as failures).</p>
+<div class="panel"><b>Failed tests (1)</b><ul>
+<li><code>csharp</code>: <code>Test B</code> — 16 MiB array remained mapped after 120 frames</li>
+</ul></div>
+<h2>Fault groups</h2>
+<div class="panel">No Call stack dumps were found in this log.</div>
+<footer>Generated offline by re-log-triage {{VERSION}} at {{STAMP}}. Numbers are computed directly from the log file; no symbols, game process or network service were used. Paths are sanitised unless --no-sanitize was passed.</footer>
+</div>
+<script>
+(function(){
+  var input=document.getElementById('group-filter');
+  if(input){
+    input.addEventListener('input',function(){
+      var q=input.value.trim().toLowerCase();
+      var rows=document.querySelectorAll('#group-table tbody tr');
+      var shown=0;
+      rows.forEach(function(r){
+        var ok=!q||(r.getAttribute('data-search')||'').indexOf(q)!==-1;
+        r.style.display=ok?'':'none';
+        if(ok)shown++;
+      });
+      var c=document.getElementById('group-count');
+      if(c)c.textContent=shown+' / '+rows.length+' shown';
+    });
+  }
+})();
+</script>
+</body>
+</html>
