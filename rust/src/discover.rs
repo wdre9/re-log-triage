@@ -56,6 +56,7 @@ pub fn parse_library_folders(text: &str) -> Vec<String> {
     out
 }
 
+#[cfg(windows)]
 fn steam_root_from_registry() -> Option<String> {
     // `reg.exe` is a console tool: CREATE_NO_WINDOW keeps it invisible.
     use std::os::windows::process::CommandExt;
@@ -76,6 +77,11 @@ fn steam_root_from_registry() -> Option<String> {
             }
         }
     }
+    None
+}
+
+#[cfg(not(windows))]
+fn steam_root_from_registry() -> Option<String> {
     None
 }
 
