@@ -1,6 +1,6 @@
 {
   "meta": {
-    "source_path": "C:\\Users\\<USER>\\.qwenworkcn\\workspace\\2026-12-17\\mwnqf9mv1xczmjuo\\work\\auto\\repo\\tests\\fixtures\\rftest_before.log",
+    "source_path": "tests/fixtures/rftest_before.log",
     "source_name": "rftest_before.log",
     "sha256": "d0e2dcc8db9ae5c61d4bc86f6f87e3a856a0b14457571cdb5664a72e7170fa08",
     "size_bytes": 642,

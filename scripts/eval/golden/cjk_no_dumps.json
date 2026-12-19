@@ -1,6 +1,6 @@
 {
   "meta": {
-    "source_path": "C:\\Users\\<USER>\\.qwenworkcn\\workspace\\2026-12-17\\mwnqf9mv1xczmjuo\\work\\auto\\repo\\tests\\fixtures\\cjk_no_dumps.log",
+    "source_path": "tests/fixtures/cjk_no_dumps.log",
     "source_name": "cjk_no_dumps.log",
     "sha256": "0a3be698ab4fd672580cf0ed87779ddf2df3013a73bf4a7b35b014ab5a2d0cc5",
     "size_bytes": 588,

@@ -1,6 +1,6 @@
 {
   "meta": {
-    "source_path": "C:\\Users\\<USER>\\.qwenworkcn\\workspace\\2026-12-17\\mwnqf9mv1xczmjuo\\work\\auto\\repo\\tests\\fixtures\\suppressed.log",
+    "source_path": "tests/fixtures/suppressed.log",
     "source_name": "suppressed.log",
     "sha256": "2a23d8935a2a3e24a3f953d9b023222977165a9615da5f93aa1420775e874c56",
     "size_bytes": 2100,

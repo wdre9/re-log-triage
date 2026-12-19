@@ -75,5 +75,21 @@ def diff_json(a, b, path="", out=None):
     return out
 
 
+def normalize_json(obj):
+    """Make golden JSON cross-platform: meta.source_path is an absolute OS path in both implementations."""
+    if isinstance(obj, dict):
+        out = {}
+        for k, v in obj.items():
+            if k == "source_path" and isinstance(v, str):
+                base = v.replace("\\", "/").rsplit("/", 1)[-1]
+                out[k] = "tests/fixtures/" + base
+            else:
+                out[k] = normalize_json(v)
+        return out
+    if isinstance(obj, list):
+        return [normalize_json(x) for x in obj]
+    return obj
+
+
 def print_failure(prefix: str, msg: str):
     print(f"{prefix} {msg}", file=sys.stderr)

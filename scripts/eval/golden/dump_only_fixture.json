@@ -1,6 +1,6 @@
 {
   "meta": {
-    "source_path": "C:\\Users\\<USER>\\.qwenworkcn\\workspace\\2026-12-17\\mwnqf9mv1xczmjuo\\work\\auto\\repo\\tests\\fixtures\\sample_crash.dmp",
+    "source_path": "tests/fixtures/sample_crash.dmp",
     "source_name": "sample_crash.dmp",
     "sha256": "81e2c9145bf4d3b95aaeeb48b180340dd44248b413174aed799ccd4198712441",
     "size_bytes": 1468,

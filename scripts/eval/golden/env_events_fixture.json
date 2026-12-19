@@ -1,6 +1,6 @@
 {
   "meta": {
-    "source_path": "C:\\Users\\<USER>\\.qwenworkcn\\workspace\\2026-12-17\\mwnqf9mv1xczmjuo\\work\\auto\\repo\\tests\\fixtures\\env_and_signals.log",
+    "source_path": "tests/fixtures/env_and_signals.log",
     "source_name": "env_and_signals.log",
     "sha256": "c93234946dfbeec287e6caf32e75ecb0b0c6ac6692475f682ff6ff0de56efa0b",
     "size_bytes": 3834,

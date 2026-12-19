@@ -20,7 +20,7 @@ import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from _common import FIXTURES, ROOT, add_common_args, diff_json, norm_generated, python_env, rust_binary  # noqa: E402
+from _common import FIXTURES, ROOT, add_common_args, diff_json, norm_generated, normalize_json, python_env, rust_binary  # noqa: E402
 
 GOLDEN_DIR = Path(__file__).resolve().parent / "golden"
 
@@ -136,7 +136,7 @@ def update_golden(cases) -> int:
                     return 1
                 out["summary"].write_text(norm_generated(p.stdout), encoding="utf-8", newline="\n")
                 (GOLDEN_DIR / f"{name}.summary.txt").write_text(norm_generated(p.stdout), encoding="utf-8", newline="\n")
-                (GOLDEN_DIR / f"{name}.json").write_text(out["json"].read_text(encoding="utf-8"), encoding="utf-8", newline="\n")
+                (GOLDEN_DIR / f"{name}.json").write_text(json.dumps(normalize_json(json.loads(out["json"].read_text(encoding="utf-8"))), indent=2, ensure_ascii=False) + "\n", encoding="utf-8", newline="\n")
                 (GOLDEN_DIR / f"{name}.md").write_text(normalize_file("md", out["md"]), encoding="utf-8", newline="\n")
                 (GOLDEN_DIR / f"{name}.html").write_text(normalize_file("html", out["html"]), encoding="utf-8", newline="\n")
                 print(f"[golden:{name}] written")
@@ -146,7 +146,7 @@ def update_golden(cases) -> int:
             jpath = tmp / f"{name}.json"
             p = subprocess.run(py_cmd("check", args, ["--json", str(jpath)]), cwd=ROOT, env=python_env(), capture_output=True, text=True, encoding="utf-8")
             (GOLDEN_DIR / f"{name}.stdout.txt").write_text(p.stdout, encoding="utf-8", newline="\n")
-            (GOLDEN_DIR / f"{name}.json").write_text(jpath.read_text(encoding="utf-8"), encoding="utf-8", newline="\n")
+            (GOLDEN_DIR / f"{name}.json").write_text(json.dumps(normalize_json(json.loads(jpath.read_text(encoding="utf-8"))), indent=2, ensure_ascii=False) + "\n", encoding="utf-8", newline="\n")
             (GOLDEN_DIR / f"{name}.code.txt").write_text(str(p.returncode), encoding="utf-8", newline="\n")
             print(f"[golden:{name}] written")
     return 0
@@ -173,7 +173,7 @@ def check_golden(rust: str, cases) -> bool:
                 got_summary = norm_generated(r.stdout)
                 if got_summary != (GOLDEN_DIR / f"{name}.summary.txt").read_text(encoding="utf-8"):
                     ok = False; print(f"[golden:{name}] summary diff")
-                if diff_json(json.loads((GOLDEN_DIR / f"{name}.json").read_text(encoding="utf-8")), json.loads(out["json"].read_text(encoding="utf-8"))):
+                if diff_json(json.loads((GOLDEN_DIR / f"{name}.json").read_text(encoding="utf-8")), normalize_json(json.loads(out["json"].read_text(encoding="utf-8")))):
                     ok = False; print(f"[golden:{name}] json diff")
                 if normalize_file("md", out["md"]) != (GOLDEN_DIR / f"{name}.md").read_text(encoding="utf-8"):
                     ok = False; print(f"[golden:{name}] markdown diff")
@@ -193,7 +193,7 @@ def check_golden(rust: str, cases) -> bool:
                 ok = False; print(f"[golden:{name}] exit code diff")
             if r.stdout != (GOLDEN_DIR / f"{name}.stdout.txt").read_text(encoding="utf-8"):
                 ok = False; print(f"[golden:{name}] stdout diff")
-            if diff_json(json.loads((GOLDEN_DIR / f"{name}.json").read_text(encoding="utf-8")), json.loads(jpath.read_text(encoding="utf-8"))):
+            if diff_json(json.loads((GOLDEN_DIR / f"{name}.json").read_text(encoding="utf-8")), normalize_json(json.loads(jpath.read_text(encoding="utf-8")))):
                 ok = False; print(f"[golden:{name}] json diff")
             print(f"[golden:{name}] {'OK' if ok else 'DIFF'}")
             all_ok &= ok

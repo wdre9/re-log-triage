@@ -1,6 +1,6 @@
 {
   "meta": {
-    "source_path": "C:\\Users\\<USER>\\.qwenworkcn\\workspace\\2026-12-17\\mwnqf9mv1xczmjuo\\work\\auto\\repo\\tests\\fixtures\\scan_interleaved.log",
+    "source_path": "tests/fixtures/scan_interleaved.log",
     "source_name": "scan_interleaved.log",
     "sha256": "1b09bf47058146f255108b90440b1c42477b7b5b24dc3ee5926d30ca6bef694d",
     "size_bytes": 1017,

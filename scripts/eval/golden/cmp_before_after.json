@@ -1,7 +1,7 @@
 {
   "before": {
     "meta": {
-      "source_path": "C:\\Users\\<USER>\\.qwenworkcn\\workspace\\2026-12-17\\mwnqf9mv1xczmjuo\\work\\auto\\repo\\tests\\fixtures\\rftest_before.log",
+      "source_path": "tests/fixtures/rftest_before.log",
       "source_name": "rftest_before.log",
       "sha256": "d0e2dcc8db9ae5c61d4bc86f6f87e3a856a0b14457571cdb5664a72e7170fa08",
       "size_bytes": 642,
@@ -99,7 +99,7 @@
   },
   "after": {
     "meta": {
-      "source_path": "C:\\Users\\<USER>\\.qwenworkcn\\workspace\\2026-12-17\\mwnqf9mv1xczmjuo\\work\\auto\\repo\\tests\\fixtures\\rftest_after.log",
+      "source_path": "tests/fixtures/rftest_after.log",
       "source_name": "rftest_after.log",
       "sha256": "084e1012468664c3e764fabf8efba7929fe48b986c1adb0f47800d7da47e8284",
       "size_bytes": 660,

@@ -1,6 +1,6 @@
 {
   "meta": {
-    "source_path": "C:\\Users\\<USER>\\.qwenworkcn\\workspace\\2026-12-17\\mwnqf9mv1xczmjuo\\work\\auto\\repo\\tests\\fixtures\\sample.log",
+    "source_path": "tests/fixtures/sample.log",
     "source_name": "sample.log",
     "sha256": "df6a6c1b169ba9519e0d4db2dc615ceb119e6cb5d60d7bb1c543015283f86dbd",
     "size_bytes": 3741,
