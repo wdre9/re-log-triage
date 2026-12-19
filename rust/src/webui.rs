@@ -39,6 +39,9 @@ body { margin:0; font:15px/1.55 -apple-system,"Segoe UI",Roboto,"Microsoft YaHei
 header { padding:22px 24px 8px; max-width:980px; margin:0 auto; }
 h1 { margin:0 0 4px; font-size:22px; letter-spacing:-.01em; }
 .sub { color:var(--muted); font-size:13px; }
+.lang-switch { float:right; font-size:13px; font-weight:600; }
+.lang-switch a { color:var(--accent); text-decoration:none; }
+.lang-switch a.active { text-decoration:underline; }
 main { max-width:980px; margin:0 auto; padding:8px 24px 40px; }
 .panel { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:16px 18px; margin:14px 0; }
 .modes { display:flex; gap:10px; flex-wrap:wrap; align-items:center; margin-bottom:12px; }
@@ -108,7 +111,7 @@ footer { color:var(--muted); font-size:12px; text-align:center; padding:0 24px 2
 </head>
 <body>
 <header>
-  <h1>re-log-triage <span class="sub">v__VERSION__ · 一键诊断</span></h1>
+  <h1>re-log-triage <span class="sub">v__VERSION__ · 一键诊断</span><span class="lang-switch"><a href="#" id="setLangZh" title="中文">ZH</a> / <a href="#" id="setLangEn" title="English">EN</a></span></h1>
   <div class="sub">纯本地运行（127.0.0.1），文件不离开这台电脑 · Offline, evidence-based triage. No Python needed.</div>
 </header>
 <main>
@@ -176,6 +179,13 @@ footer { color:var(--muted); font-size:12px; text-align:center; padding:0 24px 2
 <footer>re-log-triage-rs · 证据驱动诊断 · 不删除任何文件 · 结论附置信度与证据</footer>
 <script>
 (function(){
+  var LANG = "__UI_LANG__";
+  (function(){
+    var q=new URLSearchParams(window.location.search);
+    function bindLang(id, code){ var a=$(id); if(!a) return; if(LANG===code) a.className='active';
+      a.addEventListener('click', function(ev){ ev.preventDefault(); q.set('lang', code); q.set('token', TOKEN); window.location.search=q.toString(); }); }
+    window.__bindLang=function(){ bindLang('setLangZh','zh'); bindLang('setLangEn','en'); };
+  })();
   var state = { after:null, before:null, dump:null, persona:'player', busy:false, lastHtml:'', askCard:'', runs:[], autoRun:null, autoRunIndex:-1, lastMeta:null };
   var $ = function(id){ return document.getElementById(id); };
   var TOKEN = new URLSearchParams(window.location.search).get('token') || '';
@@ -435,7 +445,7 @@ footer { color:var(--muted); font-size:12px; text-align:center; padding:0 24px 2
     var run=state.runs && state.runs[index]; if(!run) return;
     state.busy=true; refresh(); setStatus('正在读取 '+(run.game||'游戏')+' 的日志并诊断…', false);
     try{
-      var payload={ auto:{ index:index }, persona:state.persona, mod:$('modName').value.trim(), sanitize:$('sanitize').checked, events:$('events').checked };
+      var payload={ auto:{ index:index }, persona:state.persona, mod:$('modName').value.trim(), sanitize:$('sanitize').checked, events:$('events').checked, lang:LANG };
       var resp = await fetch('/api/diagnose', { method:'POST', headers:{'Content-Type':'application/json','X-RLT-Token':TOKEN}, body: JSON.stringify(payload) });
       var data=null; try{ data=await resp.json(); }catch(e){ data=null; }
       if(!resp.ok) throw new Error((data && data.error) ? data.error : ('服务返回错误 '+resp.status));
@@ -472,7 +482,7 @@ footer { color:var(--muted); font-size:12px; text-align:center; padding:0 24px 2
     if(!state.after && !state.dump){ setStatus('请先选择一份日志（或崩溃转储）。', true); return; }
     state.busy=true; state.autoRun=null; state.autoRunIndex=-1; state.lastMeta=null; refresh(); setStatus('正在本地分析并生成诊断…', false);
     try{
-      var payload = { persona: state.persona, mod: $('modName').value.trim(), sanitize: $('sanitize').checked, events: $('events').checked };
+      var payload = { persona: state.persona, mod: $('modName').value.trim(), sanitize: $('sanitize').checked, events: $('events').checked, lang: LANG };
       if(state.after){ payload.log = { filename: state.after.name, text: await readText(state.after) }; }
       if(state.before){ payload.before = { filename: state.before.name, text: await readText(state.before) }; }
       if(state.dump){ payload.dump = { filename: state.dump.name, data_base64: await readBase64(state.dump) }; }
@@ -513,6 +523,7 @@ footer { color:var(--muted); font-size:12px; text-align:center; padding:0 24px 2
   wireDrop('slotAfter','fileAfter','after'); wireDrop('slotBefore','fileBefore','before'); wireDrop('slotDump','fileDump','dump');
   $('rescan').addEventListener('click', function(){ autoDiscover(); });
   refresh();
+  if(window.__bindLang) window.__bindLang();
   autoDiscover();
 })();
 </script>
@@ -570,7 +581,8 @@ pub fn api_diagnose(payload: &Value) -> Result<Value, String> {
         return Err("provide a log (and/or a crash dump)".to_string());
     }
     let use_events = payload.get("events").and_then(|v| v.as_bool()).unwrap_or(false);
-    let opts = DiagOptions { persona: persona.clone(), mod_name: mod_name.clone() };
+    let lang = crate::i18n::Lang::from_loose(payload.get("lang").and_then(|v| v.as_str()));
+    let opts = DiagOptions { persona: persona.clone(), mod_name: mod_name.clone(), lang };
 
     // Analyzed (newer) log or dump-only.
     let mut after: AnalysisResult = if let Some(log) = log_obj {
@@ -630,14 +642,14 @@ pub fn api_diagnose(payload: &Value) -> Result<Value, String> {
         let b = analyze_bytes(text.as_bytes(), &name, "", sanitize);
         let cmp = compare_analyses(&b, &after);
         let report = diagnose_compare(&cmp, &opts);
-        let summary_text = render_comparison_summary(&cmp);
+        let summary_text = crate::render::render_comparison_summary_lang(&cmp, lang);
         (report, summary_text)
     } else {
         let report = diagnose_single(&after, &opts);
-        let summary_text = render_analysis_summary(&after);
+        let summary_text = crate::render::render_analysis_summary_lang(&after, lang);
         (report, summary_text)
     };
-    let summary = build_summary_view(&after);
+    let summary = build_summary_view(&after, lang);
     let html = render_diagnosis_html(&report);
     let ask_card = render_ask_card(&report);
     Ok(json!({ "report": report, "summary": summary, "summary_text": summary_text, "html": html, "ask_card": ask_card }))
@@ -756,13 +768,15 @@ pub fn api_actions(payload: &Value, extra_dirs: &[String]) -> Result<Value, Stri
 }
 
 /// Structured "summary analysis" shown directly in the UI page below the drop area.
-fn build_summary_view(result: &AnalysisResult) -> Value {
+fn build_summary_view(result: &AnalysisResult, lang: crate::i18n::Lang) -> Value {
+    let zh = lang.is_zh();
     let m = &result.meta;
     let env = &result.environment;
     let (passed, failed, skipped, pending, resolved) = test_totals(&result.test_suites);
     let session = match (&m.first_timestamp, &m.last_timestamp) {
-        (Some(f), Some(l)) => format!("{f} → {l}（{}）", fmt_duration_short(m.duration_seconds)),
-        _ => "未识别到时间戳".to_string(),
+        (Some(f), Some(l)) if zh => format!("{f} → {l}（{}）", fmt_duration_short(m.duration_seconds)),
+        (Some(f), Some(l)) => format!("{f} → {l} ({})", fmt_duration_short(m.duration_seconds)),
+        _ => if zh { "未识别到时间戳".to_string() } else { "No timestamps recognised".to_string() },
     };
     let env_text = if env.has_data() {
         let mut bits = env_ref_text(env);
@@ -773,29 +787,42 @@ fn build_summary_view(result: &AnalysisResult) -> Value {
         }
         bits
     } else {
-        "未识别到环境信息".to_string()
+        if zh { "未识别到环境信息".to_string() } else { "No environment info recognised".to_string() }
     };
     let loaded = env.plugins.iter().filter(|p| p.status == "loaded").count();
     let skipped_plugins = env.plugins.iter().filter(|p| p.status == "skipped").count();
     let other_plugins = env.plugins.len().saturating_sub(loaded + skipped_plugins);
     let plugins_text = if env.plugins.is_empty() {
-        "无插件记录".to_string()
+        if zh { "无插件记录".to_string() } else { "No plugins recorded".to_string() }
     } else {
         format!("{loaded} loaded, {skipped_plugins} skipped, {other_plugins} referenced")
     };
-    let dumps_text = format!(
-        "{} dumps（{} invoke, {} global crash, {} other）；{} invoke errors；{} managed exceptions；{} suppressed",
-        fmt_commas(result.call_stack_total),
-        fmt_commas(*result.kind_counts.get("invoke").unwrap_or(&0)),
-        fmt_commas(*result.kind_counts.get("global_crash").unwrap_or(&0)),
-        fmt_commas(*result.kind_counts.get("other").unwrap_or(&0)),
-        fmt_commas(result.invoke_errors),
-        fmt_commas(result.managed_exceptions),
-        fmt_commas(result.suppressed_total)
-    );
-    let tests_text = if result.test_suites.is_empty() {
-        "无测试套件".to_string()
+    let dumps_text = if zh {
+        format!(
+            "{} dumps（{} invoke, {} global crash, {} other）；{} invoke errors；{} managed exceptions；{} suppressed",
+            fmt_commas(result.call_stack_total),
+            fmt_commas(*result.kind_counts.get("invoke").unwrap_or(&0)),
+            fmt_commas(*result.kind_counts.get("global_crash").unwrap_or(&0)),
+            fmt_commas(*result.kind_counts.get("other").unwrap_or(&0)),
+            fmt_commas(result.invoke_errors),
+            fmt_commas(result.managed_exceptions),
+            fmt_commas(result.suppressed_total)
+        )
     } else {
+        format!(
+            "{} dumps ({} invoke, {} global crash, {} other); {} invoke errors; {} managed exceptions; {} suppressed",
+            fmt_commas(result.call_stack_total),
+            fmt_commas(*result.kind_counts.get("invoke").unwrap_or(&0)),
+            fmt_commas(*result.kind_counts.get("global_crash").unwrap_or(&0)),
+            fmt_commas(*result.kind_counts.get("other").unwrap_or(&0)),
+            fmt_commas(result.invoke_errors),
+            fmt_commas(result.managed_exceptions),
+            fmt_commas(result.suppressed_total)
+        )
+    };
+    let tests_text = if result.test_suites.is_empty() {
+        if zh { "无测试套件".to_string() } else { "No test suites".to_string() }
+    } else if zh {
         format!(
             "{} 套件：{} passed, {} failed, {} skipped, {} pending unresolved{}",
             result.test_suites.len(),
@@ -805,38 +832,55 @@ fn build_summary_view(result: &AnalysisResult) -> Value {
             fmt_commas(pending),
             if resolved > 0 { format!(", {} pending resolved", fmt_commas(resolved)) } else { String::new() }
         )
+    } else {
+        format!(
+            "{} suite(s): {} passed, {} failed, {} skipped, {} pending unresolved{}",
+            result.test_suites.len(),
+            fmt_commas(passed),
+            fmt_commas(failed),
+            fmt_commas(skipped),
+            fmt_commas(pending),
+            if resolved > 0 { format!(", {} pending resolved", fmt_commas(resolved)) } else { String::new() }
+        )
     };
     let crash_text = match &result.crash_dump {
-        None => "未附带崩溃转储".to_string(),
+        None => if zh { "未附带崩溃转储".to_string() } else { "No crash dump attached".to_string() },
         Some(d) if d.exception_address.is_empty() => format!("{}: no exception stream", d.source_name),
-        Some(d) => format!(
-            "{}: 0x{} {} @ 0x{}（thread {}）→ {} + {}（{}）；log cross-check: {}",
-            d.source_name,
-            d.exception_code,
-            d.exception_kind,
-            d.exception_address,
-            d.exception_thread_id.map(|t| t.to_string()).unwrap_or_else(|| "?".to_string()),
-            if d.faulting_module.is_empty() { "(unmapped)" } else { &d.faulting_module },
-            d.faulting_module_offset,
-            crate::models::dump_category_label(&d.faulting_category),
-            d.log_match
-        ),
+        Some(d) => {
+            let base = format!(
+                "{}: 0x{} {} @ 0x{}{} {} + {} ({})",
+                d.source_name,
+                d.exception_code,
+                d.exception_kind,
+                d.exception_address,
+                if zh { format!("（thread {}）", d.exception_thread_id.map(|t| t.to_string()).unwrap_or_else(|| "?".to_string())) } else { format!(" (thread {})", d.exception_thread_id.map(|t| t.to_string()).unwrap_or_else(|| "?".to_string())) },
+                if d.faulting_module.is_empty() { "(unmapped)" } else { &d.faulting_module },
+                d.faulting_module_offset,
+                crate::models::dump_category_label(&d.faulting_category),
+            );
+            format!("{base}{}log cross-check: {}", if zh { "；" } else { "; " }, d.log_match)
+        }
     };
     let events_text = if result.windows_events.is_empty() {
-        "未匹配到 Windows 事件（可勾选“查询 Windows 事件日志”或使用 CLI --events-xml）".to_string()
+        if zh {
+            "未匹配到 Windows 事件（可勾选“查询 Windows 事件日志”或使用 CLI --events-xml）".to_string()
+        } else {
+            "No Windows events matched (enable the Windows event log query or use CLI --events-xml)".to_string()
+        }
     } else {
         result.windows_events.iter().map(describe_event).collect::<Vec<_>>().join("\n")
     };
+    let label = |zh_label: &str, en_label: &str| if zh { zh_label.to_string() } else { en_label.to_string() };
     let facts = json!([
-        {"label": "文件 / File", "value": m.source_name},
-        {"label": "行数 / Lines", "value": format!("{} 行（{} 非空，{} 空行）", fmt_commas(m.total_lines), fmt_commas(m.non_empty_lines), fmt_commas(m.total_lines.saturating_sub(m.non_empty_lines)))},
-        {"label": "会话 / Session", "value": session},
-        {"label": "环境 / Environment", "value": env_text},
-        {"label": "插件 / Plugins", "value": plugins_text},
-        {"label": "调用栈与异常 / Dumps", "value": dumps_text},
-        {"label": "测试 / Tests", "value": tests_text},
-        {"label": "崩溃转储 / Crash dump", "value": crash_text},
-        {"label": "Windows 事件 / Events", "value": events_text},
+        {"label": label("文件 / File", "File"), "value": m.source_name},
+        {"label": label("行数 / Lines", "Lines"), "value": if zh { format!("{} 行（{} 非空，{} 空行）", fmt_commas(m.total_lines), fmt_commas(m.non_empty_lines), fmt_commas(m.total_lines.saturating_sub(m.non_empty_lines))) } else { format!("{} lines ({} non-empty, {} blank)", fmt_commas(m.total_lines), fmt_commas(m.non_empty_lines), fmt_commas(m.total_lines.saturating_sub(m.non_empty_lines))) }},
+        {"label": label("会话 / Session", "Session"), "value": session},
+        {"label": label("环境 / Environment", "Environment"), "value": env_text},
+        {"label": label("插件 / Plugins", "Plugins"), "value": plugins_text},
+        {"label": label("调用栈与异常 / Dumps", "Dumps"), "value": dumps_text},
+        {"label": label("测试 / Tests", "Tests"), "value": tests_text},
+        {"label": label("崩溃转储 / Crash dump", "Crash dump"), "value": crash_text},
+        {"label": label("Windows 事件 / Events", "Events"), "value": events_text},
     ]);
 
     let mut sections: Vec<Value> = Vec::new();
@@ -852,7 +896,7 @@ fn build_summary_view(result: &AnalysisResult) -> Value {
         }
     }
     if !test_lines.is_empty() {
-        sections.push(json!({"title": "测试详情 / Tests", "lines": test_lines}));
+        sections.push(json!({"title": if zh { "测试详情 / Tests" } else { "Test details" }, "lines": test_lines}));
     }
     let fault_lines: Vec<String> = result
         .fault_groups
@@ -861,7 +905,7 @@ fn build_summary_view(result: &AnalysisResult) -> Value {
         .map(|g| format!("{} dump(s): {} · RIP {} · {}", g.count, kind_label(&g.kind), format_hex(&g.rip), g.method))
         .collect();
     if !fault_lines.is_empty() {
-        sections.push(json!({"title": "故障组 Top / Fault groups", "lines": fault_lines}));
+        sections.push(json!({"title": if zh { "故障组 Top / Fault groups" } else { "Top fault groups" }, "lines": fault_lines}));
     }
     let actionable: Vec<&crate::models::LogEventGroup> = result.event_groups.iter().filter(|g| !g.is_noise).collect();
     if !actionable.is_empty() {
@@ -870,11 +914,11 @@ fn build_summary_view(result: &AnalysisResult) -> Value {
             .take(5)
             .map(|g| format!("{}x [{}] {}: {}", g.count, g.level, g.component, clip_detail(&g.signature, 120)))
             .collect();
-        sections.push(json!({"title": "错误/警告摘要 Top / Error digest", "lines": lines}));
+        sections.push(json!({"title": if zh { "错误/警告摘要 Top / Error digest" } else { "Top error/warning digest" }, "lines": lines}));
     }
     if !result.warnings.is_empty() {
         let lines: Vec<String> = result.warnings.iter().take(8).cloned().collect();
-        sections.push(json!({"title": "信号 / Signals", "lines": lines}));
+        sections.push(json!({"title": if zh { "信号 / Signals" } else { "Signals" }, "lines": lines}));
     }
     json!({"facts": facts, "sections": sections})
 }
@@ -1001,6 +1045,7 @@ struct ServerCtx {
     last: Mutex<Instant>,
     idle: Duration,
     extra_dirs: Vec<String>,
+    default_lang: crate::i18n::Lang,
 }
 
 fn make_token() -> String {
@@ -1014,6 +1059,22 @@ fn make_token() -> String {
     h.update(addr.to_le_bytes());
     let hex = format!("{:x}", h.finalize());
     hex.chars().take(32).collect()
+}
+
+/// Translate the single-page UI template into English when requested; Chinese is the source text.
+fn localize_page(html: &str, lang: crate::i18n::Lang) -> String {
+    crate::webui_i18n::localize_page(html, lang)
+}
+
+fn query_param(query: &str, wanted: &str) -> Option<String> {
+    for part in query.split('&') {
+        if let Some((k, v)) = part.split_once('=') {
+            if k == wanted {
+                return Some(v.to_string());
+            }
+        }
+    }
+    None
 }
 
 fn query_token(query: &str) -> Option<String> {
@@ -1136,7 +1197,10 @@ fn handle_client_secure(mut stream: TcpStream, ctx: Arc<ServerCtx>) {
                     respond(&mut stream, "403 Forbidden", "text/plain; charset=utf-8", msg.as_bytes());
                     return;
                 }
-                let page = PAGE_HTML.replace("__VERSION__", VERSION);
+                let lang = query_param(query, "lang")
+                    .map(|v| crate::i18n::Lang::from_loose(Some(v.as_str())))
+                    .unwrap_or(ctx.default_lang);
+                let page = localize_page(&PAGE_HTML.replace("__VERSION__", VERSION), lang);
                 respond(&mut stream, "200 OK", "text/html; charset=utf-8", page.as_bytes());
             }
             "/healthz" => respond_json(&mut stream, "200 OK", &json!({"ok": true, "version": VERSION})),
@@ -1168,7 +1232,7 @@ fn launch_browser(url: &str) {
     });
 }
 
-fn serve_loop(listener: TcpListener, token: String, open_browser: bool, idle_secs: u64, announce: bool, extra_dirs: Vec<String>) -> Result<(), String> {
+fn serve_loop(listener: TcpListener, token: String, open_browser: bool, idle_secs: u64, announce: bool, extra_dirs: Vec<String>, default_lang: crate::i18n::Lang) -> Result<(), String> {
     let addr = listener.local_addr().map_err(|e| e.to_string())?;
     let port = addr.port();
     let url = format!("http://127.0.0.1:{port}/?token={token}");
@@ -1188,6 +1252,7 @@ fn serve_loop(listener: TcpListener, token: String, open_browser: bool, idle_sec
         last: Mutex::new(Instant::now()),
         idle: Duration::from_secs(idle_secs),
         extra_dirs,
+        default_lang,
     });
     loop {
         match listener.accept() {
@@ -1216,11 +1281,11 @@ fn serve_loop(listener: TcpListener, token: String, open_browser: bool, idle_sec
 
 /// Bind 127.0.0.1:port (0 = any free port); if a fixed port is busy, fall back to any free port.
 pub fn serve(port: u16, open_browser: bool, idle_secs: u64) -> Result<(), String> {
-    serve_with_dirs(port, open_browser, idle_secs, Vec::new())
+    serve_with_dirs(port, open_browser, idle_secs, Vec::new(), crate::i18n::global())
 }
 
-/// Same as `serve` but with extra folders to scan for REFramework logs (`--scan-dir`).
-pub fn serve_with_dirs(port: u16, open_browser: bool, idle_secs: u64, extra_dirs: Vec<String>) -> Result<(), String> {
+/// Same as `serve` but with extra folders to scan for REFramework logs (`--scan-dir`) and a default UI language.
+pub fn serve_with_dirs(port: u16, open_browser: bool, idle_secs: u64, extra_dirs: Vec<String>, lang: crate::i18n::Lang) -> Result<(), String> {
     let listener = match TcpListener::bind(("127.0.0.1", port)) {
         Ok(l) => l,
         Err(e) if port != 0 => {
@@ -1230,7 +1295,7 @@ pub fn serve_with_dirs(port: u16, open_browser: bool, idle_secs: u64, extra_dirs
         Err(e) => return Err(format!("could not bind 127.0.0.1:{port}: {e}")),
     };
     let token = make_token();
-    serve_loop(listener, token, open_browser, idle_secs, true, extra_dirs)
+    serve_loop(listener, token, open_browser, idle_secs, true, extra_dirs, lang)
 }
 
 /// For tests: bind 127.0.0.1:0 and return (port, token, join handle).
@@ -1240,7 +1305,7 @@ pub fn spawn_test_server() -> Result<(u16, String, thread::JoinHandle<()>), Stri
     let token = make_token();
     let token_clone = token.clone();
     let handle = thread::spawn(move || {
-        let _ = serve_loop(listener, token_clone, false, 0, false, Vec::new());
+        let _ = serve_loop(listener, token_clone, false, 0, false, Vec::new(), crate::i18n::Lang::En);
     });
     Ok((port, token, handle))
 }

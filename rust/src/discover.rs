@@ -134,44 +134,48 @@ fn collect_scan_dir(dir: &Path, depth: usize, max_depth: usize, dirs: &mut Vec<P
 
 fn candidate_game_dirs(extra_dirs: &[String]) -> Vec<PathBuf> {
     let mut dirs: Vec<PathBuf> = Vec::new();
-    let mut roots: Vec<PathBuf> = Vec::new();
-    if let Some(r) = steam_root_from_registry() {
-        push_unique(&mut roots, PathBuf::from(r));
-    }
-    for r in [
-        r"C:\Program Files (x86)\Steam",
-        r"C:\Program Files\Steam",
-        r"D:\Steam",
-        r"D:\SteamLibrary",
-        r"E:\SteamLibrary",
-        r"C:\SteamLibrary",
-        r"E:\Steam",
-        r"F:\SteamLibrary",
-    ] {
-        push_unique(&mut roots, PathBuf::from(r));
-    }
-    let mut libraries: Vec<PathBuf> = Vec::new();
-    for root in &roots {
-        push_unique(&mut libraries, root.clone());
-        let vdf = root.join("steamapps").join("libraryfolders.vdf");
-        if let Ok(text) = std::fs::read_to_string(&vdf) {
-            for lib in parse_library_folders(&text) {
-                push_unique(&mut libraries, PathBuf::from(lib));
+    // Test/screenshot hook: skip the machine's Steam libraries and scan only explicit dirs.
+    let ignore_steam = std::env::var("RE_LOG_TRIAGE_DISCOVER_IGNORE_STEAM").map(|v| v == "1").unwrap_or(false);
+    if !ignore_steam {
+        let mut roots: Vec<PathBuf> = Vec::new();
+        if let Some(r) = steam_root_from_registry() {
+            push_unique(&mut roots, PathBuf::from(r));
+        }
+        for r in [
+            r"C:\Program Files (x86)\Steam",
+            r"C:\Program Files\Steam",
+            r"D:\Steam",
+            r"D:\SteamLibrary",
+            r"E:\SteamLibrary",
+            r"C:\SteamLibrary",
+            r"E:\Steam",
+            r"F:\SteamLibrary",
+        ] {
+            push_unique(&mut roots, PathBuf::from(r));
+        }
+        let mut libraries: Vec<PathBuf> = Vec::new();
+        for root in &roots {
+            push_unique(&mut libraries, root.clone());
+            let vdf = root.join("steamapps").join("libraryfolders.vdf");
+            if let Ok(text) = std::fs::read_to_string(&vdf) {
+                for lib in parse_library_folders(&text) {
+                    push_unique(&mut libraries, PathBuf::from(lib));
+                }
             }
         }
-    }
-    for lib in &libraries {
-        let common = lib.join("steamapps").join("common");
-        if let Ok(rd) = std::fs::read_dir(&common) {
-            for entry in rd.flatten() {
-                let p = entry.path();
-                if p.is_dir() && !is_backup_path(&p) {
-                    // Skip Steam's own runtime/tool folders to keep the scan quick.
-                    let name = entry.file_name().to_string_lossy().to_lowercase();
-                    if name.contains("steamworks") || name.contains("proton") || name.contains("steam linux runtime") || name == BACKUP_DIRNAME {
-                        continue;
+        for lib in &libraries {
+            let common = lib.join("steamapps").join("common");
+            if let Ok(rd) = std::fs::read_dir(&common) {
+                for entry in rd.flatten() {
+                    let p = entry.path();
+                    if p.is_dir() && !is_backup_path(&p) {
+                        // Skip Steam's own runtime/tool folders to keep the scan quick.
+                        let name = entry.file_name().to_string_lossy().to_lowercase();
+                        if name.contains("steamworks") || name.contains("proton") || name.contains("steam linux runtime") || name == BACKUP_DIRNAME {
+                            continue;
+                        }
+                        push_unique(&mut dirs, p);
                     }
-                    push_unique(&mut dirs, p);
                 }
             }
         }

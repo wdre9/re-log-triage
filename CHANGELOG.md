@@ -6,7 +6,23 @@ All notable changes to `re-log-triage` are recorded here.
 
 - Python-only releases `v0.6.0` ... `v0.8.1`: the git tag and the Python package (`re-log-triage`) share the same version. The Python package stays at **0.8.1** and is archived on branch/tag `python-reference-v0.8.1` (removed from `main` in v0.17.0).
 - Rust releases `v0.9.0` ... `v0.15.0`: the git tag `vX.Y.Z` and the Rust crate `re-log-triage-rs` used different numbers (`v0.9.0` = crate 0.1.0, `v0.9.1` = 0.2.0, `v0.10.0` = 0.3.0, `v0.11.0` = 0.4.0, `v0.12.0` = 0.5.0, `v0.12.1` = 0.5.1, `v0.13.0` = 0.6.0, `v0.14.0` = 0.7.0, `v0.15.0` = 0.8.0).
-- **From `v0.16.0` on, the tag and the Rust crate share one version** (`v0.16.0` = crate `0.16.0`, `v0.17.0` = crate `0.17.0`). `re-log-triage --version` prints `re-log-triage 0.17.0`.
+- **From `v0.16.0` on, the tag and the Rust crate share one version** (`v0.16.0` = crate `0.16.0`, `v0.17.0` = crate `0.17.0`, `v0.17.1` = crate `0.17.1`). `re-log-triage --version` prints `re-log-triage 0.17.1`.
+
+## v0.17.1 (crate 0.17.1) — polish: errors, bilingual output, metadata, repo front door
+
+- **Directory input error**: `require_file` now distinguishes a missing path ("not found") from a directory ("is not a file (directory?)"); localized in `--lang zh`; covered by a CLI test.
+- **Binary file hint**: `analyze` on an exe/dll/dump adds the signal `File looks binary (NUL bytes in the first 64 KB) - not a text log.` at the front of Signals, and the `not-a-reframework-log` finding explains that the file looks binary. Empty/text logs behave as before.
+- **Bilingual `--lang en|zh`** (global option before or after the subcommand; `RE_LOG_TRIAGE_LANG` fallback; default `en`; invalid value exit 2 with `--lang must be en or zh`):
+  - New `i18n.rs` (`Lang`, `tr`, `tr_global`, `extract_lang`, `tr!` macro); no key table, inline templates.
+  - `diagnose` generates verdicts, finding titles/summaries, actions, next steps, retest checklist, contact label/reason, suspect reasons and missing evidence in the selected language; `DiagOptions.lang` + `DiagnosisReport.lang` (`#[serde(skip)]`, JSON schema unchanged).
+  - Text / HTML / ask card fully localized (`en` output contains no Chinese characters; `zh` uses Chinese labels/explanations with English technical terms; ask card stays bilingual “结论 / Verdict” style in zh and all-English in en; HTML `lang` attribute follows the language).
+  - `analyze/compare --summary`, Markdown/HTML report titles/headings/footers, `check` headings, `action` output and `--help` localized.
+  - UI: `ui --lang zh|en`, `?lang=zh|en` switch (ZH / EN links), API `lang` field applies to report/summary/summary_text/html/ask_card; English page has zero CJK characters (verified automatically).
+  - Tests: 14 unit + 27 integration (6 new CLI/ask-card cases); UI eval 43 checks (en/zh page + API + `ui --lang zh`).
+- **Matrix sidecars**: auto-attached `*metrics*.json` only when named `<log_stem>_metrics.json` (plus `probe.json` always); `matrix fixtures/*.log` no longer attaches unrelated `sample_metrics*.json` to every row.
+- **UI footer**: `re-log-triage-rs` → `re-log-triage`.
+- **Windows PE metadata & icon**: `rust/build.rs` + `winresource` (Windows targets only) embeds `FileVersion`/`ProductVersion` = crate version, `ProductName` = `re-log-triage`, `FileDescription`, `OriginalFilename`, `LegalCopyright` and `rust/assets/icon.ico`.
+- **Repository front door**: README screenshot (`docs/screenshot-ui.png`), GitHub issue template (`bug_report.yml`) and PR template, repository topics updated (`python` removed; `rust`, `windows`, `diagnose`, `crash-dump` added). Test/screenshot hook `RE_LOG_TRIAGE_DISCOVER_IGNORE_STEAM=1` skips Steam libraries when only explicit scan dirs should be used.
 
 ## v0.17.0 (crate 0.17.0) — repository cleanup, Rust-only main
 

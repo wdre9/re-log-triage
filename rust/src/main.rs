@@ -5,17 +5,43 @@ use std::process::ExitCode;
 
 use re_log_triage_rs::diagnose::DiagOptions;
 use re_log_triage_rs::matrix::{build_matrix, render_matrix_html, render_matrix_markdown, render_matrix_summary, MatrixOptions};
-use re_log_triage_rs::{check, compare, diagnose, parser, render, render_html, render_md, stackwalk, webui, win_events};
+use re_log_triage_rs::{check, compare, diagnose, i18n, parser, render, render_html, render_md, stackwalk, webui, win_events};
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 fn usage() -> String {
+    if i18n::global().is_zh() {
+        return format!(
+            "re-log-triage {VERSION} —— 离线 REFramework 日志分析与证据驱动诊断（单一原生可执行文件，无需 Python）。\n\
+无参数运行（双击）会启动本地一键诊断网页：自动查找 Steam 游戏目录中最新的 REFramework 日志/旧日志/崩溃转储，\n\
+直接给出结论、置信度、证据、该找谁（模组作者 / REFramework / 环境），并可复制提问卡片、备份移出插件、撤销与复测验收。\n\n\
+用法：\n  re-log-triage [--lang en|zh] <命令> ...   全局语言开关（可放在命令前后；环境变量 RE_LOG_TRIAGE_LANG；默认 en）\n\
+  re-log-triage ui [--port 0] [--idle-exit 秒] [--no-open] [--scan-dir 目录]...\n\
+  re-log-triage diagnose [日志] [--dump 转储] [--before 旧日志] [--for player|author] [--mod 名称]\n\
+                            [--auto] [--scan-dir 目录]... [--events] [--events-xml 文件] [--json 文件] [--html 文件]\n\
+  re-log-triage diagnose --auto [--scan-dir 目录]...\n\
+  re-log-triage action list|disable-plugin|config-set|undo --game-dir 目录 [选项]\n\
+  re-log-triage analyze [日志] [--dump 转储] [--metrics JSON] [--summary] [--md 文件] [--html 文件] [--json 文件]\n\
+                         [--stackwalk [路径]] [--symbols-url URL] [--events] [--events-xml 文件]\n\
+  re-log-triage compare 旧日志 新日志 [--summary] [--md 文件] [--html 文件] [--json 文件]\n\
+  re-log-triage check 日志 [--before 旧日志] [--checks 名称列表] [--json 文件]\n\
+  re-log-triage matrix 路径... [--summary] [--md 文件] [--html 文件] [--json 文件]\n\
+  re-log-triage --version\n\n\
+语言：--lang en（默认，全英文）或 --lang zh（中文说明 + 英文技术术语）；UI 支持 ?lang=zh|en 切换。\n\
+诊断置信度：confirmed 只来自交叉校验的事实（log+dump 匹配、Windows 事件 1026/1000、插件跳过原因、失败测试）；\n\
+仅单份日志的推断最高为 likely，证据不足为 possible 并列出缺失证据。\n\
+action 操作只移动/复制到 <game-dir>\\re_log_triage_backup\\<id>\\ 并写入 manifest，不删除任何文件，可一键撤销。\n\
+check 退出码：0 通过，1 检查失败，2 用法错误。无需 Python，除显式 --symbols-url 外不联网。\n"
+        );
+    }
     format!(
         "re-log-triage {VERSION} — offline triage and diagnosis for REFramework logs (single native executable, no Python needed).\n\
 Running with no arguments (double-click) starts the local one-click web UI, which auto-discovers\n\
 Steam game folders (libraryfolders.vdf + common install paths), picks the newest REFramework log,\n\
 attaches its crash dump / previous log and shows the diagnosis immediately.\n\n\
-USAGE:\n  re-log-triage ui [--port 0] [--idle-exit SECONDS] [--no-open] [--scan-dir DIR]...\n\
+USAGE:\n  re-log-triage [--lang en|zh] <command> ...   (global option, may appear before or after the command;\n\
+                                                env RE_LOG_TRIAGE_LANG as fallback; default: en)\n\
+  re-log-triage ui [--port 0] [--idle-exit SECONDS] [--no-open] [--scan-dir DIR]...\n\
   re-log-triage diagnose [LOG] [--dump PATH] [--before OLD] [OPTIONS]\n\
   re-log-triage diagnose --auto [--scan-dir DIR]... [OPTIONS]\n\
   re-log-triage action list|disable-plugin|config-set|undo --game-dir DIR [OPTIONS]\n\
@@ -109,8 +135,17 @@ fn value_arg(args: &[String], i: &mut usize, name: &str) -> Result<String, Strin
 
 fn require_file(path: &str, label: &str) -> Result<PathBuf, String> {
     let p = PathBuf::from(path);
+    if !p.exists() {
+        return Err(crate::i18n::t_global(
+            &format!("{label} not found: {path}"),
+            &format!("找不到 {label}：{path}"),
+        ));
+    }
     if !p.is_file() {
-        return Err(format!("{label} not found: {path}"));
+        return Err(crate::i18n::t_global(
+            &format!("{label} is not a file (directory?): {path}"),
+            &format!("{label} 不是文件（这是目录？）：{path}"),
+        ));
     }
     Ok(p)
 }
@@ -216,7 +251,7 @@ fn cmd_analyze(args: &[String]) -> Result<u8, String> {
     }
     let mut wrote = false;
     if summary {
-        print!("{}", render::render_analysis_summary(&result));
+        print!("{}", render::render_analysis_summary_lang(&result, i18n::global()));
         wrote = true;
     }
     if let Some(path) = &md {
@@ -287,7 +322,7 @@ fn cmd_compare(args: &[String]) -> Result<u8, String> {
     let cmp = compare::compare_analyses(&b, &a);
     let mut wrote = false;
     if summary {
-        print!("{}", render::render_comparison_summary(&cmp));
+        print!("{}", render::render_comparison_summary_lang(&cmp, i18n::global()));
         wrote = true;
     }
     if let Some(path) = &md {
@@ -472,6 +507,7 @@ fn cmd_diagnose(args: &[String]) -> Result<u8, String> {
     let opts = DiagOptions {
         persona: persona.clone(),
         mod_name: mod_name.clone(),
+        lang: i18n::global(),
     };
     let report = if let Some(before_path) = &before {
         let Some(log_path) = &log else {
@@ -618,7 +654,7 @@ fn cmd_ui(args: &[String]) -> Result<u8, String> {
         }
         i += 1;
     }
-    webui::serve_with_dirs(port, open_browser, idle_secs, scan_dirs)?;
+    webui::serve_with_dirs(port, open_browser, idle_secs, scan_dirs, i18n::global())?;
     Ok(0)
 }
 
@@ -660,10 +696,18 @@ fn cmd_action(args: &[String]) -> Result<u8, String> {
             if as_json {
                 println!("{}", serde_json::to_string_pretty(&list).map_err(|e| e.to_string())?);
             } else if list.is_empty() {
-                println!("No backup actions in {}", dir.join(actions::BACKUP_DIRNAME).display());
+                println!("{}", i18n::t_global(
+                    &format!("No backup actions in {}", dir.join(actions::BACKUP_DIRNAME).display()),
+                    &format!("{} 中没有备份操作记录", dir.join(actions::BACKUP_DIRNAME).display()),
+                ));
             } else {
                 for r in &list {
-                    println!("[{}] {} {} -> {} ({})", if r.undone { "undone" } else { "active" }, r.action, r.target, r.backup_path, r.created);
+                    let state = if r.undone {
+                        i18n::tr_global("undone", "已撤销")
+                    } else {
+                        i18n::tr_global("active", "生效中")
+                    };
+                    println!("[{state}] {} {} -> {} ({})", r.action, r.target, r.backup_path, r.created);
                 }
             }
             return Ok(0);
@@ -676,7 +720,11 @@ fn cmd_action(args: &[String]) -> Result<u8, String> {
     if as_json {
         println!("{}", serde_json::to_string_pretty(&record).map_err(|e| e.to_string())?);
     } else if record.undone {
-        println!("Restored {} [{}]: {} -> {}", record.action, record.id, record.target, record.original_path);
+        if i18n::global().is_zh() {
+            println!("已还原 {} [{}]：{} -> {}", record.action, record.id, record.target, record.original_path);
+        } else {
+            println!("Restored {} [{}]: {} -> {}", record.action, record.id, record.target, record.original_path);
+        }
     } else {
         // Backup paths are absolute; show the path relative to the game folder
         // instead of gluing a "backup/" prefix onto a drive-letter path.
@@ -684,16 +732,25 @@ fn cmd_action(args: &[String]) -> Result<u8, String> {
             .strip_prefix(&dir)
             .map(|p| p.to_string_lossy().to_string())
             .unwrap_or_else(|_| record.backup_path.clone());
-        println!("Done {} [{}]: {} -> backup folder: {}", record.action, record.id, record.target, shown);
-        if let Some(snap) = &record.log_snapshot {
-            println!("Log snapshot before the change: {snap}");
+        if i18n::global().is_zh() {
+            println!("已完成 {} [{}]：{} -> 备份目录：{}", record.action, record.id, record.target, shown);
+            if let Some(snap) = &record.log_snapshot {
+                println!("操作前日志快照：{snap}");
+            }
+        } else {
+            println!("Done {} [{}]: {} -> backup folder: {}", record.action, record.id, record.target, shown);
+            if let Some(snap) = &record.log_snapshot {
+                println!("Log snapshot before the change: {snap}");
+            }
         }
     }
     Ok(0)
 }
 
 fn run() -> Result<u8, String> {
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    let raw: Vec<String> = std::env::args().skip(1).collect();
+    let (lang, args) = crate::i18n::extract_lang(raw)?;
+    crate::i18n::set_global(lang);
     if args.is_empty() {
         // Double-click / no arguments: start the one-click local UI directly.
         return cmd_ui(&[]);

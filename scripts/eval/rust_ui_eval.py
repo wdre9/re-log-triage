@@ -59,6 +59,9 @@ def http_get(url, headers=None):
 
 
 def http_post(url, payload, token=None, origin=None):
+    # Existing checks below assert the Chinese (zh) presentation; callers can override with an explicit lang.
+    if isinstance(payload, dict) and "lang" not in payload:
+        payload = dict(payload, lang="zh")
     headers = {"Content-Type": "application/json"}
     if token:
         headers["X-RLT-Token"] = token
@@ -137,10 +140,18 @@ try:
 
     st, _, _ = http_get(base + "/")
     check(st == 403, "GET / without session token is refused (403)")
-    st, ctype, page = http_get(url)
-    open(os.path.join(OUT, "ui_page.html"), "w", encoding="utf-8").write(page)
+    st, ctype, page_en = http_get(url)
+    open(os.path.join(OUT, "ui_page_en.html"), "w", encoding="utf-8").write(page_en)
     check(st == 200 and "text/html" in ctype, "GET /?token=... returns HTML page")
-    check("一键诊断" in page and "汇总分析 Summary analysis" in page and "/api/diagnose" in page, "page has UI, in-page summary area and diagnose API")
+    check(not re.search(r"[\u4e00-\u9fff]", page_en) and "Auto-discovery" in page_en and "Summary analysis" in page_en
+          and "One-click diagnosis" in page_en and "Diagnose" in page_en,
+          "default English UI page has no CJK characters and shows auto-discovery + summary analysis")
+    st_zh, _, page = http_get(url + "&lang=zh")
+    open(os.path.join(OUT, "ui_page.html"), "w", encoding="utf-8").write(page)
+    check("一键诊断" in page and "汇总分析 Summary analysis" in page and "/api/diagnose" in page,
+          "?lang=zh page has Chinese explanations + English technical terms and diagnose API")
+    check("setLangZh" in page_en and "setLangEn" in page and "UI_LANG" not in page_en,
+          "language switcher links are present and the page language placeholder is resolved")
     check("placeholderPanel" in page and "X-RLT-Token" in page, "page shows a summary area below the drop zone and sends the session token")
     check("https://" not in page and "http://" not in page, "page is self-contained (no external URLs)")
 
@@ -156,7 +167,7 @@ try:
     rep = data.get("report", {})
     check(st == 200 and rep.get("top_finding_id") == "crash-in-plugin", "player: env fixture + sample dump -> crash-in-plugin")
     check(rep.get("suspects", [{}])[0].get("name") == "my_mod.dll" and rep["suspects"][0].get("strength") == "strong", "player: strong suspect my_mod.dll")
-    check(any("do not delete" in r for r in rep.get("retest", [])), "player: retest wording says do not delete")
+    check(any("do not delete" in r or "不要删除" in r for r in rep.get("retest", [])), "player: retest wording says do not delete")
     check("my_mod.dll" in data.get("html", ""), "response contains downloadable HTML card")
     facts = data.get("summary", {}).get("facts", [])
     labels = {f["label"]: f["value"] for f in facts}
@@ -164,7 +175,8 @@ try:
           "in-page summary facts include file and crash dump module/offset")
     check("Tests" in " ".join(labels.keys()) and "1 passed" in labels.get("测试 / Tests", ""),
           "in-page summary facts include test totals")
-    check(data.get("summary_text", "").startswith("REFramework log triage summary") and "Faulting module: my_mod.dll + 0x1234" in data.get("summary_text", ""),
+    check((data.get("summary_text", "").startswith("REFramework log triage summary") or data.get("summary_text", "").startswith("REFramework 日志诊断摘要"))
+          and "Faulting module: my_mod.dll + 0x1234" in data.get("summary_text", ""),
           "in-page full evidence card text is returned with the diagnosis (no separate report needed)")
     check(any(s.get("title", "").startswith("测试详情") for s in data.get("summary", {}).get("sections", [])),
           "in-page summary sections include test details / signals")
@@ -201,7 +213,7 @@ try:
     a = RETEST_AFTER_TEXT
     st, data = http_post(api, {"log": {"filename": "after.log", "text": a}, "before": {"filename": "before.log", "text": b}}, token=token)
     check(st == 200 and data.get("report", {}).get("top_finding_id") == "resolution-confirmed", "compare via UI: A/B retest -> resolution-confirmed")
-    check(data.get("summary_text", "").startswith("REFramework log comparison summary"), "compare mode returns the comparison evidence card text in-page")
+    check(data.get("summary_text", "").startswith("REFramework log comparison summary") or data.get("summary_text", "").startswith("REFramework 日志对比摘要"), "compare mode returns the comparison evidence card text in-page")
 
     st, data = http_post(api, {"log": {"filename": "x.log", "text": "hello"}}, token=token)
     rep = data.get("report", {})
@@ -234,7 +246,7 @@ try:
           "one-click auto diagnose: crash-in-plugin + contact routed to mod_author")
     ask = data.get("ask_card", "")
     check("该找谁" in ask and "结论 / Verdict" in ask and rep.get("verdict", "") in ask and "my_mod.dll" in data.get("html", "")
-          and "Who to contact" in data.get("html", ""),
+          and ("该找谁" in data.get("html", "") or "Who to contact" in data.get("html", "")),
           "ask card + HTML contact section are generated ('copy-to-ask')")
     check(any(s.get("kind") == "plugin" and s.get("name") == "my_mod.dll" for s in rep.get("suspects", []))
           and any(f.get("id") == "crash-in-plugin" for f in rep.get("findings", [])),
@@ -247,7 +259,7 @@ try:
     st, data = http_post(api, {"log": {"filename": "infra.log", "text": infra_log}}, token=token)
     rep = data.get("report", {})
     infra = {s["name"]: s for s in rep.get("suspects", []) if s.get("name", "").lower() in {"coreclr.dll", "ijwhost.dll", "reframework.net.dll", "rftest_plugin.dll"}}
-    check(st == 200 and len(infra) == 4 and all(s.get("kind") == "infrastructure" and s.get("strength") == "infrastructure" and "do not move out" in s.get("reason", "") for s in infra.values()),
+    check(st == 200 and len(infra) == 4 and all(s.get("kind") == "infrastructure" and s.get("strength") == "infrastructure" and ("do not move out" in s.get("reason", "") or "勿移出" in s.get("reason", "")) for s in infra.values()),
           "P0-1: coreclr/Ijwhost/REFramework.NET/rftest_plugin are infrastructure suspects (never plugin/strong/loaded)")
     check(all("Disable coreclr.dll" not in x and "Disable Ijwhost.dll" not in x for x in rep.get("next_steps", []) + rep.get("retest", []))
           and any("勿移出" in x or "do not move out" in x.lower() for x in rep.get("retest", []) + rep.get("next_steps", [])),
@@ -290,6 +302,25 @@ try:
           "P0-2/P1-2: auto picks prev log as baseline -> resolution-confirmed; contact routed to mod_author")
     st, data = http_post(api, {"auto": {"index": 9999}}, token=token)
     check(st == 400 and "error" in data, "auto with out-of-range index -> 400 JSON error")
+
+    # --- v0.17.1 language checks (en / zh) ---
+    env_log = open(os.path.join(FIX, "env_and_signals.log"), encoding="utf-8").read()
+    env_dump = base64.b64encode(open(os.path.join(FIX, "sample_crash.dmp"), "rb").read()).decode()
+    st, data = http_post(api, {"lang": "en", "log": {"filename": "env_and_signals.log", "text": env_log},
+                               "dump": {"filename": "sample_crash.dmp", "data_base64": env_dump}}, token=token)
+    blob_en = json.dumps(data.get("report"), ensure_ascii=False) + data.get("ask_card", "") + data.get("summary_text", "") + data.get("html", "") + json.dumps(data.get("summary"), ensure_ascii=False)
+    labels_en = {f.get("label"): f.get("value") for f in data.get("summary", {}).get("facts", [])}
+    check(st == 200 and not re.search(r"[\u4e00-\u9fff]", blob_en) and "Verdict:" in data.get("ask_card", "")
+          and "Who to contact" in data.get("html", "") and "Crash dump" in labels_en,
+          "API lang=en: report, summary, ask_card and HTML are fully English (no CJK)")
+    st, data = http_post(api, {"lang": "zh", "log": {"filename": "env_and_signals.log", "text": env_log},
+                               "dump": {"filename": "sample_crash.dmp", "data_base64": env_dump}}, token=token)
+    rep_zh = data.get("report", {})
+    blob_zh = json.dumps(rep_zh, ensure_ascii=False) + data.get("ask_card", "")
+    check(st == 200 and "结论" in data.get("ask_card", "") and "该找谁" in data.get("ask_card", "")
+          and "该找谁" in data.get("html", "") and "What to do:" not in data.get("html", "") and "Next steps" not in data.get("html", "")
+          and "plugin(s)" in blob_zh and "crash dump" in blob_zh and "confirmed" in blob_zh,
+          "API lang=zh: Chinese labels/explanations with English technical terms (plugin(s)/crash dump/confirmed), no English headings")
 finally:
     if proc:
         proc.terminate()
@@ -312,6 +343,17 @@ finally:
     if proc2.poll() is None:
         proc2.terminate()
 check(exited, "idle auto-exit: server exits by itself (code 0) after --idle-exit seconds without requests")
+
+# ui --lang zh: default page is Chinese (with English technical terms) without ?lang=.
+proc3, url3, port3, token3 = start_ui(("--lang", "zh", "--idle-exit", "1"))
+try:
+    st, _, page_zh_default = http_get(url3)
+    check(st == 200 and "一键诊断" in page_zh_default and "汇总分析 Summary analysis" in page_zh_default
+          and "Clean" not in page_zh_default,
+          "ui --lang zh serves the Chinese page by default")
+finally:
+    if proc3.poll() is None:
+        proc3.terminate()
 
 print(f"\nUI_EVAL {ok_count}/{total} checks passed")
 sys.exit(0 if ok_count == total else 1)

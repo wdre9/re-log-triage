@@ -228,7 +228,7 @@ fn diagnose_plugin_crash_and_actions() {
 fn diagnose_author_mode_focuses_on_own_mod() {
     use re_log_triage_rs::diagnose::{diagnose_single, DiagOptions};
     let env = analyze_log("env_and_signals.log");
-    let opts = DiagOptions { persona: "author".to_string(), mod_name: "bad".to_string() };
+    let opts = DiagOptions { persona: "author".to_string(), mod_name: "bad".to_string(), ..Default::default() };
     let report = diagnose_single(&env, &opts);
     assert_eq!(report.persona, "author");
     assert_eq!(report.top_finding_id, "author-mod-not-loaded");
@@ -237,7 +237,7 @@ fn diagnose_author_mode_focuses_on_own_mod() {
     assert!(report.suspects.is_empty());
     let path = fixture("env_and_signals.log");
     let with_dump = re_log_triage_rs::parser::analyze_file(&path, true, Some(&fixture("sample_crash.dmp")), &[]).unwrap();
-    let opts2 = DiagOptions { persona: "author".to_string(), mod_name: "my_mod".to_string() };
+    let opts2 = DiagOptions { persona: "author".to_string(), mod_name: "my_mod".to_string(), ..Default::default() };
     let report2 = diagnose_single(&with_dump, &opts2);
     assert_eq!(report2.top_finding_id, "crash-in-plugin");
     assert!(report2.verdict.starts_with("Your mod:"));
@@ -371,10 +371,14 @@ fn ui_serves_page_and_diagnoses() {
     assert!(status.contains("403"), "{status}");
     let (status, body) = request(format!("GET /?token={token} HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n").as_bytes());
     assert!(status.contains("200"), "{status}");
-    assert!(body.contains("一键诊断"));
-    assert!(body.contains("汇总分析 Summary analysis"));
+    assert!(body.contains("Auto-discovery") && body.contains("Summary analysis"));
+    assert!(!body.chars().any(|c| ('\u{4e00}'..='\u{9fff}').contains(&c)), "default English page contained CJK");
     assert!(body.contains("X-RLT-Token"));
     assert!(!body.contains("https://"));
+    let (status, zh_body) = request(format!("GET /?token={token}&lang=zh HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n").as_bytes());
+    assert!(status.contains("200"), "{status}");
+    assert!(zh_body.contains("一键诊断"));
+    assert!(zh_body.contains("汇总分析 Summary analysis"));
     let (status, body) = request(b"GET /healthz HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n");
     assert!(status.contains("200"));
     assert!(body.contains("\"ok\":true"));
@@ -563,8 +567,12 @@ fn no_tdb_frames_are_labelled() {
     assert!(m.contains("[nearest export, no TDB]"), "method was {m}");
     let report = diagnose_single(&r, &DiagOptions::default());
     let card = re_log_triage_rs::diagnose::render_ask_card(&report);
-    assert!(card.contains("该找谁"));
-    assert!(card.contains("结论 / Verdict"));
+    assert!(card.contains("Contact:"));
+    assert!(card.contains("Verdict:"));
+    let zh_report = diagnose_single(&r, &DiagOptions { lang: re_log_triage_rs::i18n::Lang::Zh, ..Default::default() });
+    let zh_card = re_log_triage_rs::diagnose::render_ask_card(&zh_report);
+    assert!(zh_card.contains("该找谁 / Contact:"));
+    assert!(zh_card.contains("结论 / Verdict:"));
 }
 
 #[test]
@@ -595,4 +603,124 @@ fn discover_finds_extra_scan_dirs() {
     assert!(run.prev_log.is_some());
     assert!(run.dump.is_some());
     assert!(!run.log_modified.is_empty());
+}
+
+// ---------------- v0.17.1: CLI errors, binary input, --lang, ask_card ----------------
+
+fn cli_output(args: &[&str], envs: &[(&str, &str)]) -> (i32, String, String) {
+    let mut cmd = std::process::Command::new(env!("CARGO_BIN_EXE_re-log-triage"));
+    cmd.args(args);
+    for (k, v) in envs {
+        cmd.env(k, v);
+    }
+    let out = cmd.output().expect("run re-log-triage binary");
+    (
+        out.status.code().unwrap_or(-1),
+        String::from_utf8_lossy(&out.stdout).into_owned(),
+        String::from_utf8_lossy(&out.stderr).into_owned(),
+    )
+}
+
+fn has_cjk(text: &str) -> bool {
+    text.chars().any(|c| ('\u{4e00}'..='\u{9fff}').contains(&c))
+}
+
+#[test]
+fn cli_directory_input_is_reported_as_directory_not_missing() {
+    let dir = std::env::temp_dir().join(format!("rlt_cli_dir_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let dir_s = dir.to_string_lossy().to_string();
+    let (code, _out, err) = cli_output(&["analyze", &dir_s], &[]);
+    assert_eq!(code, 2);
+    assert!(err.contains("is not a file (directory?)"), "stderr was: {err}");
+    assert!(!err.contains("not found"), "directory must not be reported as not found: {err}");
+    let missing = dir.join("missing.log");
+    let (code2, _out2, err2) = cli_output(&["analyze", &missing.to_string_lossy()], &[]);
+    assert_eq!(code2, 2);
+    assert!(err2.contains("not found"), "stderr was: {err2}");
+    assert_ne!(err, err2);
+}
+
+#[test]
+fn cli_binary_file_gets_binary_signal() {
+    let path = std::env::temp_dir().join(format!("rlt_cli_binary_{}.bin", std::process::id()));
+    let mut bytes = vec![0u8; 4096];
+    bytes[0] = b'M';
+    bytes[1] = b'Z';
+    bytes[2] = 0x90;
+    std::fs::write(&path, &bytes).unwrap();
+    let (code, out, err) = cli_output(&["analyze", &path.to_string_lossy(), "--summary"], &[]);
+    assert_eq!(code, 0, "stderr: {err}");
+    assert!(out.contains("File looks binary (NUL bytes in the first 64 KB)"), "stdout was: {out}");
+}
+
+#[test]
+fn cli_lang_en_diagnose_has_no_chinese() {
+    let env_log = fixture("env_and_signals.log").to_string_lossy().to_string();
+    let dump = fixture("sample_crash.dmp").to_string_lossy().to_string();
+    let (code, out, err) = cli_output(&["--lang", "en", "diagnose", &env_log, "--dump", &dump], &[]);
+    assert_eq!(code, 0, "stderr: {err}");
+    assert!(!has_cjk(&out), "English output contained Chinese: {out}");
+    assert!(out.contains("Verdict:") && out.contains("What to do:") && out.contains("Next steps:"));
+    let run_log = fixture("rftest_run.log").to_string_lossy().to_string();
+    let (code2, out2, _err2) = cli_output(&["diagnose", &run_log], &[]); // default is English
+    assert_eq!(code2, 0);
+    assert!(!has_cjk(&out2), "default (en) output contained Chinese: {out2}");
+}
+
+#[test]
+fn cli_lang_zh_uses_chinese_labels_and_keeps_english_terms() {
+    let env_log = fixture("env_and_signals.log").to_string_lossy().to_string();
+    let dump = fixture("sample_crash.dmp").to_string_lossy().to_string();
+    let (code, out, err) = cli_output(&["diagnose", &env_log, "--dump", &dump, "--lang", "zh"], &[]);
+    assert_eq!(code, 0, "stderr: {err}");
+    for needle in ["结论：", "置信度：", "该找谁：", "发现（", "证据：", "建议：", "下一步：", "复测清单："] {
+        assert!(out.contains(needle), "zh output missing label {needle}: {out}");
+    }
+    for tech in ["plugin(s)", "crash dump", "confirmed", "my_mod.dll"] {
+        assert!(out.contains(tech), "zh output should keep technical term {tech}: {out}");
+    }
+    for banned in ["What to do:", "Next steps:", "Verdict:", "Contact:"] {
+        assert!(!out.contains(banned), "zh output still has English heading {banned}: {out}");
+    }
+    let run_log = fixture("rftest_run.log").to_string_lossy().to_string();
+    let (code2, out2, _err2) = cli_output(&["diagnose", &run_log, "--lang", "zh"], &[]);
+    assert_eq!(code2, 0);
+    assert!(out2.contains("pending") && out2.contains("likely") && out2.contains("结论："), "zh run output: {out2}");
+}
+
+#[test]
+fn cli_lang_invalid_and_env_fallback() {
+    let log = fixture("rftest_run.log").to_string_lossy().to_string();
+    let (code, _out, err) = cli_output(&["--lang", "fr", "diagnose", &log], &[]);
+    assert_eq!(code, 2);
+    assert!(err.contains("--lang must be en or zh"), "stderr was: {err}");
+    let (code2, out2, _err2) = cli_output(&["diagnose", &log], &[("RE_LOG_TRIAGE_LANG", "zh")]);
+    assert_eq!(code2, 0);
+    assert!(out2.contains("结论：") && out2.contains("pending"), "env fallback zh output: {out2}");
+    let (code3, _out3, err3) = cli_output(&["diagnose", &log], &[("RE_LOG_TRIAGE_LANG", "de")]);
+    assert_eq!(code3, 2);
+    assert!(err3.contains("--lang must be en or zh"), "stderr was: {err3}");
+}
+
+#[test]
+fn ask_card_is_english_in_en_and_bilingual_in_zh() {
+    use re_log_triage_rs::diagnose::{diagnose_single, render_ask_card, DiagOptions};
+    use re_log_triage_rs::i18n::Lang;
+    let data = std::fs::read(fixture("env_and_signals.log")).unwrap();
+    let dump = std::fs::read(fixture("sample_crash.dmp")).unwrap();
+    let mut dump_info = re_log_triage_rs::minidump::parse_minidump_bytes(&dump, "sample_crash.dmp", true).unwrap();
+    let mut result = re_log_triage_rs::parser::analyze_bytes(&data, "env_and_signals.log", "", true);
+    re_log_triage_rs::minidump::correlate_log_and_dump(&mut result, &mut dump_info);
+    result.crash_dump = Some(dump_info);
+    let en = diagnose_single(&result, &DiagOptions { lang: Lang::En, ..Default::default() });
+    let card_en = render_ask_card(&en);
+    assert!(!has_cjk(&card_en), "English ask card contained Chinese: {card_en}");
+    assert!(card_en.contains("Verdict:") && card_en.contains("Contact:") && card_en.contains("Key evidence:"));
+    let zh = diagnose_single(&result, &DiagOptions { lang: Lang::Zh, ..Default::default() });
+    let card_zh = render_ask_card(&zh);
+    assert!(card_zh.contains("结论 / Verdict:") && card_zh.contains("该找谁 / Contact:") && card_zh.contains("关键证据 / Key evidence:"));
+    assert!(card_zh.contains("my_mod.dll") && card_zh.contains("plugin(s)"));
+    let text_zh = re_log_triage_rs::diagnose::render_diagnosis_text(&zh);
+    assert!(text_zh.contains("结论：") && text_zh.contains("建议：") && !text_zh.contains("Next steps:"));
 }

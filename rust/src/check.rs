@@ -235,14 +235,25 @@ pub fn parse_checks(text: &str, mode: &str) -> Result<Vec<String>, String> {
 }
 
 pub fn render_check_text(result: &CheckResult) -> String {
-    let mut lines = vec![format!("Check: {} ({})", result.label, result.mode)];
+    let zh = crate::i18n::global().is_zh();
+    let mut lines = if zh {
+        vec![format!("检查：{}（{}）", result.label, result.mode)]
+    } else {
+        vec![format!("Check: {} ({})", result.label, result.mode)]
+    };
     for c in &result.conditions {
         let status = if c.passed { "PASS" } else { "FAIL" };
         lines.push(format!("  {status} {}: {}", c.name, c.detail));
     }
     let total = result.conditions.len();
     if result.passed {
-        lines.push(format!("RESULT: PASS ({total} condition(s) passed)"));
+        if zh {
+            lines.push(format!("结果：PASS（{total} 项检查通过）"));
+        } else {
+            lines.push(format!("RESULT: PASS ({total} condition(s) passed)"));
+        }
+    } else if zh {
+        lines.push(format!("结果：FAIL（{} / {total} 项检查失败）", result.failed_count));
     } else {
         lines.push(format!(
             "RESULT: FAIL ({} of {total} condition(s) failed)",

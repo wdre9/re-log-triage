@@ -99,7 +99,15 @@ pub fn discover_bundle(log_path: &Path) -> Bundle {
         if !full.is_file() {
             continue;
         }
-        if lower == "probe.json" || (lower.ends_with(".json") && lower.contains("metrics")) {
+        // `probe.json` is the standard sidecar; other `*metrics*.json` files are only
+        // attached when they are named after this specific log (`<log_stem>_metrics.json`).
+        // Otherwise a folder with several logs would attach every metrics file to every row.
+        let log_stem = log_path
+            .file_stem()
+            .map(|s| s.to_string_lossy().to_lowercase())
+            .unwrap_or_default();
+        let stem_metrics = format!("{log_stem}_metrics.json");
+        if lower == "probe.json" || lower == stem_metrics {
             bundle.sidecars.push(full);
         }
     }

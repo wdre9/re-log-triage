@@ -690,6 +690,15 @@ pub fn analyze_bytes(
     };
     let mut result = AnalysisResult { meta, ..Default::default() };
     let mut warnings: Vec<String> = Vec::new();
+    // Binary files (exe, dll, dump, archives) should say so instead of looking like an empty log.
+    let head = &data[..data.len().min(65536)];
+    let nul_count = head.iter().filter(|&&b| b == 0).count();
+    let looks_binary = !head.is_empty() && nul_count * 100 > head.len();
+    if looks_binary {
+        warnings.push(
+            "File looks binary (NUL bytes in the first 64 KB) - not a text log.".to_string(),
+        );
+    }
     if ref_records.is_empty() {
         warnings.push(
             "No [REFramework] log lines were found. This file does not look like a REFramework log, or the log is empty.".to_string(),

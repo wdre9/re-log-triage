@@ -1,4 +1,5 @@
 //! Plain-text summary rendering (port of render_analysis_summary).
+use crate::i18n::tr;
 use crate::models::*;
 use crate::parser::{fmt_commas, format_hex, kind_label};
 
@@ -393,26 +394,49 @@ fn ordered_counts(map: &std::collections::BTreeMap<String, usize>) -> Vec<(Strin
 }
 
 pub fn render_analysis_summary(result: &AnalysisResult) -> String {
+    render_analysis_summary_lang(result, crate::i18n::Lang::En)
+}
+
+pub fn render_analysis_summary_lang(result: &AnalysisResult, lang: crate::i18n::Lang) -> String {
+    let zh = lang.is_zh();
     let m = &result.meta;
     let total = result.call_stack_total;
     let mut lines: Vec<String> = Vec::new();
-    lines.push("REFramework log triage summary".to_string());
+    lines.push(tr(lang, "REFramework log triage summary", "REFramework 日志诊断摘要"));
     lines.push(String::new());
-    lines.push(format!("File: {}", m.source_name));
+    lines.push(format!("{}{}{}", tr(lang, "File", "文件"), if zh { "：" } else { ": " }, m.source_name));
     lines.push(format!("SHA-256: {}", m.sha256));
-    lines.push(format!(
-        "Lines: {} total, {} non-empty, {} blank",
-        fmt_commas(m.total_lines),
-        fmt_commas(m.non_empty_lines),
-        fmt_commas(m.total_lines.saturating_sub(m.non_empty_lines))
-    ));
-    if m.first_timestamp.is_some() || m.last_timestamp.is_some() {
+    if zh {
         lines.push(format!(
-            "Session: {} to {} ({})",
-            m.first_timestamp.clone().unwrap_or_else(|| "unknown".to_string()),
-            m.last_timestamp.clone().unwrap_or_else(|| "unknown".to_string()),
-            summary_duration(m.duration_seconds)
+            "行数：共 {} 行，非空 {} 行，空行 {} 行",
+            fmt_commas(m.total_lines),
+            fmt_commas(m.non_empty_lines),
+            fmt_commas(m.total_lines.saturating_sub(m.non_empty_lines))
         ));
+    } else {
+        lines.push(format!(
+            "Lines: {} total, {} non-empty, {} blank",
+            fmt_commas(m.total_lines),
+            fmt_commas(m.non_empty_lines),
+            fmt_commas(m.total_lines.saturating_sub(m.non_empty_lines))
+        ));
+    }
+    if m.first_timestamp.is_some() || m.last_timestamp.is_some() {
+        if zh {
+            lines.push(format!(
+                "会话：{} 至 {}（{}）",
+                m.first_timestamp.clone().unwrap_or_else(|| "unknown".to_string()),
+                m.last_timestamp.clone().unwrap_or_else(|| "unknown".to_string()),
+                summary_duration(m.duration_seconds)
+            ));
+        } else {
+            lines.push(format!(
+                "Session: {} to {} ({})",
+                m.first_timestamp.clone().unwrap_or_else(|| "unknown".to_string()),
+                m.last_timestamp.clone().unwrap_or_else(|| "unknown".to_string()),
+                summary_duration(m.duration_seconds)
+            ));
+        }
     }
     let env = &result.environment;
     if env.has_data() {
@@ -422,9 +446,9 @@ pub fn render_analysis_summary(result: &AnalysisResult) -> String {
             env_bits.push_str("; ");
             env_bits.push_str(&game_bits);
         }
-        lines.push(format!("Environment: {env_bits}"));
+        lines.push(format!("{}: {env_bits}", tr(lang, "Environment", "环境")));
         if !env.game_path.is_empty() {
-            lines.push(format!("  Game path: {}", env.game_path));
+            lines.push(format!("  {}: {}", tr(lang, "Game path", "游戏路径"), env.game_path));
         }
         let loaded: Vec<&PluginInfo> = env.plugins.iter().filter(|p| p.status == "loaded").collect();
         let skipped: Vec<&PluginInfo> = env.plugins.iter().filter(|p| p.status == "skipped").collect();
@@ -532,7 +556,7 @@ pub fn render_analysis_summary(result: &AnalysisResult) -> String {
     }
     if !result.windows_events.is_empty() {
         lines.push(String::new());
-        lines.push(format!("Windows events: {} matched", result.windows_events.len()));
+        lines.push(format!("{}: {} matched", tr(lang, "Windows events", "Windows 事件"), result.windows_events.len()));
         for event in &result.windows_events {
             lines.push(format!("  {}", crate::win_events::describe_event(event).replace('`', "'")));
             if !event.stack.is_empty() {
@@ -601,7 +625,7 @@ pub fn render_analysis_summary(result: &AnalysisResult) -> String {
     }
     if !result.warnings.is_empty() {
         lines.push(String::new());
-        lines.push("Signals:".to_string());
+        lines.push(format!("{}:", tr(lang, "Signals", "信号")));
         for warning in &result.warnings {
             lines.push(format!("  {warning}"));
         }
@@ -697,24 +721,44 @@ fn delta_part(delta: Option<f64>, delta_pct: Option<f64>, unit_suffix: &str) -> 
 }
 
 pub fn render_comparison_summary(cmp: &ComparisonResult) -> String {
+    render_comparison_summary_lang(cmp, crate::i18n::Lang::En)
+}
+
+pub fn render_comparison_summary_lang(cmp: &ComparisonResult, lang: crate::i18n::Lang) -> String {
+    let zh = lang.is_zh();
     let (b, a) = (&cmp.before, &cmp.after);
     let mut lines: Vec<String> = Vec::new();
-    lines.push("REFramework log comparison summary".to_string());
+    lines.push(tr(lang, "REFramework log comparison summary", "REFramework 日志对比摘要"));
     lines.push(String::new());
-    lines.push(format!(
-        "Before: {} ({} total lines, {} non-empty)",
-        b.meta.source_name,
-        fmt_commas(b.meta.total_lines),
-        fmt_commas(b.meta.non_empty_lines)
-    ));
-    lines.push(format!(
-        "After: {} ({} total lines, {} non-empty)",
-        a.meta.source_name,
-        fmt_commas(a.meta.total_lines),
-        fmt_commas(a.meta.non_empty_lines)
-    ));
+    if zh {
+        lines.push(format!(
+            "之前：{}（共 {} 行，非空 {} 行）",
+            b.meta.source_name,
+            fmt_commas(b.meta.total_lines),
+            fmt_commas(b.meta.non_empty_lines)
+        ));
+        lines.push(format!(
+            "之后：{}（共 {} 行，非空 {} 行）",
+            a.meta.source_name,
+            fmt_commas(a.meta.total_lines),
+            fmt_commas(a.meta.non_empty_lines)
+        ));
+    } else {
+        lines.push(format!(
+            "Before: {} ({} total lines, {} non-empty)",
+            b.meta.source_name,
+            fmt_commas(b.meta.total_lines),
+            fmt_commas(b.meta.non_empty_lines)
+        ));
+        lines.push(format!(
+            "After: {} ({} total lines, {} non-empty)",
+            a.meta.source_name,
+            fmt_commas(a.meta.total_lines),
+            fmt_commas(a.meta.non_empty_lines)
+        ));
+    }
     lines.push(String::new());
-    lines.push("Metrics:".to_string());
+    lines.push(format!("{}:", tr(lang, "Metrics", "指标")));
     for row in &cmp.metrics {
         let bv = fmt_metric_value(row.before, &row.unit);
         let av = fmt_metric_value(row.after, &row.unit);
@@ -749,7 +793,7 @@ pub fn render_comparison_summary(cmp: &ComparisonResult) -> String {
             lines.push(format!("  {name}: {btxt} -> {atxt}"));
         }
         if !cmp.test_changes.is_empty() {
-            lines.push("Test changes:".to_string());
+                lines.push(format!("{}:", tr(lang, "Test changes", "测试变化")));
             for (change, label) in TEST_CHANGE_LABELS {
                 for c in cmp.test_changes.iter().filter(|c| c.change == change) {
                     let mut line = format!("  {label}: {}: {}", c.suite, c.name);
@@ -819,7 +863,7 @@ pub fn render_comparison_summary(cmp: &ComparisonResult) -> String {
     }
     if !b.warnings.is_empty() || !a.warnings.is_empty() {
         lines.push(String::new());
-        lines.push("Signals:".to_string());
+        lines.push(format!("{}:", tr(lang, "Signals", "信号")));
         for (label, res) in [("Before", b), ("After", a)] {
             for warning in &res.warnings {
                 lines.push(format!("  {label}: {warning}"));

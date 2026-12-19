@@ -1,5 +1,6 @@
 //! Evidence-driven diagnosis: turn an analysis (or comparison) into ranked findings
 //! with confidence levels, evidence links and concrete next steps.
+use crate::i18n::{tr, Lang};
 use crate::models::*;
 use crate::parser::{fmt_commas, format_hex, kind_label};
 use crate::render::clip_detail;
@@ -25,6 +26,7 @@ pub struct Suspect {
 pub struct DiagOptions {
     pub persona: String, // "player" (default) or "author"
     pub mod_name: String,
+    pub lang: Lang, // language of explanatory sentences (default: English)
 }
 
 impl Default for DiagOptions {
@@ -32,6 +34,7 @@ impl Default for DiagOptions {
         DiagOptions {
             persona: "player".to_string(),
             mod_name: String::new(),
+            lang: Lang::En,
         }
     }
 }
@@ -72,6 +75,9 @@ pub struct DiagnosisReport {
     pub missing_evidence: Vec<String>,
     pub next_steps: Vec<String>,
     pub retest: Vec<String>,
+    /// Language of the explanatory sentences; skipped in JSON so the schema stays unchanged.
+    #[serde(skip)]
+    pub lang: Lang,
 }
 
 /// Runtime / REFramework-bundled components that must never be suggested for
@@ -205,24 +211,38 @@ fn dedupe_actions(items: Vec<String>, limit: usize) -> Vec<String> {
     out
 }
 
-fn route_contact(findings: &[Finding], healthy: bool) -> Contact {
-    let mk = |target: &str, label: &str, owner: &str, reason: &str| Contact {
+fn route_contact(lang: Lang, findings: &[Finding], healthy: bool) -> Contact {
+    let mk = |target: &str, label: String, owner: &str, reason: String| Contact {
         target: target.to_string(),
-        label: label.to_string(),
+        label,
         owner: owner.to_string(),
-        reason: reason.to_string(),
+        reason,
     };
+    let ref_issue = || tr(lang, "Report to REFramework", "提交 REFramework issue");
+    let mod_author = || tr(lang, "Contact the mod author", "联系模组作者");
+    let env_issue = || tr(lang, "Environment or driver issue", "环境/驱动问题");
+    let local_issue = || tr(lang, "Local setup or log issue", "本地环境/日志问题");
+    let call_issue = || tr(lang, "Test or mod call error", "测试或模组调用错误");
     if healthy {
-        return mk("none", "无需提交 issue / No issue needed", "", "未发现需要上报的问题");
+        return mk(
+            "none",
+            tr(lang, "No issue needed", "无需提交 issue"),
+            "",
+            tr(lang, "No problem that needs to be reported was found.", "未发现需要上报的问题"),
+        );
     }
     // A confirmed managed finalizer crash in REFramework.NET/CoreCLR is a REFramework issue
     // even when a pending-test finding is also present.
     if let Some(f) = findings.iter().find(|f| f.id == "managed-finalizer-crash") {
         return mk(
             "reframework",
-            "提交 REFramework issue / Report to REFramework",
+            ref_issue(),
             &f.attribution.owner,
-            "Windows 事件 1026 显示 CoreCLR/REFramework.NET 终结器线程未处理异常崩溃",
+            tr(
+                lang,
+                "Windows Event 1026 shows an unhandled exception on the CoreCLR/REFramework.NET finalizer thread.",
+                "Windows 事件 1026 显示 CoreCLR/REFramework.NET 终结器线程未处理异常崩溃",
+            ),
         );
     }
     for f in findings {
@@ -241,26 +261,38 @@ fn route_contact(findings: &[Finding], healthy: bool) -> Contact {
             "crash-in-plugin" | "crash-in-game-folder-module" | "resolution-confirmed" => {
                 return mk(
                     "mod_author",
-                    "联系模组作者 / Contact the mod author",
+                    mod_author(),
                     &owner,
-                    "证据指向该模组/插件（先禁用复测确认后再反馈作者）",
+                    tr(
+                        lang,
+                        "The evidence points at this mod/plugin; disable it and retest to confirm before reporting to its author.",
+                        "证据指向该模组/插件（先禁用复测确认后再反馈作者）",
+                    ),
                 );
             }
             "crash-in-reframework-core" | "windows-crash-event" => {
                 return mk(
                     "reframework",
-                    "提交 REFramework issue / Report to REFramework",
+                    ref_issue(),
                     if owner.is_empty() { "REFramework core" } else { &owner },
-                    "崩溃位于 REFramework 核心组件或缺少模组侧指向",
+                    tr(
+                        lang,
+                        "The crash is inside a REFramework core component, or there is no mod-side pointer.",
+                        "崩溃位于 REFramework 核心组件或缺少模组侧指向",
+                    ),
                 );
             }
             "crash-in-third-party-module" | "crash-in-system-module" | "crash-in-game-exe"
             | "crash-unmapped-address" | "dump-log-mismatch" | "tests-pending-abrupt" => {
                 return mk(
                     "environment",
-                    "环境/驱动问题 / Environment or driver issue",
+                    env_issue(),
                     if owner.is_empty() { "" } else { &owner },
-                    "优先检查显卡驱动、覆盖层、运行库、内存/超频或收集事件与 dump",
+                    tr(
+                        lang,
+                        "Check GPU drivers, overlays, runtimes, memory/overclocking first, and collect Windows events and a dump.",
+                        "优先检查显卡驱动、覆盖层、运行库、内存/超频或收集事件与 dump",
+                    ),
                 );
             }
             "plugins-skipped" | "author-mod-not-loaded" | "author-mod-not-observed"
@@ -268,24 +300,37 @@ fn route_contact(findings: &[Finding], healthy: bool) -> Contact {
             | "dump-without-log-exception" | "context-rip-note" | "author-mod" => {
                 return mk(
                     "environment",
-                    "本地环境/日志问题 / Local setup or log issue",
+                    local_issue(),
                     &owner,
-                    "先修复插件加载、日志级别或证据采集问题",
+                    tr(
+                        lang,
+                        "Fix plugin loading, the log level or evidence collection first.",
+                        "先修复插件加载、日志级别或证据采集问题",
+                    ),
                 );
             }
             "global-exception" | "invoke-errors" | "repeated-access-violation" | "tests-failed"
             | "test-regression" | "tests-pending" | "error-digest" => {
                 return mk(
                     "test_or_mod_call",
-                    "测试或模组调用错误 / Test or mod call error",
+                    call_issue(),
                     &owner,
-                    "异常/失败由具体的模组调用或测试用例触发，按证据中的方法/用例定位",
+                    tr(
+                        lang,
+                        "The exception/failure is triggered by a specific mod call or test case; locate it with the method/case in the evidence.",
+                        "异常/失败由具体的模组调用或测试用例触发，按证据中的方法/用例定位",
+                    ),
                 );
             }
             _ => {}
         }
     }
-    mk("environment", "本地环境/日志问题 / Local setup or log issue", "", "证据不足，先补齐日志/事件/dump")
+    mk(
+        "environment",
+        local_issue(),
+        "",
+        tr(lang, "Not enough evidence; collect the missing log/events/dump first.", "证据不足，先补齐日志/事件/dump"),
+    )
 }
 
 fn is_mod_match(f: &Finding, mod_name: &str) -> bool {
@@ -295,6 +340,7 @@ fn is_mod_match(f: &Finding, mod_name: &str) -> bool {
 }
 
 fn apply_persona_persona(
+    lang: Lang,
     persona: &str,
     mod_name: &str,
     findings: &mut [Finding],
@@ -308,13 +354,21 @@ fn apply_persona_persona(
                         f.attribution.owner = "plugin".to_string();
                     }
                     let owner = f.attribution.owner.clone();
-                    f.title = format!("Leading suspect: REFramework plugin {owner} (the crash happened inside it)");
-                    f.summary = format!(
-                        "{} This is strong technical evidence, but it is not final proof until a disable-and-retry test confirms it; do not delete files yet.",
-                        f.summary
+                    f.title = crate::tr!(
+                        lang,
+                        "Leading suspect: REFramework plugin {owner} (the crash happened inside it)",
+                        "首要嫌疑人：REFramework 插件 {owner}（崩溃发生在它内部）"
                     );
-                    let first = format!(
-                        "Disable {owner} first by moving it out of the plugins folder (do not delete); reproduce once to see whether the crash disappears."
+                    f.summary = crate::tr!(
+                        lang,
+                        "{prev} This is strong technical evidence, but it is not final proof until a disable-and-retry test confirms it; do not delete files yet.",
+                        "{prev} 这是较强的技术证据，但在“移出禁用 → 复测”确认之前还不是最终结论；先不要删除文件。",
+                        prev = f.summary
+                    );
+                    let first = crate::tr!(
+                        lang,
+                        "Disable {owner} first by moving it out of the plugins folder (do not delete); reproduce once to see whether the crash disappears.",
+                        "先把 {owner} 移出 plugins 目录禁用（不要删除），复现一次看崩溃是否消失。"
                     );
                     if f.actions.is_empty() {
                         f.actions.push(first);
@@ -323,8 +377,13 @@ fn apply_persona_persona(
                     }
                 }
                 "crash-in-reframework-core" => {
-                    if !f.actions.iter().any(|a| a.contains("bisect")) {
-                        f.actions.push("If the crash disappears with all plugins disabled, enable plugins one at a time (bisect) to find the trigger.".to_string());
+                    if !f.actions.iter().any(|a| a.contains("bisect") || a.contains("逐个")) {
+                        let action = tr(
+                            lang,
+                            "If the crash disappears with all plugins disabled, enable plugins one at a time (bisect) to find the trigger.",
+                            "如果禁用全部插件后崩溃消失，再逐个启用插件（bisect）找出触发者。",
+                        );
+                        f.actions.push(action);
                     }
                 }
                 _ => {}
@@ -332,12 +391,17 @@ fn apply_persona_persona(
         } else {
             // Author mode: frame mod-side findings as "your mod", not an REFramework crash.
             if is_mod_match(f, mod_name) && f.attribution.side == "mod" {
-                if !f.title.starts_with("Your mod") {
-                    f.title = format!("Your mod: {}", f.title);
+                if !f.title.starts_with("Your mod") && !f.title.starts_with("你的模组") {
+                    f.title = crate::tr!(lang, "Your mod: {title}", "你的模组：{title}", title = f.title);
                 }
                 if matches!(f.id.as_str(), "crash-in-plugin" | "invoke-errors" | "repeated-access-violation") {
-                    if !f.summary.contains("mod side") {
-                        f.summary = format!("This is on the mod side, not an REFramework crash. {}", f.summary);
+                    if !f.summary.contains("mod side") && !f.summary.contains("模组侧") {
+                        f.summary = crate::tr!(
+                            lang,
+                            "This is on the mod side, not an REFramework crash. {prev}",
+                            "这属于模组侧问题，不是 REFramework 崩溃。{prev}",
+                            prev = f.summary
+                        );
                     }
                 }
             }
@@ -350,6 +414,7 @@ fn apply_persona_persona(
 
 #[allow(clippy::too_many_arguments)]
 fn finalize(
+    lang: Lang,
     mode: &str,
     label: &str,
     persona: &str,
@@ -359,7 +424,7 @@ fn finalize(
     missing: Vec<String>,
     retest: Vec<String>,
 ) -> DiagnosisReport {
-    apply_persona_persona(persona, mod_name, &mut findings, &suspects);
+    apply_persona_persona(lang, persona, mod_name, &mut findings, &suspects);
     findings.sort_by(|a, b| {
         let ma = is_mod_match(a, mod_name);
         let mb = is_mod_match(b, mod_name);
@@ -372,11 +437,15 @@ fn finalize(
             0,
             finding(
                 "healthy",
-                "No problem detected in this log",
+                tr(lang, "No problem detected in this log", "这份日志中未发现问题"),
                 "health",
                 "info",
                 "info",
-                "No crash, failing test, pending test or plugin loading problem was found.",
+                tr(
+                    lang,
+                    "No crash, failing test, pending test or plugin loading problem was found.",
+                    "没有发现崩溃、失败测试、未决测试或插件加载问题。",
+                ),
                 evidence,
                 Vec::new(),
             ),
@@ -388,7 +457,12 @@ fn finalize(
         .cloned();
     let (verdict, confidence, top_id, healthy) = match top {
         Some(f) => (f.title.clone(), f.confidence.clone(), f.id.clone(), false),
-        None => ("No problem detected".to_string(), "info".to_string(), "healthy".to_string(), true),
+        None => (
+            tr(lang, "No problem detected", "未发现问题"),
+            "info".to_string(),
+            "healthy".to_string(),
+            true,
+        ),
     };
     let mut actions: Vec<String> = Vec::new();
     for f in &findings {
@@ -397,7 +471,7 @@ fn finalize(
         }
     }
     let next_steps = dedupe_actions(actions, 5);
-    let contact = route_contact(&findings, healthy);
+    let contact = route_contact(lang, &findings, healthy);
     DiagnosisReport {
         mode: mode.to_string(),
         persona: persona.to_string(),
@@ -412,6 +486,7 @@ fn finalize(
         missing_evidence: dedupe(missing, 6),
         next_steps,
         retest: dedupe(retest, 6),
+        lang,
     }
 }
 
@@ -501,16 +576,18 @@ fn annotate(result: &AnalysisResult, findings: &mut [Finding], mod_name: &str) {
     }
 }
 
-fn build_suspects(result: &AnalysisResult, events_present: bool) -> Vec<Suspect> {
+fn build_suspects(result: &AnalysisResult, events_present: bool, lang: Lang) -> Vec<Suspect> {
     let mut out: Vec<Suspect> = Vec::new();
     let mut add = |mut s: Suspect| {
         // Runtime / REFramework-bundled components (coreclr.dll, Ijwhost.dll,
         // REFramework.NET.dll, rftest_plugin.dll, ...) are never "loaded plugins"
         // a player should move out: keep them as infrastructure notes.
         if s.kind == "plugin" && is_known_infrastructure(&s.name) {
-            s.reason = format!(
-                "REFramework/runtime core component — do not move out (核心组件，勿移出); {}",
-                s.reason
+            s.reason = crate::tr!(
+                lang,
+                "REFramework/runtime core component — do not move out; {reason}",
+                "REFramework/运行时核心组件 — 勿移出（核心组件）；{reason}",
+                reason = s.reason
             );
             s.kind = "infrastructure".to_string();
             s.strength = "infrastructure".to_string();
@@ -534,17 +611,24 @@ fn build_suspects(result: &AnalysisResult, events_present: bool) -> Vec<Suspect>
                 name: d.faulting_module.clone(),
                 kind: "plugin".to_string(),
                 strength: "strong".to_string(),
-                reason: format!(
-                    "faulting module in the crash dump is this {} (+{})",
-                    dump_category_label(&d.faulting_category),
-                    d.faulting_module_offset
+                reason: crate::tr!(
+                    lang,
+                    "faulting module in the crash dump is this {label} (+{off})",
+                    "crash dump 中的出错模块就是该 {label}（+{off}）",
+                    label = dump_category_label(&d.faulting_category),
+                    off = d.faulting_module_offset
                 ),
             }),
             "other" | "third-party" => add(Suspect {
                 name: d.faulting_module.clone(),
                 kind: "module".to_string(),
                 strength: "strong".to_string(),
-                reason: format!("faulting module in the crash dump (+{})", d.faulting_module_offset),
+                reason: crate::tr!(
+                    lang,
+                    "faulting module in the crash dump (+{off})",
+                    "crash dump 中的出错模块（+{off}）",
+                    off = d.faulting_module_offset
+                ),
             }),
             _ => {}
         }
@@ -560,7 +644,12 @@ fn build_suspects(result: &AnalysisResult, events_present: bool) -> Vec<Suspect>
                         name: e.faulting_module.clone(),
                         kind: "plugin".to_string(),
                         strength: "strong".to_string(),
-                        reason: format!("faulting module in Windows Application Error 1000 (+{})", e.fault_offset),
+                        reason: crate::tr!(
+                            lang,
+                            "faulting module in Windows Application Error 1000 (+{off})",
+                            "Windows Application Error 1000 中的出错模块（+{off}）",
+                            off = e.fault_offset
+                        ),
                     });
                 }
             }
@@ -577,7 +666,11 @@ fn build_suspects(result: &AnalysisResult, events_present: bool) -> Vec<Suspect>
                 name: p.name.clone(),
                 kind: "plugin".to_string(),
                 strength: "strong".to_string(),
-                reason: "a managed stack frame in Windows Event 1026 names this plugin".to_string(),
+                reason: tr(
+                    lang,
+                    "a managed stack frame in Windows Event 1026 names this plugin",
+                    "Windows Event 1026 的托管堆栈帧点名了这个插件",
+                ),
             });
         }
     }
@@ -587,7 +680,11 @@ fn build_suspects(result: &AnalysisResult, events_present: bool) -> Vec<Suspect>
                 name: p.name.clone(),
                 kind: "plugin".to_string(),
                 strength: "loaded".to_string(),
-                reason: "loaded at startup (no direct crash evidence)".to_string(),
+                reason: tr(
+                    lang,
+                    "loaded at startup (no direct crash evidence)",
+                    "启动时已加载（没有直接崩溃证据）",
+                ),
             });
         }
     }
@@ -597,7 +694,11 @@ fn build_suspects(result: &AnalysisResult, events_present: bool) -> Vec<Suspect>
                 name: name.clone(),
                 kind: "plugin".to_string(),
                 strength: "loaded".to_string(),
-                reason: "loaded in the crash dump (no direct fault evidence)".to_string(),
+                reason: tr(
+                    lang,
+                    "loaded in the crash dump (no direct fault evidence)",
+                    "crash dump 中已加载（没有直接出错证据）",
+                ),
             });
         }
     }
@@ -606,16 +707,31 @@ fn build_suspects(result: &AnalysisResult, events_present: bool) -> Vec<Suspect>
             name: s.path.clone(),
             kind: "script".to_string(),
             strength: "loaded".to_string(),
-            reason: format!("Lua script observed at runtime ({} load(s), no direct crash evidence)", s.loads),
+            reason: crate::tr!(
+                lang,
+                "Lua script observed at runtime ({n} load(s), no direct crash evidence)",
+                "运行时观察到的 Lua 脚本（加载 {n} 次，没有直接崩溃证据）",
+                n = s.loads
+            ),
         });
     }
     for p in &result.environment.plugins {
         if p.status == "skipped" {
+            let detail = if p.detail.is_empty() {
+                tr(lang, "no reason logged", "日志未记录原因")
+            } else {
+                p.detail.clone()
+            };
             add(Suspect {
                 name: p.name.clone(),
                 kind: "plugin".to_string(),
                 strength: "skipped".to_string(),
-                reason: format!("skipped while loading: {}", if p.detail.is_empty() { "no reason logged" } else { &p.detail }),
+                reason: crate::tr!(
+                    lang,
+                    "skipped while loading: {detail}",
+                    "加载时被跳过：{detail}",
+                    detail = detail
+                ),
             });
         }
     }
@@ -631,53 +747,95 @@ fn build_suspects(result: &AnalysisResult, events_present: bool) -> Vec<Suspect>
     out
 }
 
-fn retest_steps(result: &AnalysisResult, persona: &str, mod_name: &str, suspects: &[Suspect]) -> Vec<String> {
+fn retest_steps(result: &AnalysisResult, persona: &str, mod_name: &str, suspects: &[Suspect], lang: Lang) -> Vec<String> {
     let mut steps: Vec<String> = Vec::new();
     if persona == "author" {
         if !mod_name.is_empty() {
-            steps.push(format!("Re-run the same scenario with '{mod_name}' enabled and info/debug logging on."));
+            steps.push(crate::tr!(
+                lang,
+                "Re-run the same scenario with '{mod_name}' enabled and info/debug logging on.",
+                "开启 '{mod_name}' 并以 info/debug 日志级别重跑同一场景。",
+                mod_name = mod_name
+            ));
         }
-        steps.push("If the problem reproduces, collect the info-level log and (for crashes) the dump from the same run.".to_string());
+        steps.push(tr(
+            lang,
+            "If the problem reproduces, collect the info-level log and (for crashes) the dump from the same run.",
+            "如果问题复现，收集同一次运行的 info 级日志和（若崩溃）dump。",
+        ));
         if result.crash_dump.is_some() {
-            steps.push("Symbolicate the dump for your plugin (PDB/symbol server + minidump-stackwalk) to map the offset to a function.".to_string());
+            steps.push(tr(
+                lang,
+                "Symbolicate the dump for your plugin (PDB/symbol server + minidump-stackwalk) to map the offset to a function.",
+                "用你的插件符号（PDB/symbol server + minidump-stackwalk）为 dump 符号化，把偏移映射到函数。",
+            ));
         }
-        steps.push("Use re-log-triage diagnose new_log --before old_log after each fix attempt to confirm the finding disappears.".to_string());
+        steps.push(tr(
+            lang,
+            "Use re-log-triage diagnose new_log --before old_log after each fix attempt to confirm the finding disappears.",
+            "每次修复后运行 re-log-triage diagnose new_log --before old_log，确认该发现消失。",
+        ));
         return steps;
     }
     let actionable: Vec<&Suspect> = suspects.iter().filter(|s| s.strength != "infrastructure").collect();
     let infra: Vec<&Suspect> = suspects.iter().filter(|s| s.strength == "infrastructure").collect();
     if let Some(top) = actionable.iter().find(|s| s.strength == "strong") {
-        steps.push(format!(
-            "Disable {} first by moving it out of the mod folder (do not delete; the UI backs it up and can restore it), reproduce once, then re-run diagnose (desktop: re-log-triage diagnose new_log --before old_log) to confirm.",
-            top.name
+        steps.push(crate::tr!(
+            lang,
+            "Disable {name} first by moving it out of the mod folder (do not delete; the UI backs it up and can restore it), reproduce once, then re-run diagnose (desktop: re-log-triage diagnose new_log --before old_log) to confirm.",
+            "先把 {name} 移出模组目录禁用（不要删除；UI 会备份并支持撤销），复现一次，再重新运行 diagnose（桌面：re-log-triage diagnose new_log --before old_log）确认。",
+            name = top.name
         ));
     }
     if !actionable.is_empty() && !actionable.iter().any(|s| s.strength == "strong") {
-        steps.push("Disable loaded mods one at a time (most recently added first), reproduce after each change, and compare the new log against the old one with diagnose --before.".to_string());
+        steps.push(tr(
+            lang,
+            "Disable loaded mods one at a time (most recently added first), reproduce after each change, and compare the new log against the old one with diagnose --before.",
+            "每次只禁用一个已加载模组（最近添加的先试），每次改动后复现，并用 diagnose --before 对比新旧日志。",
+        ));
     }
     if result.crash_dump.is_none() && actionable.iter().any(|s| s.strength == "strong") {
-        steps.push("Keep the crash dump and a log from the same run together when reporting the issue.".to_string());
+        steps.push(tr(
+            lang,
+            "Keep the crash dump and a log from the same run together when reporting the issue.",
+            "反馈问题时，把同一次运行的 crash dump 和日志放在一起。",
+        ));
     } else if result.crash_dump.is_some() && result.windows_events.is_empty() {
-        steps.push("When a crash happens again, export Windows Application events (Event 1026/1000) around the crash time and pass --events-xml.".to_string());
+        steps.push(tr(
+            lang,
+            "When a crash happens again, export Windows Application events (Event 1026/1000) around the crash time and pass --events-xml.",
+            "再次崩溃时，导出崩溃时间点附近的 Windows Application 事件（Event 1026/1000）并通过 --events-xml 传入。",
+        ));
     }
     if !infra.is_empty() {
         let names: Vec<&str> = infra.iter().map(|s| s.name.as_str()).collect();
-        steps.push(format!(
-            "Do not move out core components (核心组件，勿移出): {}.",
-            names.join(", ")
+        steps.push(crate::tr!(
+            lang,
+            "Do not move out core components: {names}.",
+            "勿移出核心组件：{names}。",
+            names = names.join(", ")
         ));
     }
     if steps.is_empty() && !infra.is_empty() {
         // Only infrastructure entries: nothing should be disabled.
-        steps.push("No user plugin is identifiable; core components stay untouched. If a problem appears later, re-run diagnose with a fresh log.".to_string());
+        steps.push(tr(
+            lang,
+            "No user plugin is identifiable; core components stay untouched. If a problem appears later, re-run diagnose with a fresh log.",
+            "没有可识别的用户插件，核心组件保持不动。如果之后出现问题，用新日志重新运行 diagnose。",
+        ));
     }
     if steps.is_empty() {
-        steps.push("Nothing to disable; if a problem appears later, re-run diagnose with a fresh log.".to_string());
+        steps.push(tr(
+            lang,
+            "Nothing to disable; if a problem appears later, re-run diagnose with a fresh log.",
+            "没有需要禁用的内容；如果之后出现问题，用新日志重新运行 diagnose。",
+        ));
     }
     dedupe_actions(steps, 6)
 }
 
 fn single_findings(result: &AnalysisResult, opts: &DiagOptions) -> (Vec<Finding>, Vec<String>) {
+    let lang = opts.lang;
     let mut f: Vec<Finding> = Vec::new();
     let mut missing: Vec<String> = Vec::new();
     let mut has_major = false;
@@ -692,13 +850,13 @@ fn single_findings(result: &AnalysisResult, opts: &DiagOptions) -> (Vec<Finding>
         if dump.exception_address.is_empty() {
             f.push(finding(
                 "dump-no-exception",
-                "Crash dump has no exception stream",
+                tr(lang, "Crash dump has no exception stream", "crash dump 没有异常流（exception stream）"),
                 "crash",
                 "possible",
                 "medium",
-                "The dump could not be tied to a specific exception record.",
+                tr(lang, "The dump could not be tied to a specific exception record.", "无法把这个 dump 对应到具体的异常记录。"),
                 vec![format!("File: {} ({} bytes)", dump.source_name, fmt_commas(dump.size_bytes as usize))],
-                vec!["Collect a fresh dump written by REFramework's crash handler.".to_string()],
+                vec![tr(lang, "Collect a fresh dump written by REFramework's crash handler.", "用 REFramework 的 crash handler 重新生成一份 dump。")],
             ));
             has_major = true;
         } else {
@@ -745,20 +903,28 @@ fn single_findings(result: &AnalysisResult, opts: &DiagOptions) -> (Vec<Finding>
                     let module = dump.faulting_module.rsplit(['\\', '/']).next().unwrap_or(&dump.faulting_module).to_string();
                     f.push(finding(
                         "crash-in-reframework-core",
-                        format!("Crash inside REFramework/runtime component {module}"),
+                        crate::tr!(
+                            lang,
+                            "Crash inside REFramework/runtime component {module}",
+                            "崩溃发生在 REFramework/运行时组件 {module} 内",
+                            module = module
+                        ),
                         "crash",
                         if matched { "confirmed" } else { "likely" },
                         "high",
-                        format!(
-                            "The exception happened inside {module} at +{}, which is a runtime/REFramework core component (do not move it out). It is usually triggered by a caller or a mod passing bad data.",
-                            dump.faulting_module_offset
+                        crate::tr!(
+                            lang,
+                            "The exception happened inside {module} at +{off}, which is a runtime/REFramework core component (do not move it out). It is usually triggered by a caller or a mod passing bad data.",
+                            "异常发生在 {module} +{off}，它属于运行时/REFramework 核心组件（勿移出）。通常由调用方或某个模组传入坏数据触发。",
+                            module = module,
+                            off = dump.faulting_module_offset
                         ),
                         evidence,
                         vec![
-                            format!("Do not move out {module}: it ships with REFramework/.NET and is required."),
-                            "Update REFramework to the latest build matching this game version and repair/reinstall the .NET Desktop Runtime, then reproduce.".to_string(),
-                            "Disable recently added mods or mods that use .NET finalizers/resources one at a time to find the caller.".to_string(),
-                            "If reproducible on the latest build, attach this dump, log and Windows events (1026/1000) to a REFramework issue.".to_string(),
+                            crate::tr!(lang, "Do not move out {module}: it ships with REFramework/.NET and is required.", "勿移出 {module}：它随 REFramework/.NET 一起提供，是必需组件。", module = module),
+                            tr(lang, "Update REFramework to the latest build matching this game version and repair/reinstall the .NET Desktop Runtime, then reproduce.", "更新到与本游戏版本匹配的最新 REFramework，并修复/重装 .NET Desktop Runtime 后复现。"),
+                            tr(lang, "Disable recently added mods or mods that use .NET finalizers/resources one at a time to find the caller.", "逐个禁用最近添加的模组或使用 .NET finalizer/资源的模组，找出调用方。"),
+                            tr(lang, "If reproducible on the latest build, attach this dump, log and Windows events (1026/1000) to a REFramework issue.", "如果最新版本仍可复现，把这份 dump、日志和 Windows 事件（1026/1000）附到 REFramework issue。"),
                         ],
                     ));
                 }
@@ -767,20 +933,28 @@ fn single_findings(result: &AnalysisResult, opts: &DiagOptions) -> (Vec<Finding>
                     let module = dump.faulting_module.clone();
                     f.push(finding(
                         "crash-in-plugin",
-                        format!("Crash inside REFramework plugin {module}"),
+                        crate::tr!(
+                            lang,
+                            "Crash inside REFramework plugin {module}",
+                            "崩溃发生在 REFramework 插件 {module} 内",
+                            module = module
+                        ),
                         "crash",
                         "confirmed",
                         "high",
-                        format!(
-                            "The crash dump exception happened inside REFramework plugin {module} at +{}. Disable or update that plugin first.",
-                            dump.faulting_module_offset
+                        crate::tr!(
+                            lang,
+                            "The crash dump exception happened inside REFramework plugin {module} at +{off}. Disable or update that plugin first.",
+                            "crash dump 的异常发生在 REFramework 插件 {module} +{off}。请先禁用或更新该插件。",
+                            module = module,
+                            off = dump.faulting_module_offset
                         ),
                         evidence,
                         vec![
-                            format!("Disable or update {module} and re-run the same scenario to confirm."),
-                            format!("Report the crash to the {module} author with this dump and a log recorded at info level."),
-                            "If the plugin ships a PDB/symbol server, symbolicate the crash (minidump-stackwalk) to get the exact function.".to_string(),
-                            "If it only crashes with a specific mod combination, bisect the other plugins.".to_string(),
+                            crate::tr!(lang, "Disable or update {module} and re-run the same scenario to confirm.", "禁用或更新 {module}，重跑同一场景确认。", module = module),
+                            crate::tr!(lang, "Report the crash to the {module} author with this dump and a log recorded at info level.", "把这份 dump 和 info 级日志发给 {module} 作者。", module = module),
+                            tr(lang, "If the plugin ships a PDB/symbol server, symbolicate the crash (minidump-stackwalk) to get the exact function.", "如果插件提供 PDB/symbol server，可用 minidump-stackwalk 符号化崩溃以得到确切函数。"),
+                            tr(lang, "If it only crashes with a specific mod combination, bisect the other plugins.", "如果只在特定模组组合下崩溃，用二分法逐个排查其他插件。"),
                         ],
                     ));
                     if !dump.plugins.is_empty() {
@@ -791,21 +965,27 @@ fn single_findings(result: &AnalysisResult, opts: &DiagOptions) -> (Vec<Finding>
                     has_major = true;
                     f.push(finding(
                         "crash-in-reframework-core",
-                        "Crash inside REFramework core (dinput8.dll)",
+                        tr(lang, "Crash inside REFramework core (dinput8.dll)", "崩溃发生在 REFramework 核心（dinput8.dll）内"),
                         "crash",
                         if matched { "confirmed" } else { "likely" },
                         "high",
-                        format!(
-                            "The exception is inside REFramework's own dinput8.dll at +{}{}.",
-                            dump.faulting_module_offset,
-                            if matched { "; it matches the last exception block in the log" } else { "" }
+                        crate::tr!(
+                            lang,
+                            "The exception is inside REFramework's own dinput8.dll at +{off}{matched}.",
+                            "异常发生在 REFramework 自身的 dinput8.dll +{off}{matched}。",
+                            off = dump.faulting_module_offset,
+                            matched = if matched {
+                                tr(lang, "; it matches the last exception block in the log", "；与日志中最后一个异常块匹配")
+                            } else {
+                                String::new()
+                            }
                         ),
                         evidence,
                         vec![
-                            "Update REFramework to the latest build matching this game version, then reproduce.".to_string(),
-                            "Try a clean run without other plugins to see whether a plugin triggers the core crash.".to_string(),
-                            "Collect the Windows Application event log (.NET Runtime 1026 / Application Error 1000) from the crash time.".to_string(),
-                            "If reproducible on the latest build, attach this dump, log and Windows events to a REFramework issue.".to_string(),
+                            tr(lang, "Update REFramework to the latest build matching this game version, then reproduce.", "更新到与本游戏版本匹配的最新 REFramework 后复现。"),
+                            tr(lang, "Try a clean run without other plugins to see whether a plugin triggers the core crash.", "尝试不带其他插件的干净运行，看看是否是某个插件触发了核心崩溃。"),
+                            tr(lang, "Collect the Windows Application event log (.NET Runtime 1026 / Application Error 1000) from the crash time.", "收集崩溃时间点的 Windows Application 事件日志（.NET Runtime 1026 / Application Error 1000）。"),
+                            tr(lang, "If reproducible on the latest build, attach this dump, log and Windows events to a REFramework issue.", "如果最新版本仍可复现，把这份 dump、日志和 Windows 事件附到 REFramework issue。"),
                         ],
                     ));
                 }
@@ -813,16 +993,16 @@ fn single_findings(result: &AnalysisResult, opts: &DiagOptions) -> (Vec<Finding>
                     has_major = true;
                     f.push(finding(
                         "crash-in-game-exe",
-                        format!("Crash inside the game executable ({})", dump.faulting_module),
+                        crate::tr!(lang, "Crash inside the game executable ({module})", "崩溃发生在游戏可执行文件（{module}）内", module = dump.faulting_module),
                         "crash",
                         "likely",
                         "high",
-                        format!("The exception happened in {} at +{}.", dump.faulting_module, dump.faulting_module_offset),
+                        crate::tr!(lang, "The exception happened in {module} at +{off}.", "异常发生在 {module} +{off}。", module = dump.faulting_module, off = dump.faulting_module_offset),
                         evidence,
                         vec![
-                            "Verify game files / check game updates.".to_string(),
-                            "Try without mods/plugins to see whether a mod triggers it.".to_string(),
-                            "Check GPU driver/overlay software if the crash is in rendering paths.".to_string(),
+                            tr(lang, "Verify game files / check game updates.", "校验游戏文件 / 检查游戏更新。"),
+                            tr(lang, "Try without mods/plugins to see whether a mod triggers it.", "尝试不带模组/插件运行，看是否由模组触发。"),
+                            tr(lang, "Check GPU driver/overlay software if the crash is in rendering paths.", "如果崩溃发生在渲染路径，检查显卡驱动/覆盖层软件。"),
                         ],
                     ));
                 }
@@ -830,15 +1010,21 @@ fn single_findings(result: &AnalysisResult, opts: &DiagOptions) -> (Vec<Finding>
                     has_major = true;
                     f.push(finding(
                         "crash-in-game-folder-module",
-                        format!("Crash inside game-folder DLL {}", dump.faulting_module),
+                        crate::tr!(lang, "Crash inside game-folder DLL {module}", "崩溃发生在游戏目录中的 DLL {module} 内", module = dump.faulting_module),
                         "crash",
                         "likely",
                         "high",
-                        format!("The exception happened inside {} (DLL in the game folder) at +{}.", dump.faulting_module, dump.faulting_module_offset),
+                        crate::tr!(
+                            lang,
+                            "The exception happened inside {module} (DLL in the game folder) at +{off}.",
+                            "异常发生在 {module}（游戏目录中的 DLL）+{off}。",
+                            module = dump.faulting_module,
+                            off = dump.faulting_module_offset
+                        ),
                         evidence,
                         vec![
-                            format!("Identify which mod provides {} and update or disable it.", dump.faulting_module),
-                            "Re-run with only that mod to confirm the attribution.".to_string(),
+                            crate::tr!(lang, "Identify which mod provides {module} and update or disable it.", "确认 {module} 由哪个模组提供，并更新或禁用它。", module = dump.faulting_module),
+                            tr(lang, "Re-run with only that mod to confirm the attribution.", "只保留该模组重跑，确认归因。"),
                         ],
                     ));
                 }
@@ -846,15 +1032,26 @@ fn single_findings(result: &AnalysisResult, opts: &DiagOptions) -> (Vec<Finding>
                     has_major = true;
                     f.push(finding(
                         "crash-in-third-party-module",
-                        format!("Crash inside third-party module {}", dump.faulting_module),
+                        crate::tr!(lang, "Crash inside third-party module {module}", "崩溃发生在第三方模块 {module} 内", module = dump.faulting_module),
                         "crash",
                         "likely",
                         "high",
-                        format!("The exception happened inside {} at +{}, outside the game folder and REFramework.", dump.faulting_module, dump.faulting_module_offset),
+                        crate::tr!(
+                            lang,
+                            "The exception happened inside {module} at +{off}, outside the game folder and REFramework.",
+                            "异常发生在 {module} +{off}，位于游戏目录和 REFramework 之外。",
+                            module = dump.faulting_module,
+                            off = dump.faulting_module_offset
+                        ),
                         evidence,
                         vec![
-                            format!("Check which overlay/injected DLL provides {} and update, reconfigure or disable it.", dump.faulting_module),
-                            "Disable overlays (Steam/Discord/RTSS/GPU overlays) and re-test.".to_string(),
+                            crate::tr!(
+                                lang,
+                                "Check which overlay/injected DLL provides {module} and update, reconfigure or disable it.",
+                                "检查是哪个覆盖层/注入 DLL 提供 {module}，并更新、改配置或禁用它。",
+                                module = dump.faulting_module
+                            ),
+                            tr(lang, "Disable overlays (Steam/Discord/RTSS/GPU overlays) and re-test.", "关闭覆盖层（Steam/Discord/RTSS/显卡覆盖层）后复测。"),
                         ],
                     ));
                 }
@@ -862,16 +1059,22 @@ fn single_findings(result: &AnalysisResult, opts: &DiagOptions) -> (Vec<Finding>
                     has_major = true;
                     f.push(finding(
                         "crash-in-system-module",
-                        format!("Crash inside Windows module {}", dump.faulting_module),
+                        crate::tr!(lang, "Crash inside Windows module {module}", "崩溃发生在 Windows 模块 {module} 内", module = dump.faulting_module),
                         "crash",
                         "possible",
                         "medium",
-                        format!("The exception happened inside {} at +{}, which is usually triggered by a caller passing bad data.", dump.faulting_module, dump.faulting_module_offset),
+                        crate::tr!(
+                            lang,
+                            "The exception happened inside {module} at +{off}, which is usually triggered by a caller passing bad data.",
+                            "异常发生在 {module} +{off}，通常由调用方传入坏数据触发。",
+                            module = dump.faulting_module,
+                            off = dump.faulting_module_offset
+                        ),
                         evidence,
                         vec![
-                            "Update GPU driver, Windows and VC++/.NET runtimes.".to_string(),
-                            "Disable overlays and third-party injection tools, then re-test.".to_string(),
-                            "Enable REFramework info logs to see which mod was active right before the crash.".to_string(),
+                            tr(lang, "Update GPU driver, Windows and VC++/.NET runtimes.", "更新显卡驱动、Windows 以及 VC++/.NET 运行库。"),
+                            tr(lang, "Disable overlays and third-party injection tools, then re-test.", "关闭覆盖层和第三方注入工具后复测。"),
+                            tr(lang, "Enable REFramework info logs to see which mod was active right before the crash.", "开启 REFramework info 日志，查看崩溃前哪个模组在活动。"),
                         ],
                     ));
                 }
@@ -879,16 +1082,16 @@ fn single_findings(result: &AnalysisResult, opts: &DiagOptions) -> (Vec<Finding>
                     has_major = true;
                     f.push(finding(
                         "crash-unmapped-address",
-                        "Crash at an address outside any loaded module",
+                        tr(lang, "Crash at an address outside any loaded module", "崩溃地址不在任何已加载模块内"),
                         "crash",
                         "possible",
                         "high",
-                        "The exception address is not inside any loaded module, which usually means a dangling/corrupted pointer.",
+                        tr(lang, "The exception address is not inside any loaded module, which usually means a dangling/corrupted pointer.", "异常地址不在任何已加载模块内，通常意味着悬空/损坏的指针。"),
                         evidence,
                         vec![
-                            "Disable recently added plugins and re-test.".to_string(),
-                            "Close memory-editing/overlay tools and disable overclocking/XMP while testing.".to_string(),
-                            "If a plugin is implicated, ask its author to check object lifetime/finalizers.".to_string(),
+                            tr(lang, "Disable recently added plugins and re-test.", "禁用最近添加的插件后复测。"),
+                            tr(lang, "Close memory-editing/overlay tools and disable overclocking/XMP while testing.", "测试时关闭内存修改/覆盖层工具，并关闭超频/XMP。"),
+                            tr(lang, "If a plugin is implicated, ask its author to check object lifetime/finalizers.", "如果怀疑某个插件，请其作者检查对象生命周期/finalizer。"),
                         ],
                     ));
                 }
@@ -898,32 +1101,40 @@ fn single_findings(result: &AnalysisResult, opts: &DiagOptions) -> (Vec<Finding>
         if dump.log_match == "mismatch" {
             f.push(finding(
                 "dump-log-mismatch",
-                "Crash dump does not match this log",
+                tr(lang, "Crash dump does not match this log", "crash dump 与这份日志不匹配"),
                 "crash",
                 "likely",
                 "medium",
-                "The dump's exception (code/RIP) or module base disagrees with the last 'Exception occurred:' block in the log; the dump is probably from another run.",
+                tr(
+                    lang,
+                    "The dump's exception (code/RIP) or module base disagrees with the last 'Exception occurred:' block in the log; the dump is probably from another run.",
+                    "dump 的异常（code/RIP）或模块基址与日志最后一个 'Exception occurred:' 块不一致；这份 dump 很可能来自另一次运行。",
+                ),
                 vec![format!("Log cross-check: {}", dump.log_note)],
-                vec!["Collect the dump and the log from the same run and re-run the diagnosis.".to_string()],
+                vec![tr(lang, "Collect the dump and the log from the same run and re-run the diagnosis.", "收集同一次运行的 dump 和日志后重新诊断。")],
             ));
-            missing.push("Crash dump collected together with this log from the same run".to_string());
+            missing.push(tr(lang, "Crash dump collected together with this log from the same run", "与这份日志来自同一次运行的 crash dump"));
         } else if dump.log_match == "no-log-exception" {
             f.push(finding(
                 "dump-without-log-exception",
-                "Dump has no matching 'Exception occurred:' block in the log",
+                tr(lang, "Dump has no matching 'Exception occurred:' block in the log", "dump 在日志中没有匹配的 'Exception occurred:' 块"),
                 "crash",
                 "info",
                 "low",
-                "The log does not contain an exception block to cross-check the dump against (the log may stop before the crash or not be from the same run).",
+                tr(
+                    lang,
+                    "The log does not contain an exception block to cross-check the dump against (the log may stop before the crash or not be from the same run).",
+                    "日志中没有可用于交叉校验 dump 的异常块（日志可能在崩溃前就停止，或不是同一次运行）。",
+                ),
                 vec![dump.log_note.clone()],
                 Vec::new(),
             ));
-            missing.push("Log from the same run that includes the 'Exception occurred:' block".to_string());
+            missing.push(tr(lang, "Log from the same run that includes the 'Exception occurred:' block", "来自同一次运行且包含 'Exception occurred:' 块的日志"));
         }
         if !dump.context_note.is_empty() {
             f.push(finding(
                 "context-rip-note",
-                "Saved registers point at exception dispatching, not the faulting instruction",
+                tr(lang, "Saved registers point at exception dispatching, not the faulting instruction", "保存的寄存器指向异常分发流程，而不是出错指令"),
                 "crash",
                 "info",
                 "low",
@@ -933,7 +1144,7 @@ fn single_findings(result: &AnalysisResult, opts: &DiagOptions) -> (Vec<Finding>
                     dump.exception_address,
                     dump.registers.get("rip").cloned().unwrap_or_default()
                 )],
-                vec!["Use the exception address and faulting module offset as the fault location, not the context RIP.".to_string()],
+                vec![tr(lang, "Use the exception address and faulting module offset as the fault location, not the context RIP.", "请用异常地址和出错模块偏移作为故障位置，而不是 context RIP。")],
             ));
         }
     }
@@ -957,25 +1168,27 @@ fn single_findings(result: &AnalysisResult, opts: &DiagOptions) -> (Vec<Finding>
         }
         f.push(finding(
             "global-exception",
-            format!("Global unhandled exception: {}", last.method),
+            crate::tr!(lang, "Global unhandled exception: {method}", "全局未处理异常：{method}", method = last.method),
             "crash",
             "confirmed",
             "high",
-            format!(
-                "{} unhandled exception block(s) were logged; the last one is {} at RIP {}.",
-                result.global_exceptions.len(),
-                format_hex(&last.code),
-                format_hex(&last.rip)
+            crate::tr!(
+                lang,
+                "{n} unhandled exception block(s) were logged; the last one is {code} at RIP {rip}.",
+                "日志中记录了 {n} 个未处理异常块；最后一个是 {code}，RIP {rip}。",
+                n = result.global_exceptions.len(),
+                code = format_hex(&last.code),
+                rip = format_hex(&last.rip)
             ),
             evidence,
             vec![
-                "Open the 'Exception occurred:' block in the log and check the faulting module/method above it.".to_string(),
-                "Attach the crash dump and Windows Application events from the same run for confirmation.".to_string(),
-                "If the method belongs to a mod/plugin, disable or update that mod first.".to_string(),
+                tr(lang, "Open the 'Exception occurred:' block in the log and check the faulting module/method above it.", "打开日志中的 'Exception occurred:' 块，查看其上方的出错模块/方法。"),
+                tr(lang, "Attach the crash dump and Windows Application events from the same run for confirmation.", "附上同一次运行的 crash dump 和 Windows Application 事件以确认。"),
+                tr(lang, "If the method belongs to a mod/plugin, disable or update that mod first.", "如果该方法属于某个模组/插件，先禁用或更新它。"),
             ],
         ));
         if result.crash_dump.is_none() {
-            missing.push("Crash dump (reframework_crash.dmp) from this run".to_string());
+            missing.push(tr(lang, "Crash dump (reframework_crash.dmp) from this run", "这次运行的 crash dump（reframework_crash.dmp）"));
         }
     }
     if result.invoke_errors > 0 {
@@ -1008,42 +1221,72 @@ fn single_findings(result: &AnalysisResult, opts: &DiagOptions) -> (Vec<Finding>
             evidence.push("No 'VMContext: Caught exception' info lines were logged (info logging probably filtered).".to_string());
         }
         let mut actions = vec![
-            format!("Find the mod/script that owns the throwing method ({}).", top_methods.first().map(|(m, _)| m.clone()).unwrap_or_default()),
-            "Enable info/debug logging and reproduce to see the VMContext exception chain.".to_string(),
+            crate::tr!(
+                lang,
+                "Find the mod/script that owns the throwing method ({method}).",
+                "找出抛出异常的方法所属的 mod/script（{method}）。",
+                method = top_methods.first().map(|(m, _)| m.clone()).unwrap_or_default()
+            ),
+            tr(lang, "Enable info/debug logging and reproduce to see the VMContext exception chain.", "开启 info/debug 日志并复现，查看 VMContext 异常链。"),
         ];
         if result.managed_exceptions > 0 {
             if let Some((etype, _)) = ordered_counts(&result.managed_exception_types).first() {
-                actions.insert(1, format!("Check managed exception type {etype}: usually a managed (.NET/CSharp) mod or plugin bug or version mismatch."));
+                actions.insert(1, crate::tr!(
+                    lang,
+                    "Check managed exception type {etype}: usually a managed (.NET/CSharp) mod or plugin bug or version mismatch.",
+                    "检查托管异常类型 {etype}：通常是托管（.NET/CSharp）模组或插件的 bug 或版本不匹配。",
+                    etype = etype
+                ));
             }
         }
         if tests_present {
-            actions.push("Some dumps in a test run are triggered on purpose; check whether a test caused them.".to_string());
+            actions.push(tr(lang, "Some dumps in a test run are triggered on purpose; check whether a test caused them.", "测试运行中的部分 dump 是故意触发的；确认是否是某个测试导致的。"));
         }
         if tests_all_green {
             f.push(finding(
                 "invoke-errors-test",
-                format!("{} invoke dump(s) in a passing rftest run (top: {})", result.invoke_errors, top),
+                crate::tr!(
+                    lang,
+                    "{n} invoke dump(s) in a passing rftest run (top: {top})",
+                    "通过的 rftest 运行中有 {n} 个 invoke dump（最多：{top}）",
+                    n = result.invoke_errors,
+                    top = top
+                ),
                 "crash",
                 "info",
                 "low",
-                format!(
-                    "The translator logged {} exception(s), but every rftest suite passed; dumps in a test run may be triggered on purpose by one of the tests.",
-                    result.invoke_errors
+                crate::tr!(
+                    lang,
+                    "The translator logged {n} exception(s), but every rftest suite passed; dumps in a test run may be triggered on purpose by one of the tests.",
+                    "translator 记录了 {n} 个异常，但所有 rftest suite 都通过了；测试运行中的 dump 可能是某个测试故意触发的。",
+                    n = result.invoke_errors
                 ),
                 evidence,
-                vec!["No action needed unless a test starts failing; if so, attach the dump and an info-level log for that test.".to_string()],
+                vec![tr(lang, "No action needed unless a test starts failing; if so, attach the dump and an info-level log for that test.", "除非测试开始失败，否则无需处理；若失败，附上该测试的 dump 和 info 级日志。")],
             ));
         } else {
             f.push(finding(
                 "invoke-errors",
-                format!("{} invoke error(s) in the log (top: {})", result.invoke_errors, top),
+                crate::tr!(
+                    lang,
+                    "{n} invoke error(s) in the log (top: {top})",
+                    "日志中有 {n} 个 invoke 错误（最多：{top}）",
+                    n = result.invoke_errors,
+                    top = top
+                ),
                 "crash",
                 if tests_present { "possible" } else { "likely" },
                 "medium",
-                format!(
-                    "The translator caught {} exception(s){}.",
-                    result.invoke_errors,
-                    if filtered { "; info-level messages are missing, so only the invoke error lines remain" } else { "" }
+                crate::tr!(
+                    lang,
+                    "The translator caught {n} exception(s){suffix}.",
+                    "translator 捕获了 {n} 个异常{suffix}。",
+                    n = result.invoke_errors,
+                    suffix = if filtered {
+                        tr(lang, "; info-level messages are missing, so only the invoke error lines remain", "；缺少 info 级消息，只剩 invoke 错误行")
+                    } else {
+                        String::new()
+                    }
                 ),
                 evidence,
                 actions,
@@ -1077,16 +1320,22 @@ fn single_findings(result: &AnalysisResult, opts: &DiagOptions) -> (Vec<Finding>
             }
             f.push(finding(
                 "tests-failed",
-                format!("{} failing test(s): {}", failed_t, failed_names.iter().take(3).cloned().collect::<Vec<_>>().join(", ")),
+                crate::tr!(
+                    lang,
+                    "{n} failing test(s): {names}",
+                    "{n} 个失败测试：{names}",
+                    n = failed_t,
+                    names = failed_names.iter().take(3).cloned().collect::<Vec<_>>().join(", ")
+                ),
                 "tests",
                 "confirmed",
                 "high",
-                format!("{failed_t} test(s) ended in FAIL."),
+                crate::tr!(lang, "{n} test(s) ended in FAIL.", "{n} 个测试最终为 FAIL。", n = failed_t),
                 evidence,
                 vec![
-                    "Re-run the failing test(s) in isolation to confirm they reproduce.".to_string(),
-                    "Compare with the previous/baseline run to see whether a change introduced the failures.".to_string(),
-                    "Capture an info-level log and crash dump for the failing run.".to_string(),
+                    tr(lang, "Re-run the failing test(s) in isolation to confirm they reproduce.", "单独重跑失败测试，确认可以复现。"),
+                    tr(lang, "Compare with the previous/baseline run to see whether a change introduced the failures.", "与上次/基线运行对比，看是否是某项改动引入了失败。"),
+                    tr(lang, "Capture an info-level log and crash dump for the failing run.", "为失败的运行采集 info 级日志和 crash dump。"),
                 ],
             ));
         }
@@ -1115,37 +1364,50 @@ fn single_findings(result: &AnalysisResult, opts: &DiagOptions) -> (Vec<Finding>
                         evidence.push(crate::win_events::describe_event(e));
                     }
                 } else {
-                    missing.push("Windows Application event log (.NET Runtime 1026 / Application Error 1000) around the end of this session".to_string());
+                    missing.push(tr(lang, "Windows Application event log (.NET Runtime 1026 / Application Error 1000) around the end of this session", "本次会话结束时间点附近的 Windows Application 事件日志（.NET Runtime 1026 / Application Error 1000）"));
                 }
-                missing.push("Crash dump from the failing run, if one was written".to_string());
+                missing.push(tr(lang, "Crash dump from the failing run, if one was written", "失败运行生成的 crash dump（如果生成了的话）"));
                 f.push(finding(
                     "tests-pending-abrupt",
-                    format!("{pending_t} unresolved pending test(s) with no clean shutdown: possible abrupt termination"),
+                    crate::tr!(
+                        lang,
+                        "{n} unresolved pending test(s) with no clean shutdown: possible abrupt termination",
+                        "{n} 个未决 pending 测试且没有正常关闭日志：可能异常终止",
+                        n = pending_t
+                    ),
                     "tests",
                     if confirmed_by_events { "confirmed" } else { "likely" },
                     "high",
                     if confirmed_by_events {
-                        "Tests stayed pending and the log has no clean shutdown line; the attached Windows event evidence confirms an abrupt termination (unhandled .NET/CoreCLR exception)."
+                        tr(
+                            lang,
+                            "Tests stayed pending and the log has no clean shutdown line; the attached Windows event evidence confirms an abrupt termination (unhandled .NET/CoreCLR exception).",
+                            "测试停留在 pending 且日志没有正常关闭行；附带的 Windows 事件证据确认了异常终止（未处理的 .NET/CoreCLR 异常）。",
+                        )
                     } else {
-                        "Tests stayed pending and the log has no clean shutdown line. The process was probably terminated abruptly (for example a silent CoreCLR failfast in a finalizer)."
+                        tr(
+                            lang,
+                            "Tests stayed pending and the log has no clean shutdown line. The process was probably terminated abruptly (for example a silent CoreCLR failfast in a finalizer).",
+                            "测试停留在 pending 且日志没有正常关闭行。进程很可能是异常终止的（例如 finalizer 中的静默 CoreCLR failfast）。",
+                        )
                     },
                     evidence,
                     vec![
-                        "Check the Windows Application event log for .NET Runtime Event 1026 (managed stack) and Application Error 1000 (faulting module) at the end of this session.".to_string(),
-                        "If Event 1026 shows GC.RunFinalizers / Internal_Finalize, treat it as a managed finalizer crash and look for the mod owning the managed object.".to_string(),
-                        "Re-run the test suite and note the last test printed before it stops.".to_string(),
+                        tr(lang, "Check the Windows Application event log for .NET Runtime Event 1026 (managed stack) and Application Error 1000 (faulting module) at the end of this session.", "检查本次会话结束时的 Windows Application 事件日志，找 .NET Runtime Event 1026（托管堆栈）和 Application Error 1000（出错模块）。"),
+                        tr(lang, "If Event 1026 shows GC.RunFinalizers / Internal_Finalize, treat it as a managed finalizer crash and look for the mod owning the managed object.", "如果 Event 1026 显示 GC.RunFinalizers / Internal_Finalize，按托管 finalizer 崩溃处理，找出拥有该托管对象的模组。"),
+                        tr(lang, "Re-run the test suite and note the last test printed before it stops.", "重跑测试套件，记下停止前最后打印的测试。"),
                     ],
                 ));
             } else {
                 f.push(finding(
                     "tests-pending",
-                    format!("{pending_t} unresolved pending test(s)"),
+                    crate::tr!(lang, "{n} unresolved pending test(s)", "{n} 个未决 pending 测试", n = pending_t),
                     "tests",
                     "possible",
                     "medium",
-                    "Some tests logged a pending placeholder and never recorded a final result.",
+                    tr(lang, "Some tests logged a pending placeholder and never recorded a final result.", "部分测试只记录了 pending 占位，从未记录最终结果。"),
                     evidence,
-                    vec!["Check whether the test eventually finished and whether the log is complete.".to_string()],
+                    vec![tr(lang, "Check whether the test eventually finished and whether the log is complete.", "检查该测试最终是否完成，以及日志是否完整。")],
                 ));
             }
         }
@@ -1164,13 +1426,13 @@ fn single_findings(result: &AnalysisResult, opts: &DiagOptions) -> (Vec<Finding>
                 ));
                 f.push(finding(
                     "suite-counts-mismatch",
-                    format!("Suite {} DONE counts disagree with parsed test lines", suite.suite),
+                    crate::tr!(lang, "Suite {suite} DONE counts disagree with parsed test lines", "suite {suite} 的 DONE 计数与解析出的测试行不一致", suite = suite.suite),
                     "tests",
                     "likely",
                     "medium",
-                    "The log may be truncated, or a test was renamed between writes.",
+                    tr(lang, "The log may be truncated, or a test was renamed between writes.", "日志可能被截断，或某个测试在写入之间被重命名。"),
                     evidence,
-                    vec!["Check the end of the log for truncation and look for renamed tests in the suite.".to_string()],
+                    vec![tr(lang, "Check the end of the log for truncation and look for renamed tests in the suite.", "检查日志末尾是否截断，并查找 suite 中被重命名的测试。")],
                 ));
             }
         }
@@ -1192,15 +1454,21 @@ fn single_findings(result: &AnalysisResult, opts: &DiagOptions) -> (Vec<Finding>
         let names = skipped.iter().take(3).map(|p| p.name.clone()).collect::<Vec<_>>().join(", ");
         f.push(finding(
             "plugins-skipped",
-            format!("{} plugin(s) were skipped while loading: {names}", skipped.len()),
+            crate::tr!(
+                lang,
+                "{n} plugin(s) were skipped while loading: {names}",
+                "加载时有 {n} 个 plugin(s) 被跳过：{names}",
+                n = skipped.len(),
+                names = names
+            ),
             "plugins",
             "likely",
             "medium",
-            "REFramework skipped loading at least one plugin, so its features are missing.",
+            tr(lang, "REFramework skipped loading at least one plugin, so its features are missing.", "REFramework 至少跳过了加载一个 plugin，因此其功能缺失。"),
             evidence,
             vec![
-                "Fix the failure reason shown for each skipped plugin (for 'Access is denied' check file permissions, antivirus quarantine or read-only folders).".to_string(),
-                "Check that the plugin version requirement is satisfied by the installed REFramework version.".to_string(),
+                tr(lang, "Fix the failure reason shown for each skipped plugin (for 'Access is denied' check file permissions, antivirus quarantine or read-only folders).", "按每个被跳过 plugin 显示的原因修复（'Access is denied' 时检查文件权限、杀软隔离或只读目录）。"),
+                tr(lang, "Check that the plugin version requirement is satisfied by the installed REFramework version.", "确认已安装的 REFramework 版本满足该 plugin 的版本要求。"),
             ],
         ));
     }
@@ -1218,28 +1486,31 @@ fn single_findings(result: &AnalysisResult, opts: &DiagOptions) -> (Vec<Finding>
             .collect();
         f.push(finding(
             "log-level-filters-info",
-            "Log level hides info-level diagnostics",
+            tr(lang, "Log level hides info-level diagnostics", "日志级别屏蔽了 info 级诊断信息"),
             "log-quality",
             "info",
             "low",
-            "Info-level messages are missing or stop early, so exception chains and VMContext details are incomplete.",
+            tr(lang, "Info-level messages are missing or stop early, so exception chains and VMContext details are incomplete.", "缺少 info 级消息或提前中断，导致异常链和 VMContext 细节不完整。"),
             evidence,
-            vec!["Set the REFramework log level to info (or debug) and reproduce the problem.".to_string()],
+            vec![tr(lang, "Set the REFramework log level to info (or debug) and reproduce the problem.", "把 REFramework 日志级别设为 info（或 debug）后复现问题。")],
         ));
-        missing.push("Log recorded with info/debug logging enabled".to_string());
+        missing.push(tr(lang, "Log recorded with info/debug logging enabled", "开启 info/debug 级别日志后记录的日志"));
     }
+    let binary_file = result.warnings.iter().any(|w| w.contains("File looks binary"));
     if result.warnings.iter().any(|w| w.contains("No [REFramework] log lines were found")) {
         f.push(finding(
             "not-a-reframework-log",
-            "No REFramework log lines were found",
+            tr(lang, "No REFramework log lines were found", "没有找到 REFramework 日志行"),
             "log-quality",
             "unknown",
             "medium",
-            "This file does not look like a REFramework log, or it is empty.",
+            if binary_file {
+                tr(lang, "This file looks binary (NUL bytes in the first 64 KB); it is not a text log.", "这个文件看起来是二进制文件（前 64 KB 含 NUL 字节），不是文本日志。")
+            } else {
+                tr(lang, "This file does not look like a REFramework log, or it is empty.", "这个文件看起来不是 REFramework 日志，或者是空文件。")
+            },
             Vec::new(),
-            vec![
-                "Check that REFramework is installed and that the correct re2_framework_log.txt was selected.".to_string(),
-            ],
+            vec![tr(lang, "Check that REFramework is installed and that the correct re2_framework_log.txt was selected.", "确认已安装 REFramework，并且选对了 re2_framework_log.txt。")],
         ));
         has_major = true;
     }
@@ -1265,27 +1536,41 @@ fn single_findings(result: &AnalysisResult, opts: &DiagOptions) -> (Vec<Finding>
             if tests_all_green {
                 f.push(finding(
                     "error-digest-info",
-                    format!("{} error/warning group(s) in a passing rftest run (top: {}: {})", actionable.len(), top.component, clip_detail(&top.signature, 60)),
+                    crate::tr!(
+                        lang,
+                        "{n} error/warning group(s) in a passing rftest run (top: {comp}: {sig})",
+                        "通过的 rftest 运行中有 {n} 组 error/warning（最多：{comp}: {sig}）",
+                        n = actionable.len(),
+                        comp = top.component,
+                        sig = clip_detail(&top.signature, 60)
+                    ),
                     "errors",
                     "info",
                     "low",
-                    "The log contains error/warning groups, but every rftest suite passed; these are likely expected diagnostics from the test run.",
+                    tr(lang, "The log contains error/warning groups, but every rftest suite passed; these are likely expected diagnostics from the test run.", "日志中有 error/warning 组，但所有 rftest suite 都通过了；这些很可能是测试运行预期会产生的诊断信息。"),
                     evidence,
-                    vec!["No action needed unless a test starts failing; then compare these groups against a passing baseline.".to_string()],
+                    vec![tr(lang, "No action needed unless a test starts failing; then compare these groups against a passing baseline.", "除非测试开始失败，否则无需处理；若失败，把这些组与通过的基线对比。")],
                 ));
             } else {
                 f.push(finding(
                     "error-digest",
-                    format!("{} actionable error/warning group(s) in the log (top: {}: {})", actionable.len(), top.component, clip_detail(&top.signature, 60)),
+                    crate::tr!(
+                        lang,
+                        "{n} actionable error/warning group(s) in the log (top: {comp}: {sig})",
+                        "日志中有 {n} 组可处理的 error/warning（最多：{comp}: {sig}）",
+                        n = actionable.len(),
+                        comp = top.component,
+                        sig = clip_detail(&top.signature, 60)
+                    ),
                     "errors",
                     "possible",
                     "medium",
-                    "No crash or failing test was found, but the log contains repeated errors/warnings.",
+                    tr(lang, "No crash or failing test was found, but the log contains repeated errors/warnings.", "没有发现崩溃或失败测试，但日志里有重复的 error/warning。"),
                     evidence,
                     vec![
-                        format!("Inspect the top group from component '{}' and the mod/plugin that logs it.", top.component),
-                        "Compare this log with a working baseline run to see which groups are new.".to_string(),
-                        "Enable debug logging if the message signature is not specific enough.".to_string(),
+                        crate::tr!(lang, "Inspect the top group from component '{comp}' and the mod/plugin that logs it.", "检查组件 '{comp}' 的 top group，以及打这条日志的 mod/plugin。", comp = top.component),
+                        tr(lang, "Compare this log with a working baseline run to see which groups are new.", "与正常工作的基线运行对比，看哪些组是新增的。"),
+                        tr(lang, "Enable debug logging if the message signature is not specific enough.", "如果消息签名不够具体，开启 debug 日志。"),
                     ],
                 ));
             }
@@ -1325,31 +1610,35 @@ fn single_findings(result: &AnalysisResult, opts: &DiagOptions) -> (Vec<Finding>
             has_major = true;
             f.push(finding(
                 "managed-finalizer-crash",
-                "Managed finalizer crash confirmed by Windows Event 1026",
+                tr(lang, "Managed finalizer crash confirmed by Windows Event 1026", "Windows Event 1026 确认的托管 finalizer 崩溃"),
                 "crash",
                 "confirmed",
                 "high",
-                "Windows Event 1026 shows an unhandled .NET exception on the GC finalizer thread (GC.RunFinalizers / Internal_Finalize). A managed object's finalizer threw, which usually points at a .NET mod/plugin object lifetime problem.",
+                tr(
+                    lang,
+                    "Windows Event 1026 shows an unhandled .NET exception on the GC finalizer thread (GC.RunFinalizers / Internal_Finalize). A managed object's finalizer threw, which usually points at a .NET mod/plugin object lifetime problem.",
+                    "Windows Event 1026 显示 GC finalizer 线程（GC.RunFinalizers / Internal_Finalize）上有未处理的 .NET 异常。某个托管对象的 finalizer 抛出异常，通常指向 .NET mod/plugin 的对象生命周期问题。",
+                ),
                 evidence,
                 vec![
-                    "Check .NET mods/plugins for finalizers or for objects finalized after their native side was released (REFramework.NET ManagedObject lifetime).".to_string(),
-                    "Disable the .NET mod/plugin recently added (or named in the managed frames) and retry.".to_string(),
-                    "Send the dump, log and Windows events to the mod author.".to_string(),
+                    tr(lang, "Check .NET mods/plugins for finalizers or for objects finalized after their native side was released (REFramework.NET ManagedObject lifetime).", "检查 .NET mod/plugin 的 finalizer，或是否在 native 侧释放后对象才被 finalize（REFramework.NET ManagedObject 生命周期）。"),
+                    tr(lang, "Disable the .NET mod/plugin recently added (or named in the managed frames) and retry.", "禁用最近添加的（或托管堆栈帧点名的）.NET mod/plugin 后重试。"),
+                    tr(lang, "Send the dump, log and Windows events to the mod author.", "把 dump、日志和 Windows 事件发给模组作者。"),
                 ],
             ));
         } else if result.windows_events.iter().any(|e| e.provider == ".NET Runtime" || e.event_id == 1000) {
             has_major = true;
             f.push(finding(
                 "windows-crash-event",
-                "Windows crash event matched the end of this log",
+                tr(lang, "Windows crash event matched the end of this log", "Windows 崩溃事件与日志末尾匹配"),
                 "crash",
                 "confirmed",
                 "high",
-                "Windows Application events (1026/1000) were written for this application around the end of the log.",
+                tr(lang, "Windows Application events (1026/1000) were written for this application around the end of the log.", "日志结束时间附近，Windows Application 事件（1026/1000）记录了这个应用程序。"),
                 evidence,
                 vec![
-                    "Inspect the faulting module and managed stack above; disable the owning mod/plugin and retry.".to_string(),
-                    "Attach the events with --events-xml when sharing the report.".to_string(),
+                    tr(lang, "Inspect the faulting module and managed stack above; disable the owning mod/plugin and retry.", "检查上面的出错模块和托管堆栈；禁用所属 mod/plugin 后重试。"),
+                    tr(lang, "Attach the events with --events-xml when sharing the report.", "分享报告时用 --events-xml 附上事件。"),
                 ],
             ));
         }
@@ -1370,16 +1659,25 @@ fn single_findings(result: &AnalysisResult, opts: &DiagOptions) -> (Vec<Finding>
         let owner = top_methods.first().map(|(m, _)| m.clone()).unwrap_or_default();
         f.push(finding(
             "repeated-access-violation",
-            format!("Repeated exceptions in the same call path (mod-side pattern): {owner}"),
+            crate::tr!(
+                lang,
+                "Repeated exceptions in the same call path (mod-side pattern): {owner}",
+                "同一调用路径反复出现异常（模组侧模式）：{owner}",
+                owner = owner
+            ),
             "crash",
             "likely",
             "medium",
-            "Repeated access violations in the same call path usually mean an invalid argument passed to an API (for example a wrong, wrong-type or already-released 'this' userdata), not a rendering or font problem. Treat it as a mod-side call-site issue to verify.",
+            tr(
+                lang,
+                "Repeated access violations in the same call path usually mean an invalid argument passed to an API (for example a wrong, wrong-type or already-released 'this' userdata), not a rendering or font problem. Treat it as a mod-side call-site issue to verify.",
+                "同一调用路径反复出现 access violation，通常意味着传给 API 的参数无效（例如错误、类型不对或已释放的 'this' userdata），而不是渲染或字体问题。请按模组侧调用点问题来验证。",
+            ),
             evidence,
             vec![
-                "Check the value passed as self/this at the top call site: it must be a valid, still-alive userdata/object of the expected type.".to_string(),
-                "Log or print argument types before the call and guard nil/released objects.".to_string(),
-                "If it started after a REFramework update, compare the API signature and behaviour between versions.".to_string(),
+                tr(lang, "Check the value passed as self/this at the top call site: it must be a valid, still-alive userdata/object of the expected type.", "检查顶层调用点传入的 self/this：必须是有效、仍存活且类型正确的 userdata/对象。"),
+                tr(lang, "Log or print argument types before the call and guard nil/released objects.", "在调用前记录/打印参数类型，并对 nil/已释放对象做保护。"),
+                tr(lang, "If it started after a REFramework update, compare the API signature and behaviour between versions.", "如果是在 REFramework 更新后出现的，对比各版本间的 API 签名和行为。"),
             ],
         ));
     }
@@ -1404,7 +1702,11 @@ fn single_findings(result: &AnalysisResult, opts: &DiagOptions) -> (Vec<Finding>
             .unwrap_or(false);
         let script_match = result.scripts.iter().any(|s| s.path.to_lowercase().contains(&needle));
         if let Some(p) = skipped_match {
-            let reason = if p.detail.is_empty() { "no reason logged" } else { &p.detail };
+            let reason = if p.detail.is_empty() {
+                tr(lang, "no reason logged", "日志未记录原因")
+            } else {
+                p.detail.clone()
+            };
             let mut evidence = vec![format!("skipped {}: {reason}", p.name)];
             if !p.path.is_empty() {
                 evidence.push(format!("path: {}", p.path));
@@ -1413,19 +1715,30 @@ fn single_findings(result: &AnalysisResult, opts: &DiagOptions) -> (Vec<Finding>
                 evidence.push(format!("required version: {}", p.required_version));
             }
             let mut actions = vec![
-                "Fix the skip reason first: for 'Access is denied' check file permissions, antivirus quarantine and read-only folders.".to_string(),
-                "Verify the plugin filename/folder and that it targets the installed REFramework version.".to_string(),
+                tr(lang, "Fix the skip reason first: for 'Access is denied' check file permissions, antivirus quarantine and read-only folders.", "先修复被跳过的原因：'Access is denied' 时检查文件权限、杀软隔离和只读目录。"),
+                tr(lang, "Verify the plugin filename/folder and that it targets the installed REFramework version.", "确认插件文件名/目录，以及它是否针对已安装的 REFramework 版本。"),
             ];
             if p.required_version.to_lowercase().starts_with("1.1") || p.required_version.to_lowercase().starts_with("1.2") {
-                actions.push("Compare the required REFramework version with the installed tag/commit shown in the log.".to_string());
+                actions.push(tr(lang, "Compare the required REFramework version with the installed tag/commit shown in the log.", "把要求的 REFramework 版本与日志中显示的已安装 tag/commit 对比。"));
             }
             f.push(finding(
                 "author-mod-not-loaded",
-                format!("Your mod {} was skipped while loading: {reason}", p.name),
+                crate::tr!(
+                    lang,
+                    "Your mod {name} was skipped while loading: {reason}",
+                    "你的模组 {name} 在加载时被跳过：{reason}",
+                    name = p.name,
+                    reason = reason
+                ),
                 "plugins",
                 "confirmed",
                 "high",
-                format!("Your plugin {} is present in the log but REFramework skipped it, so your code never ran.", p.name),
+                crate::tr!(
+                    lang,
+                    "Your plugin {name} is present in the log but REFramework skipped it, so your code never ran.",
+                    "你的插件 {name} 出现在日志中但被 REFramework 跳过，所以你的代码从未执行。",
+                    name = p.name
+                ),
                 evidence,
                 actions,
             ));
@@ -1433,13 +1746,18 @@ fn single_findings(result: &AnalysisResult, opts: &DiagOptions) -> (Vec<Finding>
             let loaded: Vec<String> = result.environment.plugins.iter().filter(|p| p.status == "loaded").map(|p| p.name.clone()).collect();
             f.push(finding(
                 "author-mod-not-observed",
-                format!("Your mod '{}' was not seen in this log or crash dump", opts.mod_name),
+                crate::tr!(
+                    lang,
+                    "Your mod '{name}' was not seen in this log or crash dump",
+                    "在这份日志或 crash dump 中没有看到你的模组 '{name}'",
+                    name = opts.mod_name
+                ),
                 "plugins",
                 "info",
                 "low",
-                "No plugin, script or crash module matched the mod name you gave.",
+                tr(lang, "No plugin, script or crash module matched the mod name you gave.", "没有插件、脚本或崩溃模块匹配你提供的模组名。"),
                 vec![format!("Loaded plugins: {}", if loaded.is_empty() { "(none)".to_string() } else { loaded.join(", ") })],
-                vec!["Check the plugin file name/folder and that REFramework loads it before debugging further.".to_string()],
+                vec![tr(lang, "Check the plugin file name/folder and that REFramework loads it before debugging further.", "继续调试前，先检查插件文件名/目录，并确认 REFramework 已加载它。")],
             ));
         }
     }
@@ -1450,14 +1768,15 @@ fn single_findings(result: &AnalysisResult, opts: &DiagOptions) -> (Vec<Finding>
 pub fn diagnose_single(result: &AnalysisResult, opts: &DiagOptions) -> DiagnosisReport {
     let (mut findings, missing) = single_findings(result, opts);
     annotate(result, &mut findings, &opts.mod_name);
-    let suspects = build_suspects(result, !result.windows_events.is_empty());
-    let retest = retest_steps(result, &opts.persona, &opts.mod_name, &suspects);
+    let suspects = build_suspects(result, !result.windows_events.is_empty(), opts.lang);
+    let retest = retest_steps(result, &opts.persona, &opts.mod_name, &suspects, opts.lang);
     let mode = if result.meta.total_lines == 0 && result.crash_dump.is_some() { "dump-only" } else { "single" };
     let suspects_out = if opts.persona == "player" { suspects } else { Vec::new() };
-    finalize(mode, &result.meta.source_name, &opts.persona, &opts.mod_name, findings, suspects_out, missing, retest)
+    finalize(opts.lang, mode, &result.meta.source_name, &opts.persona, &opts.mod_name, findings, suspects_out, missing, retest)
 }
 
 pub fn diagnose_compare(cmp: &ComparisonResult, opts: &DiagOptions) -> DiagnosisReport {
+    let lang = opts.lang;
     let (after_findings, mut missing) = single_findings(&cmp.after, opts);
     let mut extra: Vec<Finding> = Vec::new();
     let bad: Vec<&TestCaseDelta> = cmp
@@ -1478,20 +1797,22 @@ pub fn diagnose_compare(cmp: &ComparisonResult, opts: &DiagOptions) -> Diagnosis
         }
         extra.push(finding(
             "test-regression",
-            format!(
-                "{} test(s) regressed or newly fail: {}",
-                bad.len(),
-                bad.iter().take(3).map(|c| format!("{}: {}", c.suite, c.name)).collect::<Vec<_>>().join(", ")
+            crate::tr!(
+                lang,
+                "{n} test(s) regressed or newly fail: {names}",
+                "{n} 个测试回归或新增失败：{names}",
+                n = bad.len(),
+                names = bad.iter().take(3).map(|c| format!("{}: {}", c.suite, c.name)).collect::<Vec<_>>().join(", ")
             ),
             "tests",
             "confirmed",
             "high",
-            "Tests that passed (or were absent) in the previous log now fail or stay pending in the newer log.",
+            tr(lang, "Tests that passed (or were absent) in the previous log now fail or stay pending in the newer log.", "上一份日志中通过（或不存在）的测试，在新日志中失败或停留在 pending。"),
             evidence,
             vec![
-                "Open the failing test(s) and reproduce them in isolation.".to_string(),
-                "Check what changed between the two runs: REFramework commit, config, plugins and new crash dumps.".to_string(),
-                "If the test triggers a crash, collect the dump and Windows Application events from the newer run.".to_string(),
+                tr(lang, "Open the failing test(s) and reproduce them in isolation.", "单独重跑失败的测试以复现。"),
+                tr(lang, "Check what changed between the two runs: REFramework commit, config, plugins and new crash dumps.", "检查两次运行之间改了什么：REFramework commit、config、plugins 和新增 crash dump。"),
+                tr(lang, "If the test triggers a crash, collect the dump and Windows Application events from the newer run.", "如果测试触发崩溃，收集新一次运行的 dump 和 Windows Application 事件。"),
             ],
         ));
     }
@@ -1502,19 +1823,24 @@ pub fn diagnose_compare(cmp: &ComparisonResult, opts: &DiagOptions) -> Diagnosis
         }
         extra.push(finding(
             "new-fault-groups",
-            format!("{} new fault group(s) appeared after the change", cmp.new_groups.len()),
+            crate::tr!(
+                lang,
+                "{n} new fault group(s) appeared after the change",
+                "改动后新增了 {n} 个 fault group",
+                n = cmp.new_groups.len()
+            ),
             "crash",
             "confirmed",
             "high",
-            "Fault groups that were absent in the previous log appear in the newer log.",
+            tr(lang, "Fault groups that were absent in the previous log appear in the newer log.", "上一份日志中没有的 fault group 出现在了新日志中。"),
             evidence,
             vec![
-                "Attribute the new fault group to what changed between the runs (enabled mod, config, commit).".to_string(),
-                "Correlate its RIP/method with the failing tests and any new crash dump.".to_string(),
+                tr(lang, "Attribute the new fault group to what changed between the runs (enabled mod, config, commit).", "把新的 fault group 归因到两次运行间的变化（启用的模组、config、commit）。"),
+                tr(lang, "Correlate its RIP/method with the failing tests and any new crash dump.", "把它的 RIP/method 与失败测试及新增 crash dump 关联起来。"),
             ],
         ));
         if cmp.after.crash_dump.is_none() {
-            missing.push("Crash dump from the newer run".to_string());
+            missing.push(tr(lang, "Crash dump from the newer run", "新一次运行的 crash dump"));
         }
     }
     // Environment change between runs (useful for "behaviour changed after a REF update").
@@ -1537,19 +1863,27 @@ pub fn diagnose_compare(cmp: &ComparisonResult, opts: &DiagOptions) -> Diagnosis
         let breaking = !bad.is_empty() || !cmp.new_groups.is_empty() || !cmp.after.global_exceptions.is_empty();
         extra.push(finding(
             "reframework-version-change",
-            "REFramework environment changed between the two runs",
+            tr(lang, "REFramework environment changed between the two runs", "两次运行之间 REFramework 环境发生了变化"),
             "environment",
             if breaking { "likely" } else { "info" },
             if breaking { "medium" } else { "low" },
             if breaking {
-                "The REFramework build/TDB changed and the newer run has regressions or new faults; an API or behaviour change in the update is a likely cause."
+                tr(
+                    lang,
+                    "The REFramework build/TDB changed and the newer run has regressions or new faults; an API or behaviour change in the update is a likely cause.",
+                    "REFramework 构建/TDB 发生了变化，且新运行出现回归或新 fault；更新中的 API 或行为变化很可能是原因。",
+                )
             } else {
-                "The REFramework build/TDB changed between the two runs; keep this in mind when comparing behaviour."
+                tr(
+                    lang,
+                    "The REFramework build/TDB changed between the two runs; keep this in mind when comparing behaviour.",
+                    "两次运行之间 REFramework 构建/TDB 变了；对比行为时请留意这一点。",
+                )
             },
             evidence,
             vec![
-                "Check the REFramework changelog / commit diff for the affected APIs and behaviours.".to_string(),
-                "If a specific call or test regressed, compare its usage and arguments between the two builds.".to_string(),
+                tr(lang, "Check the REFramework changelog / commit diff for the affected APIs and behaviours.", "查看 REFramework changelog / commit diff 中受影响 API 和行为的变化。"),
+                tr(lang, "If a specific call or test regressed, compare its usage and arguments between the two builds.", "如果某个调用或测试回归，对比它在两个构建中的用法和参数。"),
             ],
         ));
     }
@@ -1582,15 +1916,24 @@ pub fn diagnose_compare(cmp: &ComparisonResult, opts: &DiagOptions) -> Diagnosis
         evidence.push(format!("Plugins loaded before but not in the newer log: {}", disabled.join(", ")));
         extra.push(finding(
             "resolution-confirmed",
-            format!("Fault disappeared after disabling {} (A/B retest)", disabled.join(", ")),
+            crate::tr!(
+                lang,
+                "Fault disappeared after disabling {names} (A/B retest)",
+                "禁用 {names} 后故障消失（A/B 复测）",
+                names = disabled.join(", ")
+            ),
             "resolution",
             "confirmed",
             "high",
-            "The fault group present in the older log is gone in the newer log, and the listed plugin(s) were no longer loaded. This is retest evidence linking the fault to those plugin(s).",
+            tr(
+                lang,
+                "The fault group present in the older log is gone in the newer log, and the listed plugin(s) were no longer loaded. This is retest evidence linking the fault to those plugin(s).",
+                "旧日志中存在的 fault group 在新日志中消失，且列出的 plugin(s) 不再被加载。这是把故障与这些 plugin(s) 关联起来的复测证据。",
+            ),
             evidence,
             vec![
-                "Keep the disabled plugin(s) out (or update them) and report the issue to the plugin author.".to_string(),
-                "Re-enable them one at a time to double-check the attribution.".to_string(),
+                tr(lang, "Keep the disabled plugin(s) out (or update them) and report the issue to the plugin author.", "保持禁用这些 plugin(s)（或更新它们），并把问题反馈给插件作者。"),
+                tr(lang, "Re-enable them one at a time to double-check the attribution.", "逐个重新启用它们，再次确认归因。"),
             ],
         ));
     }
@@ -1602,11 +1945,11 @@ pub fn diagnose_compare(cmp: &ComparisonResult, opts: &DiagOptions) -> Diagnosis
     if !improved.is_empty() {
         extra.push(finding(
             "test-improvements",
-            format!("{} test(s) fixed or resolved", improved.len()),
+            crate::tr!(lang, "{n} test(s) fixed or resolved", "{n} 个测试已修复或已解决", n = improved.len()),
             "tests",
             "info",
             "low",
-            "Some tests that previously failed or were pending now pass.",
+            tr(lang, "Some tests that previously failed or were pending now pass.", "之前失败或 pending 的部分测试现在通过了。"),
             improved
                 .iter()
                 .take(4)
@@ -1625,35 +1968,55 @@ pub fn diagnose_compare(cmp: &ComparisonResult, opts: &DiagOptions) -> Diagnosis
             f.attribution = Attribution { side: "mod".to_string(), owner: disabled.join(", "), proof: "fact".to_string() };
         }
     }
-    let suspects = build_suspects(&cmp.after, !cmp.after.windows_events.is_empty());
-    let retest = retest_steps(&cmp.after, &opts.persona, &opts.mod_name, &suspects);
+    let suspects = build_suspects(&cmp.after, !cmp.after.windows_events.is_empty(), lang);
+    let retest = retest_steps(&cmp.after, &opts.persona, &opts.mod_name, &suspects, lang);
     let label = format!("{} -> {}", cmp.before.meta.source_name, cmp.after.meta.source_name);
     let suspects_out = if opts.persona == "player" { suspects } else { Vec::new() };
-    finalize("compare", &label, &opts.persona, &opts.mod_name, findings, suspects_out, missing, retest)
+    finalize(lang, "compare", &label, &opts.persona, &opts.mod_name, findings, suspects_out, missing, retest)
 }
 
 // ---------------- Rendering ----------------
 
 pub fn render_diagnosis_text(report: &DiagnosisReport) -> String {
+    let lang = report.lang;
+    let zh = lang.is_zh();
     let mut lines: Vec<String> = Vec::new();
-    lines.push("re-log-triage diagnosis".to_string());
+    lines.push(tr(lang, "re-log-triage diagnosis", "re-log-triage 诊断"));
     lines.push(String::new());
-    lines.push(format!("Mode: {}", report.mode));
-    lines.push(format!("Persona: {}", report.persona));
-    lines.push(format!("Scope: {}", report.source));
-    lines.push(format!("Verdict: {}", report.verdict));
-    lines.push(format!("Confidence: {}", report.confidence));
-    lines.push(format!("Status: {}", if report.healthy { "no problem detected" } else { "action needed" }));
-    lines.push(format!("Contact: {}", report.contact.label));
+    if zh {
+        let persona_zh = if report.persona == "author" { "模组作者" } else { "玩家" };
+        lines.push(format!(
+            "模式：{} · 视角：{}（{}）· 范围：{}",
+            report.mode, persona_zh, report.persona, report.source
+        ));
+    } else {
+        lines.push(format!("Mode: {}", report.mode));
+        lines.push(format!("Persona: {}", report.persona));
+        lines.push(format!("Scope: {}", report.source));
+    }
+    let colon = if zh { "：" } else { ": " };
+    lines.push(format!("{}{colon}{}", tr(lang, "Verdict", "结论"), report.verdict));
+    lines.push(format!("{}{colon}{}", tr(lang, "Confidence", "置信度"), report.confidence));
+    let status = if report.healthy {
+        tr(lang, "no problem detected", "未发现问题（no problem detected）")
+    } else {
+        tr(lang, "action needed", "需要处理（action needed）")
+    };
+    lines.push(format!("{}{colon}{status}", tr(lang, "Status", "状态")));
+    lines.push(format!("{}{colon}{}", tr(lang, "Contact", "该找谁"), report.contact.label));
     if !report.contact.owner.is_empty() {
-        lines.push(format!("  Owner: {}", report.contact.owner));
+        lines.push(format!("  {}{colon}{}", tr(lang, "Owner", "归属"), report.contact.owner));
     }
     if !report.contact.reason.is_empty() {
-        lines.push(format!("  Why: {}", report.contact.reason));
+        lines.push(format!("  {}{colon}{}", tr(lang, "Why", "原因"), report.contact.reason));
     }
     if !report.healthy && !report.findings.is_empty() {
         lines.push(String::new());
-        lines.push(format!("Findings ({}) in priority order:", report.findings.len()));
+        if zh {
+            lines.push(format!("发现（{} 条，按优先级）：", report.findings.len()));
+        } else {
+            lines.push(format!("Findings ({}) in priority order:", report.findings.len()));
+        }
         for (i, f) in report.findings.iter().enumerate() {
             let attr = &f.attribution;
             let mut tag = format!("{}/{}", f.confidence, f.severity);
@@ -1666,16 +2029,20 @@ pub fn render_diagnosis_text(report: &DiagnosisReport) -> String {
             if !attr.owner.is_empty() {
                 tag.push_str(&format!(", owner: {}", attr.owner));
             }
-            lines.push(format!("  {}. [{tag}] {}: {}", i + 1, f.category, f.title));
+            if zh {
+                lines.push(format!("  {}. [{tag}] {}：{}", i + 1, f.category, f.title));
+            } else {
+                lines.push(format!("  {}. [{tag}] {}: {}", i + 1, f.category, f.title));
+            }
             lines.push(format!("     {}", f.summary));
             if !f.evidence.is_empty() {
-                lines.push("     Evidence:".to_string());
+                lines.push(format!("     {}{colon}", tr(lang, "Evidence", "证据")));
                 for e in &f.evidence {
                     lines.push(format!("       - {e}"));
                 }
             }
             if !f.actions.is_empty() {
-                lines.push("     What to do:".to_string());
+                lines.push(format!("     {}{colon}", tr(lang, "What to do", "建议")));
                 for a in &f.actions {
                     lines.push(format!("       - {a}"));
                 }
@@ -1684,28 +2051,36 @@ pub fn render_diagnosis_text(report: &DiagnosisReport) -> String {
     }
     if !report.suspects.is_empty() {
         lines.push(String::new());
-        lines.push("Suspects (disable one at a time by moving it out; do not delete files yet):".to_string());
+        lines.push(tr(
+            lang,
+            "Suspects (disable one at a time by moving it out; do not delete files yet):",
+            "嫌疑人排序（一次只处理一个，先备份移出，不要删除文件）：",
+        ));
         for (i, s) in report.suspects.iter().enumerate() {
             lines.push(format!("  {}. [{}] {} {}: {}", i + 1, s.strength, s.kind, s.name, s.reason));
         }
     }
     if !report.missing_evidence.is_empty() {
         lines.push(String::new());
-        lines.push("Missing evidence that would confirm or rule out the findings:".to_string());
+        lines.push(tr(
+            lang,
+            "Missing evidence that would confirm or rule out the findings:",
+            "还缺的证据（用于确认或排除以上发现）：",
+        ));
         for m in &report.missing_evidence {
             lines.push(format!("  - {m}"));
         }
     }
     if !report.next_steps.is_empty() {
         lines.push(String::new());
-        lines.push("Next steps:".to_string());
+        lines.push(format!("{}{colon}", tr(lang, "Next steps", "下一步")));
         for (i, step) in report.next_steps.iter().enumerate() {
             lines.push(format!("  {}. {step}", i + 1));
         }
     }
     if !report.retest.is_empty() {
         lines.push(String::new());
-        lines.push("Retest checklist:".to_string());
+        lines.push(format!("{}{colon}", tr(lang, "Retest checklist", "复测清单")));
         for (i, step) in report.retest.iter().enumerate() {
             lines.push(format!("  {}. {step}", i + 1));
         }
@@ -1718,6 +2093,8 @@ fn esc(text: &str) -> String {
 }
 
 pub fn render_diagnosis_html(report: &DiagnosisReport) -> String {
+    let lang = report.lang;
+    let zh = lang.is_zh();
     let (badge_class, badge_text) = match report.confidence.as_str() {
         "confirmed" => ("confirmed", "CONFIRMED"),
         "likely" => ("likely", "LIKELY"),
@@ -1757,14 +2134,14 @@ pub fn render_diagnosis_html(report: &DiagnosisReport) -> String {
             esc(&f.summary)
         ));
         if !f.evidence.is_empty() {
-            cards.push_str("<h4>Evidence</h4><ul>");
+            cards.push_str(&format!("<h4>{}</h4><ul>", tr(lang, "Evidence", "证据")));
             for e in &f.evidence {
                 cards.push_str(&format!("<li>{}</li>", esc(e)));
             }
             cards.push_str("</ul>");
         }
         if !f.actions.is_empty() {
-            cards.push_str("<h4>What to do</h4><ol>");
+            cards.push_str(&format!("<h4>{}</h4><ol>", tr(lang, "What to do", "建议")));
             for a in &f.actions {
                 cards.push_str(&format!("<li>{}</li>", esc(a)));
             }
@@ -1774,13 +2151,21 @@ pub fn render_diagnosis_html(report: &DiagnosisReport) -> String {
     }
     if report.healthy {
         cards.push_str(&format!(
-            "<article class=\"card\"><h3>No problem detected</h3><p>{}</p></article>",
+            "<article class=\"card\"><h3>{}</h3><p>{}</p></article>",
+            tr(lang, "No problem detected", "未发现问题"),
             esc(&report.findings.first().map(|f| f.summary.clone()).unwrap_or_default())
         ));
     }
     let mut suspects_html = String::new();
     if !report.suspects.is_empty() {
-        suspects_html.push_str("<section class=\"panel\"><h2>Suspects (disable one at a time by moving it out; never move out core components marked infrastructure)</h2><ul>");
+        suspects_html.push_str(&format!(
+            "<section class=\"panel\"><h2>{}</h2><ul>",
+            tr(
+                lang,
+                "Suspects (disable one at a time by moving it out; never move out core components marked infrastructure)",
+                "嫌疑人排序（一次只处理一个，先备份移出；标为 infrastructure 的核心组件勿移出）"
+            )
+        ));
         for s in &report.suspects {
             suspects_html.push_str(&format!(
                 "<li><b>[{}]</b> {} <code>{}</code> — {}</li>",
@@ -1794,7 +2179,7 @@ pub fn render_diagnosis_html(report: &DiagnosisReport) -> String {
     }
     let mut retest_html = String::new();
     if !report.retest.is_empty() {
-        retest_html.push_str("<section class=\"panel\"><h2>Retest checklist</h2><ol>");
+        retest_html.push_str(&format!("<section class=\"panel\"><h2>{}</h2><ol>", tr(lang, "Retest checklist", "复测清单")));
         for s in &report.retest {
             retest_html.push_str(&format!("<li>{}</li>", esc(s)));
         }
@@ -1802,7 +2187,7 @@ pub fn render_diagnosis_html(report: &DiagnosisReport) -> String {
     }
     let mut missing = String::new();
     if !report.missing_evidence.is_empty() {
-        missing.push_str("<section class=\"panel\"><h2>Missing evidence</h2><ul>");
+        missing.push_str(&format!("<section class=\"panel\"><h2>{}</h2><ul>", tr(lang, "Missing evidence", "还缺的证据")));
         for m in &report.missing_evidence {
             missing.push_str(&format!("<li>{}</li>", esc(m)));
         }
@@ -1810,25 +2195,27 @@ pub fn render_diagnosis_html(report: &DiagnosisReport) -> String {
     }
     let mut steps = String::new();
     if !report.next_steps.is_empty() {
-        steps.push_str("<section class=\"panel\"><h2>Next steps</h2><ol>");
+        steps.push_str(&format!("<section class=\"panel\"><h2>{}</h2><ol>", tr(lang, "Next steps", "下一步")));
         for s in &report.next_steps {
             steps.push_str(&format!("<li>{}</li>", esc(s)));
         }
         steps.push_str("</ol></section>");
     }
     let contact_html = format!(
-        "<section class=\"panel\"><h2>Who to contact / 该找谁</h2><p><b>{}</b>{}</p><p>{}</p></section>",
+        "<section class=\"panel\"><h2>{}</h2><p><b>{}</b>{}</p><p>{}</p></section>",
+        tr(lang, "Who to contact", "该找谁"),
         esc(&report.contact.label),
         if report.contact.owner.is_empty() { String::new() } else { format!(" — <code>{}</code>", esc(&report.contact.owner)) },
         esc(&report.contact.reason)
     );
     let page_title = if report.healthy {
-        "No problem detected · re-log-triage".to_string()
+        format!("{} · re-log-triage", tr(lang, "No problem detected", "未发现问题"))
     } else {
         format!("{} · re-log-triage", report.verdict)
     };
+    let html_lang = lang.code();
     format!(
-        "<!DOCTYPE html>\n<html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>{}</title><style>\
+        "<!DOCTYPE html>\n<html lang=\"{html_lang}\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>{}</title><style>\
 body{{margin:0;font:15px/1.5 -apple-system,\"Segoe UI\",Roboto,Arial,sans-serif;background:#f4f6f9;color:#1b2430}}\
 main{{max-width:920px;margin:0 auto;padding:24px}}\
 .verdict{{background:#fff;border:1px solid #d9dee7;border-left:6px solid #1f5fbf;border-radius:10px;padding:18px 20px;margin-bottom:16px}}\
@@ -1844,41 +2231,55 @@ main{{max-width:920px;margin:0 auto;padding:24px}}\
 .row{{display:flex;gap:10px;align-items:center;flex-wrap:wrap}}.sev,.cat{{font-size:12px;color:#5b6675}}\
 .panel{{background:#fff;border:1px solid #d9dee7;border-radius:10px;padding:14px 18px;margin:12px 0}}.panel h2{{font-size:16px;margin:0 0 6px}}\
 footer{{color:#6b7787;font-size:12px;text-align:center;margin:18px 0}}</style></head><body><main>\
-<div class=\"verdict\"><span class=\"badge {badge_class}\">{badge_text}</span><h1>{}</h1><p>Mode: {} &middot; Persona: {} &middot; Scope: {}</p><p>Confidence: {}</p></div>\
+<div class=\"verdict\"><span class=\"badge {badge_class}\">{badge_text}</span><h1>{}</h1><p>{}</p><p>{}</p></div>\
 {}{}{}{}{}{}\
-<footer>re-log-triage-rs diagnosis &middot; offline, evidence-based, no data leaves this machine</footer>\
+<footer>{}</footer>\
 </main></body></html>\n",
         esc(&page_title),
         esc(&report.verdict),
-        esc(&report.mode),
-        esc(&report.persona),
-        esc(&report.source),
-        esc(&report.confidence),
+        if zh {
+            format!("模式：{} · 视角：{}（{}）· 范围：{}", esc(&report.mode), if report.persona == "author" { "模组作者" } else { "玩家" }, esc(&report.persona), esc(&report.source))
+        } else {
+            format!("Mode: {} &middot; Persona: {} &middot; Scope: {}", esc(&report.mode), esc(&report.persona), esc(&report.source))
+        },
+        format!("{}：{}", tr(lang, "Confidence", "置信度"), esc(&report.confidence)),
         cards,
         contact_html,
         suspects_html,
         missing,
         steps,
-        retest_html
+        retest_html,
+        tr(
+            lang,
+            "re-log-triage diagnosis &middot; offline, evidence-based, no data leaves this machine",
+            "re-log-triage 诊断 &middot; 离线、证据驱动，数据不离开本机"
+        )
     )
 }
 
 /// Plain-text card the user can copy into a forum post / issue / chat ("复制给我去提问").
 pub fn render_ask_card(report: &DiagnosisReport) -> String {
+    let lang = report.lang;
+    let zh = lang.is_zh();
     let mut l: Vec<String> = Vec::new();
-    l.push("【re-log-triage 诊断摘要，请帮我看看 / paste this when asking for help】".to_string());
-    l.push(format!("结论 / Verdict: {} (置信度 confidence: {})", report.verdict, report.confidence));
-    let mut who = format!("该找谁 / Contact: {}", report.contact.label);
+    if zh {
+        l.push("【re-log-triage 诊断摘要，请帮我看看 / paste this when asking for help】".to_string());
+        l.push(format!("结论 / Verdict: {} (置信度 confidence: {})", report.verdict, report.confidence));
+    } else {
+        l.push("[re-log-triage diagnosis summary - paste this when asking for help]".to_string());
+        l.push(format!("Verdict: {} (confidence: {})", report.verdict, report.confidence));
+    }
+    let mut who = format!("{}: {}", tr(lang, "Contact", "该找谁 / Contact"), report.contact.label);
     if !report.contact.owner.is_empty() {
         who.push_str(&format!(" — {}", report.contact.owner));
     }
     l.push(who);
     if !report.contact.reason.is_empty() {
-        l.push(format!("原因 / Why: {}", report.contact.reason));
+        l.push(format!("{}: {}", tr(lang, "Why", "原因 / Why"), report.contact.reason));
     }
     if !report.healthy {
         l.push(String::new());
-        l.push("关键证据 / Key evidence:".to_string());
+        l.push(tr(lang, "Key evidence:", "关键证据 / Key evidence:").to_string());
         for f in report.findings.iter().filter(|f| confidence_rank(&f.confidence) > 0).take(3) {
             l.push(format!("- [{}] {}", f.confidence, f.title));
             l.push(format!("  {}", f.summary));
@@ -1888,7 +2289,7 @@ pub fn render_ask_card(report: &DiagnosisReport) -> String {
         }
         if !report.next_steps.is_empty() {
             l.push(String::new());
-            l.push("我已尝试/准备做的步骤 / Steps:".to_string());
+            l.push(tr(lang, "Steps I tried / plan to try:", "我已尝试/准备做的步骤 / Steps:").to_string());
             for (i, s) in report.next_steps.iter().enumerate() {
                 l.push(format!("{}. {}", i + 1, s));
             }
@@ -1896,15 +2297,19 @@ pub fn render_ask_card(report: &DiagnosisReport) -> String {
         let actionable: Vec<&Suspect> = report.suspects.iter().filter(|s| s.strength != "infrastructure").take(3).collect();
         if !actionable.is_empty() {
             let names: Vec<String> = actionable.iter().map(|s| format!("{} [{}]", s.name, s.strength)).collect();
-            l.push(format!("可疑模组 / Suspects: {}", names.join(", ")));
+            l.push(format!("{}: {}", tr(lang, "Suspects", "可疑模组 / Suspects"), names.join(", ")));
         }
         let infra: Vec<&Suspect> = report.suspects.iter().filter(|s| s.strength == "infrastructure").collect();
         if !infra.is_empty() {
             let names: Vec<&str> = infra.iter().map(|s| s.name.as_str()).collect();
-            l.push(format!("核心组件（勿移出） / Core components: {}", names.join(", ")));
+            l.push(format!(
+                "{}: {}",
+                tr(lang, "Core components (do not move out)", "核心组件（勿移出） / Core components"),
+                names.join(", ")
+            ));
         }
         if !report.missing_evidence.is_empty() {
-            l.push(format!("还缺证据 / Missing: {}", report.missing_evidence.join("; ")));
+            l.push(format!("{}: {}", tr(lang, "Missing evidence", "还缺证据 / Missing"), report.missing_evidence.join("; ")));
         }
     }
     l.join("\n")

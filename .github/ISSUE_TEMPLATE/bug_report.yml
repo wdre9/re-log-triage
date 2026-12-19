@@ -1,0 +1,79 @@
+name: Bug report
+description: Report wrong output, a missed diagnosis, a false alarm, or a crash in re-log-triage.
+title: "[bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting! Please do **not** paste a full multi-megabyte log here — a small sanitized excerpt (or the copied ask-card text) is enough.
+  - type: input
+    id: version
+    attributes:
+      label: re-log-triage version
+      description: Output of `re-log-triage --version`
+      placeholder: "re-log-triage 0.17.1"
+    validations:
+      required: true
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating system
+      options:
+        - Windows 11
+        - Windows 10
+        - Linux
+        - Other
+    validations:
+      required: true
+  - type: input
+    id: game
+    attributes:
+      label: Game (and REFramework build / commit if known)
+      placeholder: "Resident Evil 4 (2023), REFramework commit abc123..."
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: What did you run (UI one-click, `diagnose`, `analyze --md/--html`, `--stackwalk`, `check`, `matrix`, `action`)? What happened?
+      placeholder: |
+        1. Launched re-log-triage.exe
+        2. Clicked Diagnose on the discovered folder
+        3. Expected ..., got ...
+    validations:
+      required: true
+  - type: textarea
+    id: output
+    attributes:
+      label: Output - ask card text or `--summary` card
+      description: Paste the copied ask card (UI "Copy ask card") or `re-log-triage diagnose ... --summary` output. Redact names if needed.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: excerpt
+    attributes:
+      label: Minimal sanitized log excerpt (if relevant)
+      description: Only the lines that matter (exception block, Call stack block, rftest PASS/FAIL lines, plugin loader lines). Never paste personal paths or full logs.
+      render: text
+    validations:
+      required: false
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected vs actual
+      description: Expected verdict / finding / numbers vs what was printed.
+      placeholder: |
+        Expected: top finding `crash-in-plugin` (confirmed), Tests passed 6
+        Actual: top finding `tests-failed` (confirmed), Tests passed 5
+    validations:
+      required: true
+  - type: textarea
+    id: attachments
+    attributes:
+      label: Optional evidence files
+      description: Crash dump (`reframework_crash.dmp`), Windows events export (`wevtutil ... /f:xml`), previous log, `probe.json` — only if you are comfortable sharing them (they may contain user names; re-log-triage sanitizes paths in its reports).
+    validations:
+      required: false

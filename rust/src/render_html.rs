@@ -124,10 +124,18 @@ fn kind_badge(kind: &str) -> String {
 }
 
 fn page(title: &str, body: &str) -> String {
+    let lang = crate::i18n::global();
     let stamp = chrono::Utc::now().format("%Y-%m-%d %H:%M UTC").to_string();
+    let footer = if lang.is_zh() {
+        format!("由 re-log-triage {VERSION} 离线生成于 {stamp}。所有数字直接由日志文件计算；未使用符号服务器、游戏进程或网络服务。除非传入 --no-sanitize，否则路径已脱敏。")
+    } else {
+        format!("Generated offline by re-log-triage {VERSION} at {stamp}. Numbers are computed directly from the log file; no symbols, game process or network service were used. Paths are sanitised unless --no-sanitize was passed.")
+    };
     format!(
-        "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>{}</title>\n<style>{CSS}</style>\n</head>\n<body>\n<div class=\"wrap\">\n{body}\n<footer>Generated offline by re-log-triage {VERSION} at {stamp}. Numbers are computed directly from the log file; no symbols, game process or network service were used. Paths are sanitised unless --no-sanitize was passed.</footer>\n</div>\n<script>{JS}</script>\n</body>\n</html>\n",
-        esc(title)
+        "<!DOCTYPE html>\n<html lang=\"{}\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>{}</title>\n<style>{CSS}</style>\n</head>\n<body>\n<div class=\"wrap\">\n{body}\n<footer>{}</footer>\n</div>\n<script>{JS}</script>\n</body>\n</html>\n",
+        lang.code(),
+        esc(title),
+        esc(&footer)
     )
 }
 
@@ -251,7 +259,7 @@ fn environment_html(result: &AnalysisResult) -> String {
         ));
     }
     let mut parts: Vec<String> = vec![
-        "<h2>Environment</h2>".to_string(),
+        crate::i18n::tr(crate::i18n::global(), "<h2>Environment</h2>", "<h2>环境</h2>").to_string(),
         format!("<div class=\"panel\"><div class=\"meta\">{}</div></div>", meta.join("")),
     ];
     if !env.plugins.is_empty() {
@@ -444,7 +452,7 @@ fn crash_dump_html(dump: &CrashDumpInfo) -> String {
 
 fn windows_events_html(result: &AnalysisResult) -> String {
     let mut parts: Vec<String> = vec![
-        "<h2>Windows events</h2>".to_string(),
+        crate::i18n::tr(crate::i18n::global(), "<h2>Windows events</h2>", "<h2>Windows 事件</h2>").to_string(),
         "<div class=\"panel\"><div class=\"small\">Matched from the Windows Application event log by time window and application name.</div></div>".to_string(),
     ];
     for event in &result.windows_events {
@@ -496,7 +504,7 @@ fn event_digest_html(result: &AnalysisResult) -> String {
     let actionable: Vec<&LogEventGroup> = result.event_groups.iter().filter(|g| !g.is_noise).collect();
     let noise: Vec<&LogEventGroup> = result.event_groups.iter().filter(|g| g.is_noise).collect();
     let mut parts: Vec<String> = vec![
-        "<h2>Error and warning digest</h2>".to_string(),
+        crate::i18n::tr(crate::i18n::global(), "<h2>Error and warning digest</h2>", "<h2>错误与警告摘要</h2>").to_string(),
         format!(
             "<div class=\"panel\">{} actionable group(s) ({} line(s)) · {} known-noise group(s) ({} line(s))<div class=\"small\">Errors and warnings outside register dumps, invoke errors, managed exceptions and test results, grouped by component and message pattern (addresses are replaced with 0xADDR and numbers with N).</div></div>",
             fmt_commas(actionable.len()),
@@ -599,8 +607,12 @@ pub fn render_analysis_html(result: &AnalysisResult) -> String {
     let m = &result.meta;
     let mut parts: Vec<String> = Vec::new();
     parts.push("<header class=\"top\">".to_string());
-    parts.push(format!("<div class=\"eyebrow\">re-log-triage {} · REFramework log report</div>", esc(VERSION)));
-    parts.push("<h1>REFramework Log Triage</h1>".to_string());
+    parts.push(format!(
+        "<div class=\"eyebrow\">re-log-triage {} · {}</div>",
+        esc(VERSION),
+        crate::i18n::tr(crate::i18n::global(), "REFramework log report", "REFramework 日志报告")
+    ));
+    parts.push(crate::i18n::tr(crate::i18n::global(), "<h1>REFramework Log Triage</h1>", "<h1>REFramework 日志诊断</h1>").to_string());
     let short_sha = format!("{}…", m.sha256.chars().take(16).collect::<String>());
     parts.push(format!(
         "<div class=\"sub\">{} · SHA-256 {} · {} bytes</div>",
@@ -683,7 +695,7 @@ pub fn render_analysis_html(result: &AnalysisResult) -> String {
     }
     if !result.test_suites.is_empty() {
         let (passed, failed, skipped, pending, resolved) = test_totals(&result.test_suites);
-        parts.push("<h2>Test suites</h2>".to_string());
+        parts.push(crate::i18n::tr(crate::i18n::global(), "<h2>Test suites</h2>", "<h2>测试套件 (Test suites)</h2>").to_string());
         parts.push(format!(
             "<div class=\"panel\"><b>{} suite(s)</b> · {} passed · {} failed · {} skipped · {} pending unresolved{}</div>",
             result.test_suites.len(),
@@ -758,14 +770,14 @@ pub fn render_analysis_html(result: &AnalysisResult) -> String {
     if !result.sidecar.is_empty() {
         parts.push(sidecar_html(result));
     }
-    parts.push("<h2>Fault groups</h2>".to_string());
+    parts.push(crate::i18n::tr(crate::i18n::global(), "<h2>Fault groups</h2>", "<h2>故障组</h2>").to_string());
     if !result.fault_groups.is_empty() {
         parts.push(fault_table(result));
     } else {
         parts.push("<div class=\"panel\">No Call stack dumps were found in this log.</div>".to_string());
     }
     if !result.global_exceptions.is_empty() {
-        parts.push("<h2>Global unhandled exceptions</h2>".to_string());
+        parts.push(crate::i18n::tr(crate::i18n::global(), "<h2>Global unhandled exceptions</h2>", "<h2>全局未处理异常</h2>").to_string());
         parts.push("<div class=\"table-wrap\"><table><thead><tr><th>Timestamp</th><th>Exception code</th><th>RIP</th><th>Method (TDB or top frame)</th></tr></thead><tbody>".to_string());
         for e in &result.global_exceptions {
             parts.push(format!(
@@ -779,7 +791,7 @@ pub fn render_analysis_html(result: &AnalysisResult) -> String {
         parts.push("</tbody></table></div>".to_string());
     }
     if !result.managed_exception_types.is_empty() {
-        parts.push("<h2>Managed exceptions</h2>".to_string());
+        parts.push(crate::i18n::tr(crate::i18n::global(), "<h2>Managed exceptions</h2>", "<h2>托管异常</h2>").to_string());
         parts.push("<div class=\"panel\"><div class=\"table-wrap\"><table><thead><tr><th>Exception type</th><th class=\"num\">Count</th></tr></thead><tbody>".to_string());
         for (name, count) in sorted_counts(&result.managed_exception_types) {
             parts.push(format!("<tr><td>{}</td><td class=\"num\">{}</td></tr>", code(name), fmt_commas(*count)));
@@ -787,7 +799,7 @@ pub fn render_analysis_html(result: &AnalysisResult) -> String {
         parts.push("</tbody></table></div></div>".to_string());
     }
     if !result.suppressed_repeats.is_empty() {
-        parts.push("<h2>Suppressed duplicate dumps</h2>".to_string());
+        parts.push(crate::i18n::tr(crate::i18n::global(), "<h2>Suppressed duplicate dumps</h2>", "<h2>被抑制的重复 dump</h2>").to_string());
         parts.push("<div class=\"table-wrap\"><table><thead><tr><th class=\"num\">Suppressed lines</th><th>Faulting RIP</th><th>First seen</th><th>Last seen</th></tr></thead><tbody>".to_string());
         for s in &result.suppressed_repeats {
             parts.push(format!(
@@ -801,7 +813,7 @@ pub fn render_analysis_html(result: &AnalysisResult) -> String {
         parts.push("</tbody></table></div>".to_string());
     }
     if !result.invoke_error_methods.is_empty() {
-        parts.push("<h2>Invoke error methods</h2>".to_string());
+        parts.push(crate::i18n::tr(crate::i18n::global(), "<h2>Invoke error methods</h2>", "<h2>Invoke 错误方法</h2>").to_string());
         parts.push("<div class=\"table-wrap\"><table><thead><tr><th class=\"num\">Invoke errors</th><th>Method</th></tr></thead><tbody>".to_string());
         let methods = sorted_counts(&result.invoke_error_methods);
         for (name, count) in methods.iter().take(25) {
@@ -813,7 +825,7 @@ pub fn render_analysis_html(result: &AnalysisResult) -> String {
         parts.push("</tbody></table></div>".to_string());
     }
     if !result.scripts.is_empty() {
-        parts.push("<h2>Scripts observed</h2>".to_string());
+        parts.push(crate::i18n::tr(crate::i18n::global(), "<h2>Scripts observed</h2>", "<h2>观察到的脚本</h2>").to_string());
         parts.push("<div class=\"table-wrap\"><table><thead><tr><th class=\"num\">Loads</th><th>First seen</th><th>Last seen</th><th>Path</th></tr></thead><tbody>".to_string());
         for s in &result.scripts {
             parts.push(format!(
@@ -827,7 +839,7 @@ pub fn render_analysis_html(result: &AnalysisResult) -> String {
         parts.push("</tbody></table></div>".to_string());
     }
     if !result.fault_groups.is_empty() {
-        parts.push("<h2>Fault details</h2>".to_string());
+        parts.push(crate::i18n::tr(crate::i18n::global(), "<h2>Fault details</h2>", "<h2>故障详情</h2>").to_string());
         for (i, g) in result.fault_groups.iter().enumerate() {
             parts.push(group_details_html(g, i + 1));
         }
@@ -892,8 +904,12 @@ pub fn render_comparison_html(cmp: &ComparisonResult) -> String {
     let (b, a) = (&cmp.before, &cmp.after);
     let mut parts: Vec<String> = Vec::new();
     parts.push("<header class=\"top\">".to_string());
-    parts.push(format!("<div class=\"eyebrow\">re-log-triage {} · before / after</div>", esc(VERSION)));
-    parts.push("<h1>REFramework Log Comparison</h1>".to_string());
+    parts.push(format!(
+        "<div class=\"eyebrow\">re-log-triage {} · {}</div>",
+        esc(VERSION),
+        crate::i18n::tr(crate::i18n::global(), "before / after", "前后对比")
+    ));
+    parts.push(crate::i18n::tr(crate::i18n::global(), "<h1>REFramework Log Comparison</h1>", "<h1>REFramework 日志对比</h1>").to_string());
     parts.push("<div class=\"two\">".to_string());
     for (label, res) in [("Before", b), ("After", a)] {
         let env_line = if res.environment.has_data() {
@@ -918,7 +934,7 @@ pub fn render_comparison_html(cmp: &ComparisonResult) -> String {
     }
     parts.push("</div>".to_string());
     parts.push("</header>".to_string());
-    parts.push("<h2>Metrics</h2>".to_string());
+    parts.push(crate::i18n::tr(crate::i18n::global(), "<h2>Metrics</h2>", "<h2>指标</h2>").to_string());
     parts.push("<div class=\"table-wrap\"><table><thead><tr><th>Metric</th><th class=\"num\">Before</th><th class=\"num\">After</th><th class=\"num\">Delta</th></tr></thead><tbody>".to_string());
     for row in &cmp.metrics {
         parts.push(format!(
@@ -931,7 +947,7 @@ pub fn render_comparison_html(cmp: &ComparisonResult) -> String {
     }
     parts.push("</tbody></table></div>".to_string());
     if !cmp.sidecar_deltas.is_empty() {
-        parts.push("<h2>Sidecar metrics: before vs after</h2>".to_string());
+        parts.push(crate::i18n::tr(crate::i18n::global(), "<h2>Sidecar metrics: before vs after</h2>", "<h2>Sidecar metrics：前后对比</h2>").to_string());
         parts.push("<div class=\"table-wrap\"><table><thead><tr><th>Metric</th><th class=\"num\">Before</th><th class=\"num\">After</th><th class=\"num\">Delta</th></tr></thead><tbody>".to_string());
         for row in &cmp.sidecar_deltas {
             let bv = match row.before {
@@ -953,7 +969,7 @@ pub fn render_comparison_html(cmp: &ComparisonResult) -> String {
         parts.push("</tbody></table></div>".to_string());
     }
     if !b.test_suites.is_empty() || !a.test_suites.is_empty() {
-        parts.push("<h2>Test results: before vs after</h2>".to_string());
+        parts.push(crate::i18n::tr(crate::i18n::global(), "<h2>Test results: before vs after</h2>", "<h2>测试结果：前后对比</h2>").to_string());
         let mut suite_names: Vec<String> = Vec::new();
         for s in &b.test_suites {
             if !suite_names.contains(&s.suite) {
@@ -978,7 +994,7 @@ pub fn render_comparison_html(cmp: &ComparisonResult) -> String {
         }
         parts.push("</tbody></table></div>".to_string());
         if !cmp.test_changes.is_empty() {
-            parts.push("<h3>Test changes</h3>".to_string());
+            parts.push(crate::i18n::tr(crate::i18n::global(), "<h3>Test changes</h3>", "<h3>测试变化</h3>").to_string());
             for change in TEST_CHANGE_ORDER {
                 let items: Vec<&TestCaseDelta> = cmp.test_changes.iter().filter(|c| c.change == *change).collect();
                 if items.is_empty() {
@@ -1006,7 +1022,7 @@ pub fn render_comparison_html(cmp: &ComparisonResult) -> String {
             parts.push("<div class=\"panel\">No per-test status changes.</div>".to_string());
         }
     }
-    parts.push("<h2>Fault groups: before vs after</h2>".to_string());
+    parts.push(crate::i18n::tr(crate::i18n::global(), "<h2>Fault groups: before vs after</h2>", "<h2>故障组：前后对比</h2>").to_string());
     if !cmp.groups.is_empty() {
         parts.push("<div class=\"table-wrap\"><table><thead><tr><th>Kind</th><th>Faulting RIP</th><th>Method (TDB or top frame)</th><th class=\"num\">Before</th><th class=\"num\">After</th><th class=\"num\">Delta</th></tr></thead><tbody>".to_string());
         for g in &cmp.groups {
@@ -1061,5 +1077,6 @@ pub fn render_comparison_html(cmp: &ComparisonResult) -> String {
         }
         parts.push("</ul></div>".to_string());
     }
-    page("REFramework log comparison", &parts.join("\n"))
+    let page_title = crate::i18n::tr(crate::i18n::global(), "REFramework log comparison", "REFramework 日志对比");
+    page(&page_title, &parts.join("\n"))
 }

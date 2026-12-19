@@ -2,6 +2,8 @@
 
 Evidence-based, offline triage and diagnosis for REFramework logs — shipped as a single native executable (no Python needed at runtime).
 
+![one-click UI](docs/screenshot-ui.png)
+
 - **Download, double-click, click “一键诊断”**: it finds Steam library folders and the newest REFramework log/dump, tells you what is wrong, **who to contact** (mod author / REFramework / environment / test or mod call), and lets you copy a ready-to-paste ask card.
 - **Actionable next steps**: moves a suspect plugin into a backup folder (never deletes), changes config with a backup, undoes the change, and re-diagnoses against the pre-change log snapshot to confirm the problem is gone (`resolution-confirmed`).
 - **Same engine in the CLI**: `diagnose`, `analyze`, `compare`, `check`, `matrix`, `action`, plus `ui`.
@@ -62,6 +64,12 @@ re-log-triage analyze log.txt --events-xml events.xml --event-window 5 --summary
 ```
 
 `re-log-triage --help` lists every option. The UI supports drag-and-drop of a log / older log / crash dump, auto-discovery one-click diagnosis, copy-ready ask card, backup/undo buttons and “我已复现，重新诊断验收”.
+
+### Language (`--lang en|zh`)
+
+Default is English. `--lang zh` (or `RE_LOG_TRIAGE_LANG=zh`) switches explanatory text, labels, verdicts, findings, actions, next steps and error/help text to Chinese while technical terms, identifiers, enums, metric names and evidence lines stay in English (e.g. `Call stack dumps`, `plugin(s)`, `[warning]`, `possible`, `confirmed`). The same option works before or after the subcommand; JSON keys never change and the selected language applies to JSON/Markdown/HTML/summary/ask card consistently. In the UI, use `ui --lang zh` or the top-right `ZH / EN` switch (`?lang=zh|en`); the default English page contains no Chinese text.
+
+Windows binaries carry PE version metadata (`FileVersion`, `ProductName`, `FileDescription`) and an application icon; the version matches `re-log-triage --version`.
 
 ## When to trust which confidence
 

@@ -2,11 +2,13 @@
 
 Guiding rule: code is added when a real triage task needs it. Historical release notes live in [`CHANGELOG.md`](CHANGELOG.md); this file only tracks what is next and what is deliberately deferred.
 
-## Current (v0.17.0)
+## Current (v0.17.1)
 
 - Single Rust binary for Windows and Linux covers the full user workflow: auto-discovery, one-click UI, evidence-based `diagnose`, `analyze`/`compare` with Markdown + HTML + JSON, `check`, `matrix`, `action` (backup-first, undoable), `--stackwalk` (external `minidump-stackwalk`), Windows events.
+- Bilingual (`--lang en|zh`, `RE_LOG_TRIAGE_LANG`, UI `ZH / EN` switch; default English): explanations follow the language while technical terms/identifiers/evidence stay English; JSON schema unchanged.
 - Python 0.8.1 reference implementation is archived on branch/tag `python-reference-v0.8.1`; `main` is Rust-only with sanitized fixtures, golden snapshots (`scripts/eval/golden.json`) and Rust-side evaluation scripts.
-- CI: Rust tests on Ubuntu + Windows, fixture golden check + diagnosis/matrix fixture eval. Release: `release.yml` builds/tests/smoke-tests Windows + Linux, publishes GitHub Release assets + `SHA256SUMS.txt`.
+- Repository front door: UI screenshot in README, issue + PR templates, topics updated; Windows exe carries PE version metadata and an icon.
+- CI: Rust tests on Ubuntu + Windows, eval job (golden check + fixture diagnosis + fixture UI checks incl. en/zh). Release: `release.yml` builds/tests/smoke-tests Windows + Linux, publishes GitHub Release assets + `SHA256SUMS.txt`.
 
 ## Next
 
