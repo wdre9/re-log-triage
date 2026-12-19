@@ -1,0 +1,7 @@
+[2026-11-27 14:33:41.205] [REFramework] [error] [IntegrityCheckBypass]: NtProtectVirtualMemory(-1, 209305ae2, 1, 40, 41ae30) failed with c000000d
+[2026-11-27 14:33:41.206] [REFramework] [error] [IntegrityCheckBypass]: NtProtectVirtualMemory(-1, 209305d44, 1, 40, 41adf0) failed with c000000d
+[2026-11-27 14:37:00.000] [REFramework] [info] Game name: onimusha_wots
+[2026-11-27 14:37:01.000] [REFramework] [info] [VM::update_pointers] TDB Version: 83
+[2026-11-27 14:39:07.066] [REFramework] [info] [IntegrityCheckBypass.cpp:1689] [IntegrityCheckBypass]: Restored descriptor 0x5F901230 func pointer to 0x144BFA220 in job func validation (was 0x145C75FED)
+[2026-11-27 14:39:15.034] [REFramework] [info] [IntegrityCheckBypass.cpp:1728] [IntegrityCheckBypass]: Restored descriptor 0x7097B930 func pointer to 0x1448F0760 in job func validation (was 0x1427CA243)
+[2026-11-27 14:39:16.000] [REFramework] [info] [IntegrityCheckBypass]: Skipped stale restore of descriptor 0x72531000 (cached fields changed -> noop_job)

@@ -136,6 +136,17 @@ pub fn compare_analyses(before: &AnalysisResult, after: &AnalysisResult) -> Comp
         let ao = (after.call_stack_total + after.suppressed_total) as f64;
         metrics.push(metric_row("fault_occurrences", "Fault occurrences (dumps + suppressed)", Some(bo), Some(ao), ""));
     }
+    // #1902 follow-up counters: only shown when one of the two logs has them, so all other comparisons keep
+    // their exact metric list.
+    for (key, label, b, a) in [
+        ("job_restores", "Job func restores (Restored descriptor)", before.job_restores, after.job_restores),
+        ("job_restore_skips", "Job func restores skipped (noop_job)", before.job_restore_skips, after.job_restore_skips),
+        ("nt_protect_failures", "NtProtectVirtualMemory failures", before.nt_protect_failures, after.nt_protect_failures),
+    ] {
+        if b > 0 || a > 0 {
+            metrics.push(metric_row(key, label, Some(b as f64), Some(a as f64), ""));
+        }
+    }
 
     // Fault group deltas.
     let mut bmap: Vec<((String, String, String), i64)> = Vec::new();

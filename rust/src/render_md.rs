@@ -776,6 +776,15 @@ pub fn render_analysis_markdown(result: &AnalysisResult) -> String {
             clip_detail(&result.skipped_fonts[0], 200)
         ));
     }
+    if result.job_restores > 0 {
+        out.push(format!("- Job func restores (Restored descriptor): {}", fmt_commas(result.job_restores)));
+    }
+    if result.job_restore_skips > 0 {
+        out.push(format!("- Job func restores skipped (noop_job): {}", fmt_commas(result.job_restore_skips)));
+    }
+    if result.nt_protect_failures > 0 {
+        out.push(format!("- NtProtectVirtualMemory failures: {}", fmt_commas(result.nt_protect_failures)));
+    }
     if m.info_line_count > 0 {
         out.push(format!(
             "- Info lines: {} (first {}, last {})",

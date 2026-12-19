@@ -555,6 +555,43 @@ fn run_summary_counts_are_cross_checked_with_pending_tolerance() {
 }
 
 #[test]
+fn job_restore_and_ntprotect_counters_in_summary_and_compare() {
+    use re_log_triage_rs::render;
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../fixtures/job_restores.log");
+    let r = parser::analyze_file(&path, true, None, &[]).unwrap();
+    assert_eq!(r.job_restores, 2, "two Restored descriptor ... in job func validation lines");
+    assert_eq!(r.job_restore_skips, 1, "one debug Skipped stale restore line");
+    assert_eq!(r.nt_protect_failures, 2, "two NtProtectVirtualMemory failures");
+    let summary = render::render_analysis_summary(&r);
+    assert!(summary.contains("Job func restores (Restored descriptor): 2"), "{summary}");
+    assert!(summary.contains("Job func restores skipped (noop_job): 1"), "{summary}");
+    assert!(summary.contains("NtProtectVirtualMemory failures: 2"), "{summary}");
+    let md = re_log_triage_rs::render_md::render_analysis_markdown(&r);
+    assert!(md.contains("- Job func restores (Restored descriptor): 2"), "{md}");
+
+    // Old master-style log: one restore, the same two NtProtect failures, no skipped restore lines.
+    let old = analyze_text(&[
+        ld("2026-11-27 14:33:41.205", "error", "[IntegrityCheckBypass]: NtProtectVirtualMemory(-1, 209305ae2, 1, 40, 41ae30) failed with c000000d"),
+        ld("2026-11-27 14:33:41.206", "error", "[IntegrityCheckBypass]: NtProtectVirtualMemory(-1, 209305d44, 1, 40, 41adf0) failed with c000000d"),
+        ld("2026-11-27 14:39:07.066", "info", "[IntegrityCheckBypass]: Restored descriptor 0x5F901230 func pointer to 0x144BFA220 in job func validation (was 0x145C75FED)"),
+    ].join("\n"));
+    assert_eq!((old.job_restores, old.job_restore_skips, old.nt_protect_failures), (1, 0, 2));
+    let cmp = compare::compare_analyses(&old, &r);
+    let metric = |k: &str| cmp.metrics.iter().find(|m| m.key == k).unwrap_or_else(|| panic!("metric {k} missing"));
+    let jr = metric("job_restores");
+    assert_eq!((jr.before, jr.after, jr.delta), (Some(1.0), Some(2.0), Some(1.0)));
+    let js = metric("job_restore_skips");
+    assert_eq!((js.before, js.after, js.delta), (Some(0.0), Some(1.0), Some(1.0)));
+    let np = metric("nt_protect_failures");
+    assert_eq!((np.before, np.after, np.delta), (Some(2.0), Some(2.0), Some(0.0)));
+    // A log without these lines keeps the old metric list (no extra rows).
+    let plain_a = analyze_text(&[rf("2026-12-19 20:00:00.000", "s", "PASS", "A -- ok")].join("\n"));
+    let plain_b = analyze_text(&[rf("2026-12-19 20:00:00.000", "s", "PASS", "A -- ok"), rf("2026-12-19 20:00:00.100", "s", "DONE", "pass=1 fail=0 skip=0")].join("\n"));
+    let c2 = compare::compare_analyses(&plain_a, &plain_b);
+    assert!(c2.metrics.iter().all(|m| !matches!(m.key.as_str(), "job_restores" | "job_restore_skips" | "nt_protect_failures")));
+}
+
+#[test]
 fn missing_evidence_hints_and_html_evidence_tags() {
     let log = analyze_rf(&[rf("2026-12-19 20:00:00.000", "s", "FAIL", "slow test -- pending: waiting for other tests")]);
     let report = diagnose::diagnose_single(&log, &diagnose::DiagOptions::default());

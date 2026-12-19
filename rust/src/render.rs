@@ -525,6 +525,15 @@ pub fn render_analysis_summary_lang(result: &AnalysisResult, lang: crate::i18n::
             clip_detail(&result.skipped_fonts[0], 200)
         ));
     }
+    if result.job_restores > 0 {
+        lines.push(format!("Job func restores (Restored descriptor): {}", fmt_commas(result.job_restores)));
+    }
+    if result.job_restore_skips > 0 {
+        lines.push(format!("Job func restores skipped (noop_job): {}", fmt_commas(result.job_restore_skips)));
+    }
+    if result.nt_protect_failures > 0 {
+        lines.push(format!("NtProtectVirtualMemory failures: {}", fmt_commas(result.nt_protect_failures)));
+    }
     let detailed_suppressed: Vec<&SuppressedRepeat> = result
         .suppressed_repeats
         .iter()

@@ -286,6 +286,15 @@ pub struct AnalysisResult {
     /// `[REFrameworkConfig] Skipping font <path>: <reason>` lines (unreadable font/link skipped at startup).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub skipped_fonts: Vec<String>,
+    /// `[IntegrityCheckBypass] Restored descriptor <addr> func pointer to ... in job func validation` lines (#1902).
+    #[serde(default, skip_serializing_if = "is_zero_usize")]
+    pub job_restores: usize,
+    /// Debug-logged skipped stale job restores (cache mismatch -> noop_job); 0 on normal builds.
+    #[serde(default, skip_serializing_if = "is_zero_usize")]
+    pub job_restore_skips: usize,
+    /// `[IntegrityCheckBypass] NtProtectVirtualMemory ... failed with ...` lines (pre-existing noise in #1902 logs).
+    #[serde(default, skip_serializing_if = "is_zero_usize")]
+    pub nt_protect_failures: usize,
     pub environment: EnvironmentInfo,
     pub event_groups: Vec<LogEventGroup>,
     pub sidecar: Vec<SidecarMetrics>,

@@ -6,7 +6,13 @@ All notable changes to `re-log-triage` are recorded here.
 
 - Python-only releases `v0.6.0` ... `v0.8.1`: the git tag and the Python package (`re-log-triage`) share the same version. The Python package stays at **0.8.1** and is archived on branch/tag `python-reference-v0.8.1` (removed from `main` in v0.17.0).
 - Rust releases `v0.9.0` ... `v0.15.0`: the git tag `vX.Y.Z` and the Rust crate `re-log-triage-rs` used different numbers (`v0.9.0` = crate 0.1.0, `v0.9.1` = 0.2.0, `v0.10.0` = 0.3.0, `v0.11.0` = 0.4.0, `v0.12.0` = 0.5.0, `v0.12.1` = 0.5.1, `v0.13.0` = 0.6.0, `v0.14.0` = 0.7.0, `v0.15.0` = 0.8.0).
-- **From `v0.16.0` on, the tag and the Rust crate share one version** (`v0.16.0` = crate `0.16.0`, `v0.17.0` = crate `0.17.0`, `v0.17.1` = crate `0.17.1`, `v0.18.0` = crate `0.18.0`, `v0.19.0` = crate `0.19.0`, `v0.20.0` = crate `0.20.0`, `v0.21.0` = crate `0.21.0`). `re-log-triage --version` prints `re-log-triage 0.21.0`.
+- **From `v0.16.0` on, the tag and the Rust crate share one version** (`v0.16.0` = crate `0.16.0`, `v0.17.0` = crate `0.17.0`, `v0.17.1` = crate `0.17.1`, `v0.18.0` = crate `0.18.0`, `v0.19.0` = crate `0.19.0`, `v0.20.0` = crate `0.20.0`, `v0.21.0` = crate `0.21.0`, `v0.21.1` = crate `0.21.1`). `re-log-triage --version` prints `re-log-triage 0.21.1`.
+
+## v0.21.1 (crate 0.21.1) — targeted counters for REFramework issue #1902 logs
+
+- **IntegrityCheckBypass counters**: `job_restores` counts `Restored descriptor <addr> func pointer to ... in job func validation` lines; `job_restore_skips` counts debug `Skipped stale restore ...` lines (the cache-mismatch -> `noop_job` path we will log in a test build); `nt_protect_failures` counts `[IntegrityCheckBypass] NtProtectVirtualMemory ... failed with ...` lines (pre-existing noise in the #1902 logs). All three are omitted from JSON and summary when zero, so existing outputs are unchanged.
+- **`compare` metrics**: `job_restores`, `job_restore_skips` and `nt_protect_failures` rows are added only when either log has them, so a master-vs-patched comparison shows the restore count change (for example 1 vs 517) and whether the NtProtectVirtualMemory failures stayed the same. `pr-card` shows the same rows through its metrics table.
+- **Fixture/golden**: added `fixtures/job_restores.log` (2 restores, 1 skipped stale restore, 2 NtProtectVirtualMemory failures); golden now 24 cases (15 analyze + 2 compare + 7 check). Tests: `cargo test --locked` 63/63 (15 unit + 30 port + 18 p0_p1).
 
 ## v0.21.0 (crate 0.21.0) — UI evidence tags & test-run banner, run-summary cross-check, dev/held-out corpus and thresholds
 

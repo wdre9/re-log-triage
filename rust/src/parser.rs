@@ -938,6 +938,9 @@ pub fn analyze_bytes(
     let mut event_index: HashMap<(String, String, String), usize> = HashMap::new();
     let mut vtable_restores: usize = 0;
     let mut skipped_fonts: Vec<String> = Vec::new();
+    let mut job_restores: usize = 0;
+    let mut job_restore_skips: usize = 0;
+    let mut nt_protect_failures: usize = 0;
 
     for (idx, rec) in records.iter().enumerate() {
         if rec.ts.is_none() {
@@ -1119,6 +1122,18 @@ pub fn analyze_bytes(
                 if !item.is_empty() && skipped_fonts.len() < 32 && !skipped_fonts.contains(&item) {
                     skipped_fonts.push(item);
                 }
+            }
+            if msg.contains("Restored descriptor ") && msg.contains(" in job func validation") {
+                job_restores += 1;
+            }
+            if msg.contains("Skipped stale restore") || (msg.contains("skipped stale restore")) {
+                job_restore_skips += 1;
+            }
+            if msg.contains("[IntegrityCheckBypass]")
+                && msg.contains("NtProtectVirtualMemory")
+                && msg.contains("failed with")
+            {
+                nt_protect_failures += 1;
             }
         }
     }
@@ -1317,6 +1332,9 @@ pub fn analyze_bytes(
     }
     result.vtable_restores = vtable_restores;
     result.skipped_fonts = skipped_fonts;
+    result.job_restores = job_restores;
+    result.job_restore_skips = job_restore_skips;
+    result.nt_protect_failures = nt_protect_failures;
     result.warnings = warnings;
     push_anomaly_warnings(&mut result);
     result
