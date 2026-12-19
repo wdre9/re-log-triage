@@ -2,6 +2,13 @@
 
 This file records what was deliberately left for later. Nothing here is promised for a specific release; items move into code only when a real triage task needs them.
 
+## Done in v0.10.0 (Rust rewrite stage 3: diagnose MVP)
+
+- New `diagnose` subcommand (diagnose.rs): evidence-driven diagnosis card with verdict, confidence (`confirmed`/`likely`/`possible`/`unknown`/`info`), ranked findings, evidence, actions, missing evidence and next steps; plain-text output, JSON report and a self-contained HTML card (`--html PATH`).
+- Rule families: crash attribution by module category (plugin / REFramework core / game exe / game-folder DLL / third-party / system / unmapped), dump-log mismatch, context-RIP caveat, global unhandled exceptions, invoke errors + managed exception types, failing tests, pending tests with no clean shutdown (silent CoreCLR failfast suspicion + Windows event log action), suite DONE mismatch, skipped plugins, log-level info filtering, error-digest fallback (downgraded to info when all rftest suites pass), compare-mode test regressions / new fault groups / improvements; clean passing runs return healthy.
+- Verification: `cargo test` 11 integration tests; `work/auto/rust_diagnose_eval.py` 11/11 real cases match expected top finding/confidence/health; HTML cards balanced and self-contained; parity harness still 24/24 for analyze/compare/check.
+- Next: one-click local UI hosting the diagnosis (`ui`), Windows events evidence (Event 1026/1000) to upgrade failfast suspicion, Markdown/HTML report renderers, matrix + bundle/config probing, stackwalk, release binaries.
+
 ## Done in v0.9.1 (Rust rewrite stage 2)
 
 - Rust crate 0.2.0: ported `compare` (compare.rs: metrics, fault-group deltas, per-test change classification, sidecar numeric deltas, plain-text comparison summary + JSON) and `check` (check.rs: single and compare gate conditions, `--checks`, `--before`, `--dump`, `--metrics`, `--json`, exit codes 0/1/2); CLI now supports `analyze`, `compare`, `check`.

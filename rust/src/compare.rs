@@ -1,6 +1,5 @@
 //! Before/after comparison of two log analyses (port of compare.py).
 use crate::models::*;
-use crate::sidecar::numeric_value;
 use serde_json::Value;
 use std::collections::HashMap;
 

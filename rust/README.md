@@ -4,10 +4,25 @@ This directory contains the Rust rewrite of `re-log-triage`, built alongside the
 Python reference implementation. The Python package stays the oracle: every Rust
 stage is verified against it on shared fixtures and real logs before release.
 
-## Status: stage 2 (v0.9.1, crate 0.2.0)
+## Status: stage 3 (v0.10.0, crate 0.3.0)
 
 Ported to Rust (dependencies: `serde`, `serde_json` with `preserve_order`, `regex`, `sha2`):
 
+- `diagnose [LOG] [--dump PATH] [--before OLD] [--metrics PATH]... [--json PATH] [--html PATH]`
+  - Evidence-driven one-shot diagnosis: prints a plain-text diagnosis card (verdict,
+    confidence, ranked findings, evidence, "what to do", missing evidence, next steps),
+    writes a JSON report and an optional self-contained HTML card (`--html`).
+  - Rule families (stage 3): crash attribution (plugin / REFramework core / game exe /
+    game-folder DLL / third-party module / system DLL / unmapped address), dump/log
+    cross-check mismatch, context-RIP caveat, global unhandled exceptions, invoke errors
+    with managed exception types, failing tests, pending tests with no clean shutdown
+    (silent CoreCLR failfast suspicion), suite DONE mismatches, skipped plugins,
+    log-level filtering, error-digest fallback, and compare-mode regressions / new fault
+    groups / improvements. Passing rftest runs with only diagnostic noise are reported
+    as healthy instead of being flagged.
+  - Confidence levels: `confirmed`, `likely`, `possible`, `unknown`, `info`. Every finding
+    carries evidence strings and concrete actions; low-confidence findings list the
+    missing evidence that would confirm or rule them out.
 - `analyze [LOG] [--dump PATH] [--metrics PATH]... [--summary] [--json PATH] [--no-sanitize]`
   - Full REFramework log parser, MiniDumpNormal crash-dump parser (exception
     kind/parameters, x64 registers + context note, modules/categories, stack scan
@@ -24,7 +39,16 @@ Ported to Rust (dependencies: `serde`, `serde_json` with `preserve_order`, `rege
 
 ## Verification
 
-- `cargo test --manifest-path rust/Cargo.toml`: 8 integration tests on the shared fixtures.
+- `cargo test --manifest-path rust/Cargo.toml`: 11 integration tests on the shared fixtures
+  (including diagnosis rules: plugin crash, failed tests/failfast suspicion, regression,
+  healthy clean log).
+- `work/auto/rust_diagnose_eval.py`: runs the release binary with `diagnose` on 11 real cases
+  and checks the expected top finding id, confidence and health verdict (env fixture +
+  sample dump, real `re4-original` log+dump, real 2.1 MB dump alone, 1923-1page-master
+  failfast suspicion, 1922-baseline failing tests, 1923-1page-pr healthy, 1920-full
+  healthy, rftest before failures, two compare cases, DD2 reporter log). Current result:
+  **11/11 cases match** (`outputs/auto-24h/v0.10.0/`). All generated HTML cards are
+  balanced and self-contained (no external URLs).
 - `work/auto/rust_parity.py`: runs the Python reference and the Rust binary on 24 cases
   (10 analyze cases incl. fixtures, DD2 61k-line reporter log, three RE4 rftest logs,
   real 2.1 MB RE4 dump alone and the real `re4-original` log+dump bundle; 5 compare cases
@@ -47,9 +71,13 @@ Ported to Rust (dependencies: `serde`, `serde_json` with `preserve_order`, `rege
 
 ## Still to port (next stages)
 
+- One-click UI: a local drag-and-drop page (Rust stdlib or tiny HTTP server) that runs
+  `diagnose` and shows the HTML card directly; richer evidence inputs (remote symbol
+  server, optional LLM explanation layer grounded on the report).
 - Markdown and HTML report renderers (`--md`, `--html`, default output) for analyze/compare.
-- `matrix` (incl. issue-bundle discovery), `--stackwalk`, Windows events (`--events`,
-  `--events-xml`), and the local web UI (`ui`).
+- `matrix` (incl. issue-bundle discovery, config probing), `--stackwalk`, Windows events
+  (`--events`, `--events-xml`) feeding the diagnosis rules (e.g. Event 1026/1000 evidence
+  to upgrade the failfast suspicion from `likely` to `confirmed`).
 - Release binaries attached to GitHub Releases and switching the primary CLI to Rust.
 
 ## Build locally

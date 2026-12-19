@@ -4,11 +4,16 @@ Offline triage reports for REFramework logs. Point it at `re2_framework_log.txt`
 
 REFramework asks users to upload the whole log, but a single log can contain hundreds of repeated `Call stack:` dumps. `re-log-triage` separates the noise from the signal without running the game or sending anything over the network.
 
-Status: **v0.9.1 — Rust rewrite stage 2** (the Python package remains the reference implementation at 0.8.1 and is validated against real REFramework logs from RE4, Dragons Dogma 2, the in-game `rftest` suites, real `reframework_crash.dmp` files, real Windows Application events from a CoreCLR finalizer crash, a 5-run RE4 experiment for REFramework PR #1923 and real issue bundles).
+Status: **v0.10.0 — Rust rewrite stage 3: evidence-based `diagnose`** (the Python package remains the reference implementation at 0.8.1 and is validated against real REFramework logs from RE4, Dragons Dogma 2, the in-game `rftest` suites, real `reframework_crash.dmp` files, real Windows Application events from a CoreCLR finalizer crash, a 5-run RE4 experiment for REFramework PR #1923 and real issue bundles).
 
 ## Rust rewrite (`rust/`)
 
-The tool is being rewritten in Rust in `rust/` (`re-log-triage-rs`, binary `re-log-triage`), stage by stage, with the Python version kept as the test oracle. **Stage 2 (this release, crate 0.2.0)** ports the core commands:
+The tool is being rewritten in Rust in `rust/` (`re-log-triage-rs`, binary `re-log-triage`), stage by stage, with the Python version kept as the test oracle. **Stage 3 (this release, crate 0.3.0)** adds the first version of the diagnosis engine on top of the ported analyze/compare/check commands:
+
+- `re-log-triage diagnose [LOG] [--dump PATH] [--before OLD] [--metrics PATH]... [--json PATH] [--html PATH]` — one-shot, evidence-based diagnosis: a verdict with confidence (`confirmed` / `likely` / `possible` / `unknown` / `info`), ranked findings, evidence lines, concrete "what to do" actions, missing evidence that would confirm or rule out a finding, and next steps. Writes a plain-text card, a JSON report and an optional self-contained HTML card.
+  - Stage 3 rules: crash attribution (plugin / REFramework core / game exe / game-folder DLL / third-party module / system DLL / unmapped address), dump-log cross-check mismatch, context-RIP caveat, global unhandled exceptions, invoke errors with managed exception types, failing tests, pending tests with no clean shutdown (silent CoreCLR failfast suspicion), suite DONE mismatches, skipped plugins, log-level filtering, error-digest fallback, compare-mode regressions / new fault groups / improvements; passing rftest runs with only diagnostic noise are reported as healthy.
+  - Evaluation: `work/auto/rust_diagnose_eval.py` -> 11/11 real cases match the expected top finding, confidence and health verdict (env plugin crash, real `re4-original` core crash, dump-only, 1923-1page-master failfast suspicion, 1922-baseline failing tests, 1923-1page-pr and 1920-full healthy, rftest failures, two compare cases, DD2 reporter log); `cargo test` now has 11 integration tests.
+- **Stage 2 (v0.9.1, crate 0.2.0)** ported the core commands:
 
 - `re-log-triage analyze [LOG] [--dump PATH] [--metrics PATH]... [--summary] [--json PATH] [--no-sanitize]` — full log parser, MiniDumpNormal crash-dump parser (exception kind/parameters, x64 registers + context note, modules, stack scan candidates, log cross-check), sidecar metrics, plain-text evidence card + JSON.
 - `re-log-triage compare BEFORE AFTER [--before-metrics PATH]... [--after-metrics PATH]... [--summary] [--json PATH]` — metric/fault-group/test-change/sidecar deltas, plain-text comparison summary + JSON.

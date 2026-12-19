@@ -179,6 +179,71 @@ fn check_gate_conditions_and_compare() {
 }
 
 #[test]
+fn diagnose_plugin_crash_and_actions() {
+    let path = fixture("env_and_signals.log");
+    let mut result = re_log_triage_rs::parser::analyze_file(&path, true, Some(&fixture("sample_crash.dmp")), &[]).unwrap();
+    let report = re_log_triage_rs::diagnose::diagnose_single(&result);
+    assert_eq!(report.top_finding_id, "crash-in-plugin");
+    assert_eq!(report.confidence, "confirmed");
+    assert!(!report.healthy);
+    assert!(report.verdict.contains("my_mod.dll"));
+    let top = &report.findings[0];
+    assert!(top.evidence.iter().any(|e| e.contains("Log cross-check: match")));
+    assert!(top.actions.iter().any(|a| a.contains("Disable or update my_mod.dll")));
+    assert!(report.next_steps.len() <= 5);
+    assert!(report.findings.iter().any(|f| f.id == "plugins-skipped"));
+    let text = re_log_triage_rs::diagnose::render_diagnosis_text(&report);
+    assert!(text.starts_with("re-log-triage diagnosis\n"));
+    for ch in ['#', '*', '`'] {
+        assert!(!text.contains(ch), "diagnosis text contains {ch}");
+    }
+    let html = re_log_triage_rs::diagnose::render_diagnosis_html(&report);
+    assert!(html.contains("<!DOCTYPE html>"));
+    assert!(html.contains("Crash inside REFramework plugin my_mod.dll"));
+    assert!(!html.contains("https://"));
+    // dump mismatch downgrades the cross-check on the same log/dump pair
+    result.crash_dump.as_mut().unwrap().log_match = "mismatch".to_string();
+    result.crash_dump.as_mut().unwrap().log_note = "test mismatch".to_string();
+    let report2 = re_log_triage_rs::diagnose::diagnose_single(&result);
+    assert!(report2.findings.iter().any(|f| f.id == "dump-log-mismatch"));
+}
+
+#[test]
+fn diagnose_failed_tests_failfast_and_regression() {
+    let before = analyze_log("rftest_before.log");
+    let r = re_log_triage_rs::diagnose::diagnose_single(&before);
+    assert_eq!(r.top_finding_id, "tests-failed");
+    assert_eq!(r.confidence, "confirmed");
+    assert!(r.findings.iter().any(|f| f.id == "tests-pending-abrupt"));
+    assert!(r.missing_evidence.iter().any(|m| m.contains("Windows Application event log")));
+    let after = analyze_log("rftest_after.log");
+    let cmp = re_log_triage_rs::compare::compare_analyses(&after, &before); // reverse: Test A regresses
+    let r2 = re_log_triage_rs::diagnose::diagnose_compare(&cmp);
+    assert_eq!(r2.top_finding_id, "test-regression");
+    assert_eq!(r2.confidence, "confirmed");
+    assert!(r2.verdict.contains("Test A"));
+    assert!(r2.mode == "compare");
+}
+
+#[test]
+fn diagnose_healthy_clean_log() {
+    let log = concat!(
+        "[2026-01-01 10:00:00.000] [REFramework] [info] Commit hash: abc123\n",
+        "[2026-01-01 10:00:01.000] [REFramework] [info] Game name: re4\n",
+        "[2026-01-01 10:00:02.000] [REFramework] [info] [rftest] api: PASS ok -- fine\n",
+        "[2026-01-01 10:00:03.000] [REFramework] [info] [rftest] api: DONE pass=1 fail=0 skip=0\n",
+        "[2026-01-01 10:00:04.000] [REFramework] [info] The game shuts down cleanly\n"
+    );
+    let result = re_log_triage_rs::parser::analyze_bytes(log.as_bytes(), "clean.log", "", true);
+    let report = re_log_triage_rs::diagnose::diagnose_single(&result);
+    assert!(report.healthy, "{:?}", report.findings);
+    assert_eq!(report.top_finding_id, "healthy");
+    assert!(report.next_steps.is_empty());
+    let text = re_log_triage_rs::diagnose::render_diagnosis_text(&report);
+    assert!(text.contains("Status: no problem detected"));
+}
+
+#[test]
 fn summary_has_no_markdown_markers() {
     let r = analyze_log("env_and_signals.log");
     let text = re_log_triage_rs::render::render_analysis_summary(&r);

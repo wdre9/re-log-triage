@@ -3,15 +3,21 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use re_log_triage_rs::{check, compare, parser, render};
+use re_log_triage_rs::{check, compare, diagnose, parser, render};
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 fn usage() -> String {
     format!(
         "re-log-triage (Rust rewrite) {VERSION}\n\
-Offline triage for REFramework logs. Stage 2 of the Rust port.\n\n\
-USAGE:\n  re-log-triage analyze [LOG] [OPTIONS]\n  re-log-triage compare BEFORE AFTER [OPTIONS]\n  re-log-triage check LOG [--before OLD] [OPTIONS]\n  re-log-triage --version\n\n\
+Offline triage and diagnosis for REFramework logs. Stage 3 of the Rust port.\n\n\
+USAGE:\n  re-log-triage diagnose [LOG] [--dump PATH] [--before OLD] [OPTIONS]\n  re-log-triage analyze [LOG] [OPTIONS]\n  re-log-triage compare BEFORE AFTER [OPTIONS]\n  re-log-triage check LOG [--before OLD] [OPTIONS]\n  re-log-triage --version\n\n\
+DIAGNOSE (one-shot evidence-based diagnosis: verdict, confidence, evidence, next steps):\n  --dump PATH        attach a crash dump (or diagnose a dump alone without LOG)\n\
+  --before OLD       compare LOG against an older log and include regressions\n\
+  --metrics PATH     attach sidecar metrics to the checked log (repeatable)\n\
+  --json PATH        write the machine-readable diagnosis report\n\
+  --html PATH        write a self-contained HTML diagnosis card\n\
+  --no-sanitize      keep user names in paths\n\n\
 ANALYZE OPTIONS:\n  --dump PATH        attach a reframework_crash.dmp (or analyze a dump alone without LOG)\n\
   --metrics PATH     attach a JSON sidecar metrics file (repeatable)\n\
   --summary          print the plain-text evidence card\n\
@@ -239,6 +245,74 @@ fn cmd_check(args: &[String]) -> Result<u8, String> {
     Ok(if result.passed { 0 } else { 1 })
 }
 
+fn cmd_diagnose(args: &[String]) -> Result<u8, String> {
+    let mut log: Option<PathBuf> = None;
+    let mut dump: Option<PathBuf> = None;
+    let mut before: Option<PathBuf> = None;
+    let mut metrics: Vec<String> = Vec::new();
+    let mut json: Option<PathBuf> = None;
+    let mut html: Option<PathBuf> = None;
+    let mut sanitize = true;
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--dump" => dump = Some(require_file(&value_arg(args, &mut i, "--dump")?, "crash dump")?),
+            "--before" => before = Some(require_file(&value_arg(args, &mut i, "--before")?, "before log")?),
+            "--metrics" => {
+                let v = value_arg(args, &mut i, "--metrics")?;
+                require_file(&v, "metrics file")?;
+                metrics.push(v);
+            }
+            "--json" => json = Some(PathBuf::from(value_arg(args, &mut i, "--json")?)),
+            "--html" => html = Some(PathBuf::from(value_arg(args, &mut i, "--html")?)),
+            "--no-sanitize" => sanitize = false,
+            "--md" | "--summary" => {
+                return Err(format!("{} is not a diagnose option; diagnose always prints its text card (use --html/--json for files)", args[i]));
+            }
+            other if other.starts_with('-') => return Err(format!("unknown option '{other}'")),
+            other => {
+                if log.is_some() {
+                    return Err(format!("unexpected extra argument '{other}'"));
+                }
+                log = Some(require_file(other, "log file")?);
+            }
+        }
+        i += 1;
+    }
+    if log.is_none() && dump.is_none() {
+        return Err("provide a log path, or --dump to diagnose a crash dump".to_string());
+    }
+    let report = if let Some(before_path) = &before {
+        let Some(log_path) = &log else {
+            return Err("--before requires a log path".to_string());
+        };
+        let b = parser::analyze_file(before_path, sanitize, None, &[]).map_err(|e| e.to_string())?;
+        let a = parser::analyze_file(log_path, sanitize, dump.as_deref(), &metrics).map_err(|e| e.to_string())?;
+        diagnose::diagnose_compare(&compare::compare_analyses(&b, &a))
+    } else if let Some(log_path) = &log {
+        let r = parser::analyze_file(log_path, sanitize, dump.as_deref(), &metrics).map_err(|e| e.to_string())?;
+        diagnose::diagnose_single(&r)
+    } else {
+        let r = parser::analyze_dump_only(dump.as_ref().unwrap(), sanitize, &metrics).map_err(|e| e.to_string())?;
+        diagnose::diagnose_single(&r)
+    };
+    if let Some(path) = &html {
+        if let Some(parent) = path.parent() {
+            if !parent.as_os_str().is_empty() {
+                std::fs::create_dir_all(parent).map_err(|e| format!("cannot create {}: {e}", parent.display()))?;
+            }
+        }
+        std::fs::write(path, diagnose::render_diagnosis_html(&report))
+            .map_err(|e| format!("cannot write {}: {e}", path.display()))?;
+        eprintln!("Wrote HTML: {}", path.display());
+    }
+    if let Some(path) = &json {
+        write_json(path, &report)?;
+    }
+    print!("{}", diagnose::render_diagnosis_text(&report));
+    Ok(0)
+}
+
 fn run() -> Result<u8, String> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.is_empty() || args.iter().any(|a| a == "-h" || a == "--help") {
@@ -250,11 +324,12 @@ fn run() -> Result<u8, String> {
         return Ok(0);
     }
     match args[0].as_str() {
+        "diagnose" => cmd_diagnose(&args[1..]),
         "analyze" => cmd_analyze(&args[1..]),
         "compare" => cmd_compare(&args[1..]),
         "check" => cmd_check(&args[1..]),
         other => Err(format!(
-            "unsupported command '{other}' (Rust port stage 2 supports analyze, compare and check)"
+            "unsupported command '{other}' (Rust port stage 3 supports diagnose, analyze, compare and check)"
         )),
     }
 }
