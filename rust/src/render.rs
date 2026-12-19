@@ -515,6 +515,16 @@ pub fn render_analysis_summary_lang(result: &AnalysisResult, lang: crate::i18n::
         "Unique fault groups: {}",
         fmt_commas(result.fault_groups.len())
     ));
+    if result.vtable_restores > 0 {
+        lines.push(format!("VTable hook restores: {}", fmt_commas(result.vtable_restores)));
+    }
+    if !result.skipped_fonts.is_empty() {
+        lines.push(format!(
+            "Fonts skipped: {} (first: {})",
+            fmt_commas(result.skipped_fonts.len()),
+            clip_detail(&result.skipped_fonts[0], 200)
+        ));
+    }
     let detailed_suppressed: Vec<&SuppressedRepeat> = result
         .suppressed_repeats
         .iter()
@@ -599,6 +609,7 @@ pub fn render_analysis_summary_lang(result: &AnalysisResult, lang: crate::i18n::
             "run-crashed" => tr(lang, "Test run crashed (runner summary)", "测试运行崩溃（runner 汇总）"),
             "expected-skip" => tr(lang, "Expected skips (TDB)", "预期跳过（TDB）"),
             "skip-unexplained" => tr(lang, "Skips without a reason", "没有写原因的跳过"),
+            "summary-mismatch" => tr(lang, "summary.json disagrees with parsed results", "summary.json 与解析结果不一致"),
             _ => tr(lang, "Test anomaly", "测试异常"),
         };
         let scope = if anomaly.suite.is_empty() {

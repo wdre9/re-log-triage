@@ -458,6 +458,133 @@ fn pr_card_ready_and_not_ready() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+fn has_cjk(text: &str) -> bool {
+    text.chars().any(|c| ('\u{4e00}'..='\u{9fff}').contains(&c))
+}
+
+#[test]
+fn vtable_restore_and_font_skip_lines_are_parsed_and_diagnosed() {
+    let text = [
+        ld("2026-12-19 20:00:00.000", "info", "Game name: re4"),
+        ld("2026-12-19 20:00:01.000", "info", "[VM::update_pointers] TDB Version: 71"),
+        ld("2026-12-19 20:00:02.000", "info", "[REVTableHook] Restoring method 6 (currently 7ff700001000) to original 7ff600001000"),
+        ld("2026-12-19 20:00:03.000", "error", "[REFrameworkConfig] Skipping font C:\\Games\\RE4\\reframework\\fonts\\broken.ttf: Access is denied."),
+        rf("2026-12-19 20:00:04.000", "s", "PASS", "A -- ok"),
+        rf("2026-12-19 20:00:04.100", "s", "DONE", "pass=1 fail=0 skip=0"),
+    ]
+    .join("\n");
+    let r = analyze_text(&text);
+    assert_eq!(r.vtable_restores, 1);
+    assert_eq!(r.skipped_fonts.len(), 1);
+    assert!(r.skipped_fonts[0].contains("broken.ttf"));
+    assert!(r.skipped_fonts[0].contains("Access is denied"));
+    let summary = re_log_triage_rs::render::render_analysis_summary(&r);
+    assert!(summary.contains("VTable hook restores: 1"), "{summary}");
+    assert!(summary.contains("Fonts skipped: 1"), "{summary}");
+    let report = diagnose::diagnose_single(&r, &diagnose::DiagOptions::default());
+    let font = report.findings.iter().find(|f| f.id == "font-skipped").expect("font-skipped finding");
+    assert_eq!(font.confidence, "info");
+    assert_eq!(font.basis, "observed");
+    assert_eq!(font.claim_class, "info");
+    assert!(report.healthy, "a skipped font is informational; a run that otherwise passes stays healthy");
+    // Control: the old misleading phrase is not counted as a restore, and no font skips -> no such finding.
+    let plain = analyze_text(&[
+        ld("2026-12-19 20:00:00.000", "info", "Game name: re4"),
+        ld("2026-12-19 20:00:02.000", "info", "[REVTableHook] Hooking method 6 (currently 7ff700001000) to 7ff600001000"),
+    ].join("\n"));
+    assert_eq!(plain.vtable_restores, 0);
+    assert!(plain.skipped_fonts.is_empty());
+    let report = diagnose::diagnose_single(&plain, &diagnose::DiagOptions::default());
+    assert!(!report.findings.iter().any(|f| f.id == "font-skipped"));
+}
+
+#[test]
+fn run_summary_counts_are_cross_checked_with_pending_tolerance() {
+    let dir = temp_dir("summary_mismatch");
+    let log = dir.join("re2_framework_log.txt");
+    std::fs::write(
+        &log,
+        [
+            rf("2026-12-19 20:00:00.000", "s", "PASS", "A -- ok"),
+            rf("2026-12-19 20:00:00.100", "s", "DONE", "pass=1 fail=0 skip=0"),
+        ]
+        .join("\n"),
+    )
+    .unwrap();
+    // Matching summary.
+    std::fs::write(
+        dir.join("summary.json"),
+        r#"{"crash":null,"suites":[{"Suite":"s","Pass":1,"Fail":0,"Skip":0}]}"#,
+    )
+    .unwrap();
+    let r = parser::analyze_file(&log, true, None, &[]).unwrap();
+    assert!(!r.test_anomalies.iter().any(|a| a.kind == "summary-mismatch"));
+    let gate = check::evaluate_single(&r, &["test-infra".to_string()]).unwrap();
+    assert!(gate.passed, "{:?}", gate.conditions);
+    // Disagreeing summary -> anomaly + warning + failing test-infra.
+    std::fs::write(
+        dir.join("summary.json"),
+        r#"{"crash":null,"suites":[{"Suite":"s","Pass":2,"Fail":0,"Skip":0}]}"#,
+    )
+    .unwrap();
+    let r = parser::analyze_file(&log, true, None, &[]).unwrap();
+    let mm = r.test_anomalies.iter().find(|a| a.kind == "summary-mismatch").expect("summary-mismatch anomaly");
+    assert!(mm.detail.contains("summary.json pass/fail/skip=2/0/0"));
+    assert!(r.warnings.iter().any(|w| w.contains("summary.json disagrees")));
+    let gate = check::evaluate_single(&r, &["test-infra".to_string()]).unwrap();
+    assert!(!gate.passed);
+    assert!(gate.conditions[0].detail.contains("summary.json disagrees"));
+    // Pending placeholders are written as FAIL by the runner: summary Fail=1 matches parsed failed=0 + pending=1.
+    std::fs::write(
+        &log,
+        [
+            rf("2026-12-19 20:00:00.000", "s", "FAIL", "X -- pending: waiting for other tests"),
+            rf("2026-12-19 20:00:00.100", "s", "DONE", "pass=0 fail=1 skip=0"),
+        ]
+        .join("\n"),
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("summary.json"),
+        r#"{"crash":null,"suites":[{"Suite":"s","Pass":0,"Fail":1,"Skip":0}]}"#,
+    )
+    .unwrap();
+    let r = parser::analyze_file(&log, true, None, &[]).unwrap();
+    assert!(!r.test_anomalies.iter().any(|a| a.kind == "summary-mismatch"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn missing_evidence_hints_and_html_evidence_tags() {
+    let log = analyze_rf(&[rf("2026-12-19 20:00:00.000", "s", "FAIL", "slow test -- pending: waiting for other tests")]);
+    let report = diagnose::diagnose_single(&log, &diagnose::DiagOptions::default());
+    assert!(!report.missing_evidence.is_empty(), "abrupt pending run needs events/dump evidence");
+    assert!(report.missing_evidence_hints.iter().any(|h| h.contains("Windows events")), "{:?}", report.missing_evidence_hints);
+    assert!(report.missing_evidence_hints.iter().any(|h| h.contains("crash dump")), "{:?}", report.missing_evidence_hints);
+    let text = diagnose::render_diagnosis_text(&report);
+    assert!(text.contains("How to collect"));
+    let html = diagnose::render_diagnosis_html(&report);
+    assert!(html.contains("How to collect"));
+    assert!(html.contains("basis: "), "HTML cards must show the evidence basis");
+    assert!(html.contains("class: "), "HTML cards must show the claim class");
+
+    // Environment alert banner + evidence tags in English (no CJK) for a helper-missing run.
+    let helper = analyze_rf(&[
+        rf("2026-12-19 20:00:00.000", "regression", "FAIL", "peek -- rftest_peek (registered by tests/plugin's rftest_plugin.dll): expected a truthy value, got nil"),
+        rf("2026-12-19 20:00:00.100", "regression", "DONE", "pass=0 fail=1 skip=0"),
+    ]);
+    let report = diagnose::diagnose_single(&helper, &diagnose::DiagOptions {
+        lang: re_log_triage_rs::i18n::Lang::En,
+        ..Default::default()
+    });
+    let html = diagnose::render_diagnosis_html(&report);
+    assert!(html.contains("class=\"env-alert\""));
+    assert!(html.contains("Test run environment issue"));
+    assert!(html.contains("basis: observed"));
+    assert!(html.contains("class: bug"));
+    assert!(!has_cjk(&html), "English HTML must not contain CJK");
+}
+
 #[test]
 fn webui_api_surfaces_suppressed_and_test_anomalies() {
     // The UI renders summary_text (render_analysis_summary_lang) and the report JSON, so the new evidence

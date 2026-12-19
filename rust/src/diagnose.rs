@@ -82,6 +82,9 @@ pub struct DiagnosisReport {
     pub findings: Vec<Finding>,
     pub suspects: Vec<Suspect>,
     pub missing_evidence: Vec<String>,
+    /// Concrete "how to collect it" steps for the missing evidence (omitted when nothing is missing).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub missing_evidence_hints: Vec<String>,
     pub next_steps: Vec<String>,
     pub retest: Vec<String>,
     /// Language of the explanatory sentences; skipped in JSON so the schema stays unchanged.
@@ -424,6 +427,48 @@ fn apply_persona_persona(
     }
 }
 
+/// Turns "missing evidence" entries into concrete collection steps (keyword match, order preserved, at most 4).
+fn missing_hints(lang: Lang, missing: &[String]) -> Vec<String> {
+    let joined = missing.join(" ").to_lowercase();
+    let mut out: Vec<String> = Vec::new();
+    if joined.contains("event") || joined.contains("事件") {
+        out.push(tr(
+            lang,
+            "To supply Windows events: reproduce the crash, export Application log events 1000 (Application Error) and 1026 (.NET Runtime) around that time, then pass them with --events or --events-xml.",
+            "补齐 Windows 事件：复现崩溃后，导出该时间点前后的 Application 日志事件 1000（Application Error）与 1026（.NET Runtime），再用 --events 或 --events-xml 传入。",
+        ).to_string());
+    }
+    if joined.contains("crash dump") || joined.contains(" dump") || joined.contains("转储") || joined.contains("崩溃 dump") {
+        out.push(tr(
+            lang,
+            "To supply the crash dump: reproduce with REFramework crash dumps enabled and pass that run's reframework_crash.dmp with --dump.",
+            "补齐崩溃 dump：启用 REFramework 崩溃转储后复现一次，把同一次运行的 reframework_crash.dmp 用 --dump 传入。",
+        ).to_string());
+    }
+    if joined.contains("previous") || joined.contains("baseline") || joined.contains("旧日志") || joined.contains("基线") || joined.contains("之前") {
+        out.push(tr(
+            lang,
+            "To supply a baseline: keep a log from a run without the problem (or the backup re2_framework_log.prev.txt) and pass it with --before.",
+            "补齐基线：保留一份没有出现问题时的日志（或改动前备份的 re2_framework_log.prev.txt），用 --before 传入做前后对比。",
+        ).to_string());
+    }
+    if joined.contains("results json") || joined.contains("test results") || joined.contains("结果 json") || joined.contains("测试结果") || joined.contains("rftest") {
+        out.push(tr(
+            lang,
+            "To supply test results: run with the plugin/regression suites installed so reframework/data/rftest/results/*.json is written next to the log.",
+            "补齐测试结果：带上 plugin / regression 套件运行，让 reframework/data/rftest/results/*.json 写到日志旁边。",
+        ).to_string());
+    }
+    if joined.contains("config") || joined.contains("配置") {
+        out.push(tr(
+            lang,
+            "To supply configs: pass the old and new re2_fw_config.txt with --before-config and --config.",
+            "补齐配置：把改动前后的 re2_fw_config.txt 分别用 --before-config 与 --config 传入。",
+        ).to_string());
+    }
+    dedupe(out, 4)
+}
+
 #[allow(clippy::too_many_arguments)]
 fn finalize(
     lang: Lang,
@@ -441,8 +486,8 @@ fn finalize(
     // `confirmed` on an assumption (a guess stays `likely`/`suspicion`).
     for f in findings.iter_mut() {
         f.basis = match f.attribution.proof.as_str() {
-            "fact" | "strong-suspect" => "observed",
-            "suspect" | "info" => "inferred",
+            "fact" | "strong-suspect" | "info" => "observed",
+            "suspect" => "inferred",
             _ => "assumed",
         }
         .to_string();
@@ -506,6 +551,8 @@ fn finalize(
     }
     let next_steps = dedupe_actions(actions, 5);
     let contact = route_contact(lang, &findings, healthy);
+    let missing_evidence = dedupe(missing, 6);
+    let missing_evidence_hints = missing_hints(lang, &missing_evidence);
     DiagnosisReport {
         mode: mode.to_string(),
         persona: persona.to_string(),
@@ -517,7 +564,8 @@ fn finalize(
         contact,
         findings,
         suspects,
-        missing_evidence: dedupe(missing, 6),
+        missing_evidence,
+        missing_evidence_hints,
         next_steps,
         retest: dedupe(retest, 6),
         lang,
@@ -1326,6 +1374,33 @@ fn single_findings(result: &AnalysisResult, opts: &DiagOptions) -> (Vec<Finding>
                 actions,
             ));
         }
+    }
+
+    if !result.skipped_fonts.is_empty() {
+        let evidence: Vec<String> = result.skipped_fonts.iter().take(5).map(|s| format!("skipped font: {s}")).collect();
+        f.push(finding(
+            "font-skipped",
+            crate::tr!(
+                lang,
+                "{n} font file(s) were skipped at startup",
+                "{n} 个字体文件在启动时被跳过",
+                n = result.skipped_fonts.len()
+            ),
+            "environment",
+            "info",
+            "low",
+            tr(
+                lang,
+                "Unreadable entries in reframework\\fonts were skipped while scanning (for example Access is denied). REFramework still starts; only those font files are ignored.",
+                "扫描 reframework\\fonts 时跳过了无法读取的条目（例如 Access is denied）。REFramework 仍会启动，只是忽略这些字体文件。",
+            ),
+            evidence,
+            vec![tr(
+                lang,
+                "Check the permissions of the font file/link, or move the unreadable entry out of reframework\\fonts if it is not needed.",
+                "检查该字体文件/链接的权限，或把不需要的不可读条目移出 reframework\\fonts。",
+            )],
+        ));
     }
 
     // ---- Tests ----
@@ -2303,6 +2378,12 @@ pub fn render_diagnosis_text(report: &DiagnosisReport) -> String {
         for m in &report.missing_evidence {
             lines.push(format!("  - {m}"));
         }
+        if !report.missing_evidence_hints.is_empty() {
+            lines.push(format!("  {}:", tr(lang, "How to collect", "如何补齐")));
+            for h in &report.missing_evidence_hints {
+                lines.push(format!("  - {h}"));
+            }
+        }
     }
     if !report.next_steps.is_empty() {
         lines.push(String::new());
@@ -2356,6 +2437,12 @@ pub fn render_diagnosis_html(report: &DiagnosisReport) -> String {
         }
         if !f.attribution.proof.is_empty() {
             attr_bits.push(format!("proof: {}", f.attribution.proof));
+        }
+        if !f.basis.is_empty() {
+            attr_bits.push(format!("basis: {}", f.basis));
+        }
+        if !f.claim_class.is_empty() {
+            attr_bits.push(format!("class: {}", f.claim_class));
         }
         cards.push_str(&format!(
             "<article class=\"card\"><div class=\"row\"><span class=\"badge {conf}\">{}</span><span class=\"sev\">severity: {}</span><span class=\"cat\">{}</span><span class=\"cat\">{}</span></div><h3>{}</h3><p>{}</p>",
@@ -2424,7 +2511,26 @@ pub fn render_diagnosis_html(report: &DiagnosisReport) -> String {
         for m in &report.missing_evidence {
             missing.push_str(&format!("<li>{}</li>", esc(m)));
         }
-        missing.push_str("</ul></section>");
+        missing.push_str("</ul>");
+        if !report.missing_evidence_hints.is_empty() {
+            missing.push_str(&format!("<h4>{}</h4><ul>", tr(lang, "How to collect", "如何补齐")));
+            for h in &report.missing_evidence_hints {
+                missing.push_str(&format!("<li>{}</li>", esc(h)));
+            }
+            missing.push_str("</ul>");
+        }
+        missing.push_str("</section>");
+    }
+    let mut alert_html = String::new();
+    if report.findings.iter().any(|f| f.id == "test-helper-missing" || f.id == "run-incomplete") {
+        alert_html = format!(
+            "<div class=\"env-alert\"><b>{}</b></div>",
+            esc(&tr(
+                lang,
+                "Test run environment issue: this is not a failure in the code under test; fix the test setup first, then judge the test results.",
+                "测试运行环境问题：这不是被测代码失败；先按下方建议修好测试环境，再看测试结果。",
+            ))
+        );
     }
     let mut steps = String::new();
     if !report.next_steps.is_empty() {
@@ -2463,9 +2569,10 @@ main{{max-width:920px;margin:0 auto;padding:24px}}\
 .card ul,.card ol,.panel ul,.panel ol{{margin:4px 0 4px 20px;padding:0}}.card li,.panel li{{margin:3px 0}}\
 .row{{display:flex;gap:10px;align-items:center;flex-wrap:wrap}}.sev,.cat{{font-size:12px;color:#5b6675}}\
 .panel{{background:#fff;border:1px solid #d9dee7;border-radius:10px;padding:14px 18px;margin:12px 0}}.panel h2{{font-size:16px;margin:0 0 6px}}\
+.env-alert{{background:#fff7e6;border:1px solid #f0c36d;border-left:5px solid #d48806;border-radius:8px;padding:10px 14px;margin:0 0 12px;color:#5c3b00}}\
 footer{{color:#6b7787;font-size:12px;text-align:center;margin:18px 0}}</style></head><body><main>\
 <div class=\"verdict\"><span class=\"badge {badge_class}\">{badge_text}</span><h1>{}</h1><p>{}</p><p>{}</p></div>\
-{}{}{}{}{}{}\
+{}{}{}{}{}{}{}\
 <footer>{}</footer>\
 </main></body></html>\n",
         esc(&page_title),
@@ -2476,6 +2583,7 @@ footer{{color:#6b7787;font-size:12px;text-align:center;margin:18px 0}}</style></
             format!("Mode: {} &middot; Persona: {} &middot; Scope: {}", esc(&report.mode), esc(&report.persona), esc(&report.source))
         },
         format!("{}：{}", tr(lang, "Confidence", "置信度"), esc(&report.confidence)),
+        alert_html,
         cards,
         contact_html,
         suspects_html,

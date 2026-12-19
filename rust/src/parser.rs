@@ -936,6 +936,8 @@ pub fn analyze_bytes(
     let mut plugin_index: HashMap<String, usize> = HashMap::new();
     let mut event_groups: Vec<EventState> = Vec::new();
     let mut event_index: HashMap<(String, String, String), usize> = HashMap::new();
+    let mut vtable_restores: usize = 0;
+    let mut skipped_fonts: Vec<String> = Vec::new();
 
     for (idx, rec) in records.iter().enumerate() {
         if rec.ts.is_none() {
@@ -1109,6 +1111,15 @@ pub fn analyze_bytes(
                 }
             }
             record_environment(&msg, &mut env, &mut plugins, &mut plugin_index, sanitize);
+            if msg.starts_with("[REVTableHook] Restoring method ") {
+                vtable_restores += 1;
+            }
+            if let Some(rest) = msg.strip_prefix("[REFrameworkConfig] Skipping font ") {
+                let item = if sanitize { sanitize_text(rest.trim()) } else { rest.trim().to_string() };
+                if !item.is_empty() && skipped_fonts.len() < 32 && !skipped_fonts.contains(&item) {
+                    skipped_fonts.push(item);
+                }
+            }
         }
     }
 
@@ -1304,6 +1315,8 @@ pub fn analyze_bytes(
             "{unresolved_pending} test(s) are still pending/unresolved and the log has no clean shutdown line; the process may have been terminated abruptly (for example a silent CoreCLR failfast). Check the Windows Application event log (.NET Runtime / Application Error) for an unhandled exception stack."
         ));
     }
+    result.vtable_restores = vtable_restores;
+    result.skipped_fonts = skipped_fonts;
     result.warnings = warnings;
     push_anomaly_warnings(&mut result);
     result
@@ -1467,23 +1480,82 @@ fn merge_results_json(result: &mut AnalysisResult, log_path: &Path, sanitize: bo
 struct ResultsJsonRunSummary {
     #[serde(default)]
     crash: Option<String>,
+    #[serde(default)]
+    suites: Vec<ResultsJsonRunSummarySuite>,
 }
 
-/// Reads the runner's `summary.json` next to the log. A non-empty `crash` means the run did not finish cleanly,
-/// even when the suites reported PASS; record it as a `run-crashed` anomaly (with a warning).
+#[derive(serde::Deserialize)]
+struct ResultsJsonRunSummarySuite {
+    #[serde(rename = "Suite", default)]
+    suite: String,
+    #[serde(rename = "Pass", default)]
+    pass: usize,
+    #[serde(rename = "Fail", default)]
+    fail: usize,
+    #[serde(rename = "Skip", default)]
+    skip: usize,
+}
+
+/// Reads the runner's `summary.json` next to the log.
+/// - A non-empty `crash` means the run did not finish cleanly, even when the suites reported PASS: record
+///   `run-crashed`.
+/// - Its per-suite counts are cross-checked against the parsed suites; the runner counts unresolved pending
+///   placeholders as Fail, so `summary.fail == parsed.failed + parsed.pending` is the matching condition.
+///   A disagreement is recorded as `summary-mismatch`.
 fn merge_run_summary(result: &mut AnalysisResult, log_path: &Path) {
     let Some(parent) = log_path.parent() else { return };
     let summary_path = parent.join("summary.json");
     let Ok(text) = std::fs::read_to_string(&summary_path) else { return };
     let Ok(parsed) = serde_json::from_str::<ResultsJsonRunSummary>(&text) else { return };
-    let Some(crash) = parsed.crash.map(|c| c.trim().to_string()).filter(|c| !c.is_empty()) else { return };
-    if !result.test_anomalies.iter().any(|a| a.kind == "run-crashed") {
-        result.test_anomalies.push(TestAnomaly {
-            kind: "run-crashed".to_string(),
-            suite: String::new(),
-            count: 1,
-            detail: format!("runner summary reports a crash: {crash}"),
-        });
+    if let Some(crash) = parsed.crash.map(|c| c.trim().to_string()).filter(|c| !c.is_empty()) {
+        if !result.test_anomalies.iter().any(|a| a.kind == "run-crashed") {
+            result.test_anomalies.push(TestAnomaly {
+                kind: "run-crashed".to_string(),
+                suite: String::new(),
+                count: 1,
+                detail: format!("runner summary reports a crash: {crash}"),
+            });
+        }
+    }
+    if !parsed.suites.is_empty() && !result.test_suites.is_empty() {
+        let mut mismatches: Vec<String> = Vec::new();
+        for s in &parsed.suites {
+            match result.test_suites.iter().find(|p| p.suite.eq_ignore_ascii_case(&s.suite)) {
+                None => mismatches.push(format!(
+                    "summary lists suite '{}' ({}/{}/{} pass/fail/skip) but the parsed results do not contain it",
+                    s.suite, s.pass, s.fail, s.skip
+                )),
+                Some(p) => {
+                    if s.pass != p.passed || s.skip != p.skipped || s.fail != p.failed + p.pending {
+                        mismatches.push(format!(
+                            "suite '{}': summary.json pass/fail/skip={}/{}/{} vs parsed pass/fail/pending/skip={}/{}/{}/{}",
+                            s.suite, s.pass, s.fail, s.skip, p.passed, p.failed, p.pending, p.skipped
+                        ));
+                    }
+                }
+            }
+        }
+        for p in &result.test_suites {
+            if !parsed.suites.iter().any(|s| s.suite.eq_ignore_ascii_case(&p.suite)) {
+                mismatches.push(format!(
+                    "parsed suite '{}' is not listed in summary.json",
+                    p.suite
+                ));
+            }
+        }
+        if !mismatches.is_empty() {
+            let detail = mismatches.join("; ");
+            result.test_anomalies.push(TestAnomaly {
+                kind: "summary-mismatch".to_string(),
+                suite: String::new(),
+                count: mismatches.len(),
+                detail: detail.clone(),
+            });
+            let msg = format!("Runner summary.json disagrees with the parsed test results: {detail}");
+            if !result.warnings.contains(&msg) {
+                result.warnings.push(msg);
+            }
+        }
     }
     push_anomaly_warnings(result);
 }

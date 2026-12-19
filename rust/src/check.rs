@@ -130,18 +130,34 @@ fn single_condition(name: &str, result: &AnalysisResult) -> Result<CheckConditio
                 .iter()
                 .filter(|a| a.kind == "helper-missing")
                 .collect();
-            if helper.is_empty() {
-                Ok(cond(true, "no missing/stale tests/plugin helper (rftest_plugin.dll)".to_string()))
-            } else {
-                let total: usize = helper.iter().map(|a| a.count).sum();
-                let items: Vec<String> = helper.iter().map(|a| format!("{} x{}", a.suite, a.count)).collect();
+            let mismatch: Vec<&crate::models::TestAnomaly> = result
+                .test_anomalies
+                .iter()
+                .filter(|a| a.kind == "summary-mismatch")
+                .collect();
+            if helper.is_empty() && mismatch.is_empty() {
                 Ok(cond(
-                    false,
-                    format!(
+                    true,
+                    "no missing/stale tests/plugin helper (rftest_plugin.dll) and summary.json agrees with the parsed results".to_string(),
+                ))
+            } else {
+                let mut parts: Vec<String> = Vec::new();
+                if !helper.is_empty() {
+                    let total: usize = helper.iter().map(|a| a.count).sum();
+                    let items: Vec<String> = helper.iter().map(|a| format!("{} x{}", a.suite, a.count)).collect();
+                    parts.push(format!(
                         "{total} failing test(s) look like a missing/stale tests/plugin helper (rftest_* not registered; rebuild tests/plugin and rerun with the plugin suite): {}",
                         examples(&items, 3)
-                    ),
-                ))
+                    ));
+                }
+                if !mismatch.is_empty() {
+                    let items: Vec<String> = mismatch.iter().map(|a| a.detail.clone()).collect();
+                    parts.push(format!(
+                        "runner summary.json disagrees with the parsed results: {}",
+                        examples(&items, 2)
+                    ));
+                }
+                Ok(cond(false, parts.join(" | ")))
             }
         }
         "run-incomplete" => {

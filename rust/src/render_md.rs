@@ -198,6 +198,7 @@ fn render_test_suites_md(result: &AnalysisResult) -> Vec<String> {
                 "run-crashed" => "run-crashed (runner summary reports a crash)",
                 "expected-skip" => "expected-skip (TDB)",
                 "skip-unexplained" => "skip-unexplained (SKIP without a reason)",
+                "summary-mismatch" => "summary-mismatch (summary.json disagrees with parsed results)",
                 _ => "test anomaly",
             };
             let scope = if anomaly.suite.is_empty() {
@@ -765,6 +766,16 @@ pub fn render_analysis_markdown(result: &AnalysisResult) -> String {
         fmt_commas(result.managed_exceptions)
     ));
     out.push(format!("- Unique fault groups: {}", fmt_commas(result.fault_groups.len())));
+    if result.vtable_restores > 0 {
+        out.push(format!("- VTable hook restores: {}", fmt_commas(result.vtable_restores)));
+    }
+    if !result.skipped_fonts.is_empty() {
+        out.push(format!(
+            "- Fonts skipped: {} (first: {})",
+            fmt_commas(result.skipped_fonts.len()),
+            clip_detail(&result.skipped_fonts[0], 200)
+        ));
+    }
     if m.info_line_count > 0 {
         out.push(format!(
             "- Info lines: {} (first {}, last {})",

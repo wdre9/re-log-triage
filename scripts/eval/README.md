@@ -62,17 +62,31 @@ For extra local samples, pass `--extra-cases path/to/extra_corpus.json`:
 {"cases": [
   {"name": "my_run_failed", "args": ["D:/logs/run/re2_framework_log.txt", "--dump", "D:/logs/run/reframework_crash.dmp"],
    "expected_top": "tests-failed", "expected_confidence": "confirmed",
-   "expected_healthy": false, "expected_persona": "player", "expected_contact": "test_or_mod_call"}
+   "expected_healthy": false, "expected_persona": "player", "expected_contact": "test_or_mod_call",
+   "split": "dev"}
 ]}
 ```
 
 `args` are passed verbatim after `diagnose` (absolute paths recommended), and the
 expectations use the same fields as the built-in cases (`expected_top: null` +
-`expected_healthy: true` for a clean log). At v0.19.0 a 17-case local extension
-(test-run logs, two Steam game logs including a mismatched dump, probe runs and a
-61k-line DD2 log) brought the local run to 32/32 (8 fixture + 24 real): top-1
-26/26, healthy-negative 6/6, contact 32/32, confirmed precision 17/17. Those
-third-party logs stay on the maintainer machine.
+`expected_healthy: true` for a clean log). `split` is `dev` (used while writing
+rules) or `heldout` (new logs labelled once and only scored); fixture and built-in
+cases count as `dev`. `--split dev|heldout|all` filters the run, `--summary-json`
+writes metrics + per-case rows, and `--thresholds FILE` fails the run when a metric
+falls below a floor (`min_cases`, `min_pass_rate`, `min_top1_accuracy`,
+`min_healthy_recall`, `min_contact_accuracy`, `min_confirmed_precision`,
+`min_confirmed_recall`). CI passes `scripts/eval/thresholds.json` for the fixture
+layer. The report also prints confirmed recall and per-finding top-1
+precision/recall.
+
+At v0.21.0 the local labelled corpus is 55 cases: dev 31 (8 fixture + 6 built-in
+real + 17 older real logs) and held-out 24 (new real logs: PR #1920/#1921 runs,
+evidence/probe logs, dump-only and a mismatched-dump case, RE4 TDB 71 + RE9 TDB 83
++ DD2 TDB 83; no Linux/Proton log was available locally). Both splits scored
+31/31 and 24/24; the held-out labels were assigned with the tool output visible
+and two ambiguous artificial mismatch pairs were excluded, so it is a fresh-log
+check, not a blind benchmark. Those third-party logs stay on the maintainer
+machine.
 
 ## Notes
 

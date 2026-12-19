@@ -84,7 +84,11 @@ def main() -> int:
     ap.add_argument("--fixtures-only", action="store_true", help="only fixture cases (CI-safe)")
     ap.add_argument("--events-xml", default="", help="optional real Windows events XML for the 1923 events case")
     ap.add_argument("--out-dir", default="", help="optional output folder for per-case JSON/HTML (default: temporary folder)")
-    ap.add_argument("--extra-cases", default="", help="optional JSON file with local labelled cases: {\"cases\": [{name, args, expected_top, expected_confidence, expected_healthy, expected_persona, expected_contact}]}")
+    ap.add_argument("--extra-cases", default="", help="optional JSON file with local labelled cases: {\"cases\": [{name, args, expected_top, expected_confidence, expected_healthy, expected_persona, expected_contact, split}]}")
+    ap.add_argument("--split", choices=["all", "dev", "heldout"], default="all", help="only run cases of this split (fixture/builtin cases count as dev)")
+    ap.add_argument("--split-default", default="dev", help="split for extra cases without a split field")
+    ap.add_argument("--summary-json", default="", help="write metrics + per-case rows as JSON to this path")
+    ap.add_argument("--thresholds", default="", help="JSON file with minimum metrics: min_cases, min_pass_rate, min_top1_accuracy, min_healthy_recall, min_contact_accuracy, min_confirmed_precision, min_confirmed_recall")
     args = ap.parse_args()
     rust = rust_binary(args.rust)
     if not Path(rust).exists():
@@ -97,6 +101,7 @@ def main() -> int:
         out = Path(args.out_dir).resolve() if args.out_dir else tmp / "out"
         out.mkdir(parents=True, exist_ok=True)
         cases = build_cases(tmp, bench, events, args.fixtures_only)
+        splits = ["dev"] * len(cases)
         if args.extra_cases:
             import os
             extra_path = Path(args.extra_cases)
@@ -106,6 +111,14 @@ def main() -> int:
             data = json.loads(extra_path.read_text(encoding="utf-8"))
             for c in data.get("cases", []):
                 cases.append((c["name"], list(c.get("args", [])), c.get("expected_top"), c.get("expected_confidence"), bool(c.get("expected_healthy", False)), c.get("expected_persona", "player"), c.get("expected_contact", "")))
+                splits.append(c.get("split") or args.split_default)
+        if args.split != "all":
+            kept = [(c, s) for c, s in zip(cases, splits) if s == args.split]
+            cases = [c for c, _ in kept]
+            splits = [s for _, s in kept]
+            if not cases:
+                print(f"no cases in split '{args.split}'")
+                return 2
         print(f"{'case':28s} {'top finding':26s} {'conf':10s} {'healthy':7s} {'persona':7s} {'contact':16s} result")
         rows = []
         passed = 0
@@ -189,10 +202,72 @@ def main() -> int:
             if subset:
                 ok_n = sum(1 for r in subset if r["ok"])
                 print(f"  {conf:14s} {ok_n}/{len(subset)}")
-        print(f"\nDIAGNOSIS_EVAL {passed}/{len(rows)} cases match expected top finding/confidence/health/persona/contact")
         if args.out_dir:
             (out / "report.json").write_text(json.dumps({"rows": rows, "passed": passed, "total": len(rows)}, indent=2, ensure_ascii=False), encoding="utf-8")
-        return 0 if passed == len(rows) and rows else 1
+
+        # ---- Extra metrics: confirmed recall + per-finding precision / recall (top-1) ----
+        judged_rows = [r for r in rows if "actual_top" in r]
+        exp_conf_rows = [r for r in judged_rows if r["expected_conf"] == "confirmed"]
+        confirmed_recall = sum(1 for r in exp_conf_rows if r["actual_conf"] == "confirmed")
+        exp_conf_recall = (confirmed_recall / len(exp_conf_rows)) if exp_conf_rows else None
+        if exp_conf_rows:
+            print(f"confirmed recall (expected-confirmed cases judged confirmed): {confirmed_recall}/{len(exp_conf_rows)} = {exp_conf_recall * 100:.1f}%")
+        ground = [r for r in judged_rows if r["expected_top"] is not None]
+        ids = sorted({r["expected_top"] for r in ground} | {r["actual_top"] for r in ground})
+        per_finding = {}
+        print("per-finding (top-1 over cases with ground truth):")
+        print(f"  {'finding':26s} {'tp':>3s} {'fp':>3s} {'fn':>3s} {'precision':>9s} {'recall':>7s}")
+        for fid in ids:
+            tp = sum(1 for r in ground if r["expected_top"] == fid and r["actual_top"] == fid)
+            fp = sum(1 for r in ground if r["expected_top"] != fid and r["actual_top"] == fid)
+            fn = sum(1 for r in ground if r["expected_top"] == fid and r["actual_top"] != fid)
+            prec = tp / (tp + fp) if (tp + fp) else None
+            rec = tp / (tp + fn) if (tp + fn) else None
+            per_finding[fid] = {"tp": tp, "fp": fp, "fn": fn, "precision": prec, "recall": rec}
+            print(f"  {fid:26s} {tp:3d} {fp:3d} {fn:3d} {(f'{prec * 100:8.1f}%' if prec is not None else '       —')} {(f'{rec * 100:6.1f}%' if rec is not None else '      —')}")
+
+        total = len(rows)
+        metrics = {
+            "split": args.split,
+            "cases": total,
+            "passed": passed,
+            "pass_rate": (passed / total) if total else 0.0,
+            "top1_accuracy": (top1 / len(top_rows)) if top_rows else None,
+            "contact_accuracy": (contact_ok / len(judged)) if judged else None,
+            "healthy_recall": (healthy_ok / len(healthy_rows)) if healthy_rows else None,
+            "confirmed_precision": (confirmed_ok / len(confirmed_rows)) if confirmed_rows else None,
+            "confirmed_recall": exp_conf_recall,
+            "per_finding": per_finding,
+        }
+        threshold_failed = False
+        if args.thresholds:
+            tp_path = Path(args.thresholds)
+            if not tp_path.is_file():
+                print(f"thresholds file not found: {tp_path}")
+                return 2
+            th = json.loads(tp_path.read_text(encoding="utf-8"))
+            checks = [
+                ("min_cases", "cases"), ("min_pass_rate", "pass_rate"), ("min_top1_accuracy", "top1_accuracy"),
+                ("min_healthy_recall", "healthy_recall"), ("min_contact_accuracy", "contact_accuracy"),
+                ("min_confirmed_precision", "confirmed_precision"), ("min_confirmed_recall", "confirmed_recall"),
+            ]
+            print("\n--- Thresholds ---")
+            for tkey, mkey in checks:
+                if tkey not in th:
+                    continue
+                need = float(th[tkey])
+                got = metrics.get(mkey)
+                ok = got is not None and float(got) >= need
+                if not ok:
+                    threshold_failed = True
+                print(f"  {tkey}={need:g} vs {mkey}={got if got is not None else 'n/a'} -> {'PASS' if ok else 'FAIL'}")
+            print("THRESHOLDS_OK" if not threshold_failed else "THRESHOLDS_FAILED")
+        if args.summary_json:
+            Path(args.summary_json).write_text(json.dumps({"metrics": metrics, "rows": rows}, indent=2, ensure_ascii=False), encoding="utf-8")
+
+        all_ok = passed == total and bool(rows) and not threshold_failed
+        print(f"\nDIAGNOSIS_EVAL {passed}/{total} cases match expected top finding/confidence/health/persona/contact")
+        return 0 if all_ok else 1
 
 
 if __name__ == "__main__":

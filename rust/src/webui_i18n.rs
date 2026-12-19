@@ -18,6 +18,11 @@ pub fn localize_page(html: &str, lang: Lang) -> String {
 
 /// Chinese -> English UI string pairs. Longer strings must precede their substrings.
 pub const TRANSLATIONS: &[(&str, &str)] = &[
+    (" · 证据基础：", " · basis: "),
+    (" · 结论类型：", " · class: "),
+    ("测试运行环境问题：", "Test run environment issue: "),
+    ("不是被测代码失败，先按下面建议修好测试环境，再看测试结果。", "This is not a failure in the code under test; fix the test setup first, then judge the test results."),
+    ("想和之前对比？把旧日志一起拖进页面，或在“手动选择文件”里选旧日志（正常时的日志），会自动做前后对比。", "Want a before/after comparison? Drop the older log as well, or pick it under \"Manual file selection\" (a log from a normal run); the report will compare them automatically."),
     ("title=\"中文\"", "title=\"Chinese\""),
     (
         "手动选择文件（可选）：拖入日志 / 旧日志 / 崩溃转储 / 两份配置",

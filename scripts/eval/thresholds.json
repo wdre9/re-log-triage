@@ -1,0 +1,8 @@
+{
+  "min_cases": 8,
+  "min_pass_rate": 1.0,
+  "min_top1_accuracy": 1.0,
+  "min_contact_accuracy": 1.0,
+  "min_confirmed_precision": 1.0,
+  "min_confirmed_recall": 1.0
+}

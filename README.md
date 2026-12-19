@@ -83,6 +83,12 @@ Default is English. `--lang zh` (or `RE_LOG_TRIAGE_LANG=zh`) switches explanator
 
 Windows binaries carry PE version metadata (`FileVersion`, `ProductName`, `FileDescription`) and an application icon; the version matches `re-log-triage --version`.
 
+## Evidence, test health and accuracy checks
+
+- Diagnosis findings carry a confidence, an attribution (`side` / `owner` / `proof`) and an evidence `basis` (`observed` / `inferred` / `assumed`) plus a claim `class` (`bug` / `suspicion` / `info`). A `confirmed` finding whose basis is not `observed` is downgraded to `likely`.
+- Run-level test issues (stale/missing `rftest_plugin.dll` helpers, a run cut off before `TerminateScene`, a crash in `summary.json`, `summary.json` disagreeing with parsed suites, SKIPs without a reason) are reported as warnings and `test_anomalies`; the first ones also become findings routed to `environment` instead of `tests-failed`.
+- Evaluation: `scripts/eval/golden_check.py` compares 23 recorded outputs; `scripts/eval/rust_diagnose_eval.py` reports top-1, contact, healthy-negative recall, confirmed precision/recall and per-finding precision/recall, supports `--split dev|heldout` and `--thresholds FILE` (CI uses `scripts/eval/thresholds.json` for the fixture layer). Local real-log corpora stay on the maintainer machine.
+
 ## When to trust which confidence
 
 | Evidence available | Typical result |

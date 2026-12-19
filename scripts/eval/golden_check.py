@@ -30,6 +30,7 @@ ARGS = {
     "suppressed": [FIX("suppressed.log")],
     "suppressed_caller": [FIX("suppressed_caller.log")],
     "rftest_helper_missing": [FIX("rftest_helper_missing.log")],
+    "font_skipped": [FIX("font_skipped.log")],
     "scan_interleaved": [FIX("scan_interleaved.log")],
     "cjk_no_dumps": [FIX("cjk_no_dumps.log")],
     "sample": [FIX("sample.log")],

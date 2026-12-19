@@ -1,0 +1,5 @@
+[2026-12-19 20:00:00.000] [REFramework] [info] Game name: re4
+[2026-12-19 20:00:01.000] [REFramework] [info] [VM::update_pointers] TDB Version: 71
+[2026-12-19 20:00:02.000] [REFramework] [info] [REVTableHook] Restoring method 6 (currently 7ff700001000) to original 7ff600001000
+[2026-12-19 20:00:03.000] [REFramework] [error] [REFrameworkConfig] Skipping font C:\Games\RE4\reframework\fonts\broken.ttf: Access is denied.
+[2026-12-19 20:00:04.000] [REFramework] [info] The game shuts down cleanly

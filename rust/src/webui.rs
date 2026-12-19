@@ -150,6 +150,8 @@ code { background:var(--code); border-radius:4px; padding:1px 5px; font:12.5px u
 .toast.show { opacity:1; transform:translate(-50%, 0); }
 .toast.err { background:var(--bad); }
 footer { color:var(--muted); font-size:12px; text-align:center; padding:0 24px 28px; }
+.env-alert { background:#fff7e6; border:1px solid #f0c36d; border-left:5px solid #d48806; border-radius:8px; padding:10px 14px; margin:10px 0 0; color:#5c3b00; font-size:13px; }
+.compare-hint { margin:8px 0 0; font-size:13px; color:var(--muted); }
 </style>
 </head>
 <body>
@@ -424,6 +426,16 @@ footer { color:var(--muted); font-size:12px; text-align:center; padding:0 24px 2
     v.appendChild(el('p', null, '模式：'+report.mode+' · 视角：'+(report.persona==='author'?'模组作者':'玩家')+' · 范围：'+report.source));
     v.appendChild(el('p', null, '状态：'+(report.healthy?'未发现需要处理的问题':'需要处理 / action needed')));
     root.appendChild(v);
+    var envIssue = (report.findings||[]).filter(function(f){ return f.id==='test-helper-missing' || f.id==='run-incomplete'; });
+    if(envIssue.length){
+      var ea=el('div','env-alert');
+      ea.appendChild(el('b', null, '测试运行环境问题：'));
+      ea.appendChild(el('span', null, '不是被测代码失败，先按下面建议修好测试环境，再看测试结果。'));
+      root.appendChild(ea);
+    }
+    if(report.mode==='single'){
+      root.appendChild(el('p','compare-hint','想和之前对比？把旧日志一起拖进页面，或在“手动选择文件”里选旧日志（正常时的日志），会自动做前后对比。'));
+    }
     state.askCard = (data && data.ask_card) ? data.ask_card : '';
     if(report.contact){
       var cp=el('section','panel contact-panel'+(report.contact.target==='none'?' none':''));
@@ -455,6 +467,8 @@ footer { color:var(--muted); font-size:12px; text-align:center; padding:0 24px 2
           if(f.attribution.side && f.attribution.side!=='unknown') meta+=' · 归属：'+f.attribution.side;
           if(f.attribution.owner) meta+=' · 对象：'+f.attribution.owner;
           if(f.attribution.proof) meta+=' · 证据等级：'+f.attribution.proof;
+          if(f.basis) meta+=' · 证据基础：'+f.basis;
+          if(f.claim_class) meta+=' · 结论类型：'+f.claim_class;
         }
         row.appendChild(el('span','meta',meta));
         c.appendChild(row);

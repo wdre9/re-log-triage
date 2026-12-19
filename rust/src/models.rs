@@ -280,6 +280,12 @@ pub struct AnalysisResult {
     pub test_results_source: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub test_anomalies: Vec<TestAnomaly>,
+    /// `[REVTableHook] Restoring method N ... to original ...` lines (REFramework PR #1920 wording).
+    #[serde(default, skip_serializing_if = "is_zero_usize")]
+    pub vtable_restores: usize,
+    /// `[REFrameworkConfig] Skipping font <path>: <reason>` lines (unreadable font/link skipped at startup).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub skipped_fonts: Vec<String>,
     pub environment: EnvironmentInfo,
     pub event_groups: Vec<LogEventGroup>,
     pub sidecar: Vec<SidecarMetrics>,

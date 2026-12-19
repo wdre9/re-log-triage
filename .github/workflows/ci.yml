@@ -38,6 +38,6 @@ jobs:
       - name: Golden regression check (fixture layer)
         run: python scripts/eval/golden_check.py --rust rust/target/release/re-log-triage
       - name: Fixture diagnosis eval + accuracy report
-        run: python scripts/eval/rust_diagnose_eval.py --fixtures-only --rust rust/target/release/re-log-triage
+        run: python scripts/eval/rust_diagnose_eval.py --fixtures-only --rust rust/target/release/re-log-triage --thresholds scripts/eval/thresholds.json
       - name: Fixture UI end-to-end checks
         run: python scripts/eval/rust_ui_eval.py --fixtures-only --rust rust/target/release/re-log-triage
