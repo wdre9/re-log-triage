@@ -265,7 +265,7 @@ mod tests {
     use super::*;
 
     fn sample() -> Value {
-        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("tests").join("fixtures").join("sample_stackwalk.json");
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("fixtures").join("sample_stackwalk.json");
         serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
     }
 

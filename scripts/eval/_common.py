@@ -7,7 +7,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-FIXTURES = ROOT / "tests" / "fixtures"
+FIXTURES = ROOT / "fixtures"
 
 
 def add_common_args(parser, *, bench=True):
@@ -82,7 +82,7 @@ def normalize_json(obj):
         for k, v in obj.items():
             if k == "source_path" and isinstance(v, str):
                 base = v.replace("\\", "/").rsplit("/", 1)[-1]
-                out[k] = "tests/fixtures/" + base
+                out[k] = "fixtures/" + base
             else:
                 out[k] = normalize_json(v)
         return out

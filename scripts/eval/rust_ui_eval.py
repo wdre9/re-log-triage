@@ -26,7 +26,7 @@ _ap.add_argument("--fixtures-only", action="store_true", help="skip checks that 
 _args = _ap.parse_args()
 REPO = str(ROOT)
 RUST = rust_binary(_args.rust)
-FIX = os.path.join(REPO, "tests", "fixtures")
+FIX = os.path.join(REPO, "fixtures")
 OUT = tempfile.mkdtemp(prefix="rlt_ui_eval_")
 RUNS = os.path.join(_args.bench_dir, "runs")
 REAL_DUMP = os.path.join(_args.bench_dir, "re4-original", "reframework_crash.dmp")

@@ -5,10 +5,21 @@ Python reference implementation. The Python package stays the oracle for the por
 commands: every Rust stage is verified against it on shared fixtures and real logs
 before release. The Rust binary is self-contained (no Python needed).
 
-## Status: stage 9 (v0.16.0, crate 0.16.0 — tag and crate version aligned)
+## Status: v0.17.0 (crate 0.17.0) — Rust-only main
 
-Ported to Rust (dependencies: `serde`, `serde_json` with `preserve_order`, `regex`,
-`sha2`, `chrono`, `base64`):
+The Python reference implementation was archived on branch/tag `python-reference-v0.8.1`
+and removed from `main` in v0.17.0. Fixtures live in `../fixtures/`; golden snapshots
+are consolidated in `../scripts/eval/golden.json` and verified by
+`scripts/eval/golden_check.py` without Python. Only the Rust crate and Rust-only
+evaluation scripts remain in the repository.
+
+Dependencies: `serde`, `serde_json` with `preserve_order`, `regex`,
+`sha2`, `chrono`, `base64`:
+
+- **Repository cleanup (v0.17.0)**: Python source/tests/pyproject/examples removed from
+  `main` (archived on `python-reference-v0.8.1`), fixtures moved to `fixtures/`, golden
+  files merged into one JSON, CI reduced to Rust tests + Rust-only fixture eval, README
+  and ROADMAP rewritten. No functional binary changes besides the version bump.
 
 - **Feature completion + cleanup (v0.16.0)**:
   - `render_md.rs` / `render_html.rs`: full Markdown + HTML reports for `analyze` and

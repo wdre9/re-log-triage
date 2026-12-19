@@ -1,6 +1,0 @@
-Check: rftest_before.log (single)
-  FAIL test-failed: 1 failed test(s): csharp: Test A -- expected 0, got 32
-  FAIL test-pending: 1 unresolved pending test(s): csharp: Test B -- pending: waiting for other tests
-  PASS suite-mismatch: 1 suite(s) match their last DONE snapshot
-  PASS dump-mismatch: no crash dump attached
-RESULT: FAIL (2 of 4 condition(s) failed)

@@ -1,72 +1,61 @@
 # Evaluation harness (`scripts/eval/`)
 
-These are the quality assets for the Rust rewrite: parity against the Python
-reference, normalized golden snapshots, diagnosis accuracy/calibration and the
-end-to-end UI checks.
+Rust-only quality checks. No Python reference package is needed; sanitized
+fixtures live in `fixtures/` and expected Rust outputs in `golden.json`.
 
-## Two layers
-
-| Layer | Files needed | Runs in CI? | How |
-|---|---|---|---|
-| Fixture layer | only `tests/fixtures/` | yes (`eval-fixtures` job in `.github/workflows/ci.yml`) | `--fixtures-only` (default when `--bench-dir` is missing) |
-| Real-log layer | local bench folder with real logs/dumps (not committed; third-party logs are never committed) | no | `--bench-dir <folder>` (default `E:\Dev\rftest-bench`, or env `REFTEST_BENCH_DIR`) |
-
-Golden snapshots under `scripts/eval/golden/` are generated from the Python
-oracle for the **fixture layer only** (`--update-golden`) and normalized for the
-only expected differences: the version string and the generated-at timestamp.
-`--check-golden` verifies the Rust binary against them without Python, so the
-Python oracle can be retired from CI in a later release without losing
-byte-level regression coverage.
+| Script | What it does | Needs real logs? |
+|---|---|---|
+| `golden_check.py` | Runs `analyze`, `compare` and `check` on every fixture case and compares summary, JSON, Markdown, HTML (and check exit code/stdout) against `golden.json`. Only the version string and generated-at timestamp are normalized. | no |
+| `rust_diagnose_eval.py` | Runs `diagnose` on the labelled corpus (expected top finding, confidence, healthy, persona, contact) and prints a stratified accuracy/calibration report. Fixture cases always run; real cases run with `--bench-dir` when present. | optional |
+| `rust_ui_eval.py` | End-to-end HTTP checks of the local UI: token/Host/Origin, idle exit, auto-discovery with fake game folders, ask card, infrastructure suspects, backup/undo actions, baseline retest. Fixture layer 38 checks; real-log layer adds 3 (real 2.1 MB dump + live Windows events). | optional |
 
 ## Commands
 
 ```bash
 RUST=rust/target/release/re-log-triage   # .exe on Windows; or pass --rust PATH
 
-# Fixture parity: Python <-> Rust (analyze/compare: summary + JSON + Markdown + HTML; check: exit code + stdout + JSON)
-python scripts/eval/rust_parity.py --fixtures-only --rust $RUST
-# Golden snapshots (no Python needed)
-python scripts/eval/rust_parity.py --fixtures-only --check-golden --rust $RUST
-# Full real-log parity (local; add --events-xml <real events export> for the 1923 events case)
-python scripts/eval/rust_parity.py --bench-dir E:\Dev\rftest-bench --events-xml E:\Dev\rftest-bench\events_1923.xml --rust $RUST
+# Golden regression (fixture layer, CI-safe)
+python scripts/eval/golden_check.py --rust $RUST
 
-# Diagnosis evaluation + stratified accuracy / calibration report (corpus lives in the CASES table)
+# Diagnosis corpus + accuracy report
 python scripts/eval/rust_diagnose_eval.py --fixtures-only --rust $RUST
-python scripts/eval/rust_diagnose_eval.py --bench-dir E:\Dev\rftest-bench --events-xml <events.xml> --rust $RUST --out-dir out/
+python scripts/eval/rust_diagnose_eval.py --bench-dir E:\Dev\rftest-bench --events-xml E:\Dev\rftest-bench\events_1923.xml --rust $RUST --out-dir out/
 
-# Matrix parity (summary + JSON + Markdown)
-python scripts/eval/rust_matrix_eval.py --fixtures-only --rust $RUST
-python scripts/eval/rust_matrix_eval.py --bench-dir E:\Dev\rftest-bench --events-xml <events.xml> --rust $RUST
-
-# End-to-end UI HTTP checks (token/Host/Origin, idle exit, auto-discovery, ask card, infra, actions/undo, baseline retest)
+# UI end-to-end (fixtures only / with local bench)
 python scripts/eval/rust_ui_eval.py --fixtures-only --rust $RUST
 python scripts/eval/rust_ui_eval.py --bench-dir E:\Dev\rftest-bench --rust $RUST
-
-# Maintainer only: regenerate golden snapshots from the Python reference (fixtures only)
-python scripts/eval/rust_parity.py --fixtures-only --update-golden
 ```
+
+## Golden snapshots
+
+`golden.json` is a single JSON file:
+
+```json
+{"analyze": {"<case>": {"summary": "...", "json": {...}, "md": "...", "html": "..."}},
+ "compare": {"<case>": {...}},
+ "check":   {"<case>": {"stdout": "...", "json": {...}, "code": "0"}}}
+```
+
+Paths inside JSON are normalized to `fixtures/<name>` so the file works on Windows
+and Linux. To refresh a snapshot after an intentional output change, run the Rust
+binary on the fixture command listed in `golden_check.py` (`ARGS`), apply the same
+normalization, and update the entry by hand. The Python oracle used to generate the
+original snapshots is archived on branch `python-reference-v0.8.1` (its old
+`rust_parity.py` / `rust_matrix_eval.py` live there for real-log oracle comparisons).
 
 ## Accuracy corpus
 
-`rust_diagnose_eval.py` carries the labelled cases (`CASES`): expected top
-finding, confidence, healthy/not, persona and contact target, for both clean
-and faulty logs. The report prints:
+`rust_diagnose_eval.py` carries the labelled cases: expected top finding, confidence,
+healthy/not, persona and contact target. The report prints top-1 finding accuracy on
+non-healthy ground-truth cases, healthy-negative recall, contact routing accuracy,
+`confirmed` precision, and calibration grouped by expected/actual confidence.
 
-- top-1 finding accuracy on non-healthy cases with ground truth;
-- healthy negative recall (clean logs that must stay healthy);
-- `contact` routing accuracy;
-- `confirmed` precision (every `confirmed` output on the set matches expectations);
-- pass counts grouped by expected and by actual confidence (calibration).
-
-The current corpus is still small (8 fixture + up to 7 real cases; enough to
-guard regressions, **not** a statistically representative accuracy claim). When
-a new real triage case arrives, add a row with its ground truth, add the minimal
-sanitized fixture if possible, and only then add/keep the rule that handles it.
+The corpus is deliberately small (8 fixture + up to 7 real cases): it guards
+regressions and is **not** a statistically representative accuracy claim. Add a row
+with ground truth whenever a new real triage case arrives; only then add/adjust rules.
 
 ## Notes
 
-- Scripts never delete user files: scratch output goes to unique OS temp folders
-  that are left in place (zero-delete policy).
-- `rust_parity.py` ignores only the version + generated-at stamp in Markdown/HTML
-  and the generated-at line in matrix Markdown; everything else is compared
-  byte-for-byte, JSON deep-equal.
+- Scripts never delete user files: scratch output goes to unique OS temp folders left
+  in place.
+- Bench/real-log files are never committed; only sanitized fixtures are.

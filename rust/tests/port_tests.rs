@@ -2,7 +2,7 @@
 use std::path::{Path, PathBuf};
 
 fn fixture(name: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("tests").join("fixtures").join(name)
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("fixtures").join(name)
 }
 
 fn analyze_log(name: &str) -> re_log_triage_rs::models::AnalysisResult {

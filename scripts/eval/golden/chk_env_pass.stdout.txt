@@ -1,6 +1,0 @@
-Check: env_and_signals.log (single)
-  PASS test-failed: 0 failed tests
-  PASS test-pending: 0 unresolved pending tests
-  PASS suite-mismatch: 1 suite(s) match their last DONE snapshot
-  PASS dump-mismatch: no crash dump attached
-RESULT: PASS (4 condition(s) passed)

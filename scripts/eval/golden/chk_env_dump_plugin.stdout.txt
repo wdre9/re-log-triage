@@ -1,3 +1,0 @@
-Check: env_and_signals.log (single)
-  FAIL plugin-fault: crash inside REFramework plugin my_mod.dll (+0x1234)
-RESULT: FAIL (1 of 1 condition(s) failed)

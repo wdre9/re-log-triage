@@ -1,29 +1,11 @@
-name: tests
+name: ci
 
 on:
   push:
+    branches: [main]
   pull_request:
 
 jobs:
-  test:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, windows-latest]
-        python-version: ["3.10", "3.13"]
-    runs-on: ${{ matrix.os }}
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: ${{ matrix.python-version }}
-      - name: Run unit tests
-        run: python -m unittest discover -s tests -v
-      - name: Check CLI help
-        run: python -m re_log_triage --help
-        env:
-          PYTHONPATH: src
-
   rust:
     strategy:
       fail-fast: false
@@ -33,14 +15,17 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
-      - name: Build and test the Rust rewrite
+      - name: Test the Rust crate
         run: cargo test --locked --manifest-path rust/Cargo.toml
-      - name: Build the Rust release binary
+      - name: Build the release binary
         run: cargo build --release --locked --manifest-path rust/Cargo.toml
-      - name: Check the Rust CLI help
-        run: rust/target/release/re-log-triage${{ runner.os == 'Windows' && '.exe' || '' }} --help
+      - name: Smoke test the binary
+        shell: bash
+        run: |
+          rust/target/release/re-log-triage${{ runner.os == 'Windows' && '.exe' || '' }} --version
+          rust/target/release/re-log-triage${{ runner.os == 'Windows' && '.exe' || '' }} --help > /dev/null
 
-  eval-fixtures:
+  eval:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -48,13 +33,11 @@ jobs:
         with:
           python-version: "3.13"
       - uses: dtolnay/rust-toolchain@stable
-      - name: Build the Rust release binary
+      - name: Build the release binary
         run: cargo build --release --locked --manifest-path rust/Cargo.toml
-      - name: Fixture parity (Python vs Rust, incl. Markdown/HTML)
-        run: python scripts/eval/rust_parity.py --fixtures-only --rust rust/target/release/re-log-triage
-      - name: Golden snapshot check (no Python oracle needed)
-        run: python scripts/eval/rust_parity.py --fixtures-only --check-golden --rust rust/target/release/re-log-triage
+      - name: Golden regression check (fixture layer)
+        run: python scripts/eval/golden_check.py --rust rust/target/release/re-log-triage
       - name: Fixture diagnosis eval + accuracy report
         run: python scripts/eval/rust_diagnose_eval.py --fixtures-only --rust rust/target/release/re-log-triage
-      - name: Fixture matrix parity
-        run: python scripts/eval/rust_matrix_eval.py --fixtures-only --rust rust/target/release/re-log-triage
+      - name: Fixture UI end-to-end checks
+        run: python scripts/eval/rust_ui_eval.py --fixtures-only --rust rust/target/release/re-log-triage

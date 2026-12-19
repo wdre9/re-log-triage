@@ -1,4 +1,0 @@
-Check: rftest_before.log -> rftest_after.log (compare)
-  PASS regression: 0 regressed or new failing tests (fixed/resolved: 1)
-  PASS dump-mismatch: no crash dump attached
-RESULT: PASS (2 condition(s) passed)

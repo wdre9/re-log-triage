@@ -1,6 +1,6 @@
 [package]
 name = "re-log-triage-rs"
-version = "0.16.0"
+version = "0.17.0"
 edition = "2021"
 description = "Offline triage for REFramework logs (Rust rewrite of re-log-triage)"
 license = "MIT"

@@ -4,9 +4,17 @@ All notable changes to `re-log-triage` are recorded here.
 
 ## Version mapping (tag vs crate)
 
-- Python-only releases `v0.6.0` ... `v0.8.1`: the git tag and the Python package (`re-log-triage`) share the same version. The Python package stays at **0.8.1** and is kept as the reference oracle / test suite in `src/` and `tests/`.
+- Python-only releases `v0.6.0` ... `v0.8.1`: the git tag and the Python package (`re-log-triage`) share the same version. The Python package stays at **0.8.1** and is archived on branch/tag `python-reference-v0.8.1` (removed from `main` in v0.17.0).
 - Rust releases `v0.9.0` ... `v0.15.0`: the git tag `vX.Y.Z` and the Rust crate `re-log-triage-rs` used different numbers (`v0.9.0` = crate 0.1.0, `v0.9.1` = 0.2.0, `v0.10.0` = 0.3.0, `v0.11.0` = 0.4.0, `v0.12.0` = 0.5.0, `v0.12.1` = 0.5.1, `v0.13.0` = 0.6.0, `v0.14.0` = 0.7.0, `v0.15.0` = 0.8.0).
-- **From `v0.16.0` on, the tag and the Rust crate share one version: `v0.16.0` = crate `0.16.0`.** `re-log-triage --version` prints `re-log-triage 0.16.0`.
+- **From `v0.16.0` on, the tag and the Rust crate share one version** (`v0.16.0` = crate `0.16.0`, `v0.17.0` = crate `0.17.0`). `re-log-triage --version` prints `re-log-triage 0.17.0`.
+
+## v0.17.0 (crate 0.17.0) — repository cleanup, Rust-only main
+
+- Removed the Python reference implementation from `main` (`src/`, `tests/*.py`, `pyproject.toml`, `examples/`, old `scripts/verify_evidence_logs.py`); it is archived intact on branch/tag `python-reference-v0.8.1` (last Python version 0.8.1, commit 58f3d2b).
+- Moved sanitized fixtures from `tests/fixtures/` to top-level `fixtures/` (Rust tests and eval scripts updated).
+- Consolidated 70 loose golden files into a single `scripts/eval/golden.json` (247 KB); replaced `rust_parity.py` + `rust_matrix_eval.py` with `golden_check.py` (Rust-only, no Python oracle needed); CI now runs Rust tests (Ubuntu + Windows) and a Rust-only fixture eval job (golden check + fixture diagnosis eval + fixture UI eval — no Python package).
+- Rewrote README (60 KB → concise quick-start/commands/limits/dev), trimmed ROADMAP to current + next + permanent decisions, updated `rust/README.md`, `scripts/eval/README.md`; removed generated caches/examples from the published tree.
+- No functional changes to the binary beyond the version bump (`re-log-triage 0.17.0`).
 
 ## v0.16.0 (Rust crate 0.16.0) — correctness, feature completion, engineering cleanup
 
