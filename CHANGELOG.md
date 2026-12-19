@@ -6,7 +6,16 @@ All notable changes to `re-log-triage` are recorded here.
 
 - Python-only releases `v0.6.0` ... `v0.8.1`: the git tag and the Python package (`re-log-triage`) share the same version. The Python package stays at **0.8.1** and is archived on branch/tag `python-reference-v0.8.1` (removed from `main` in v0.17.0).
 - Rust releases `v0.9.0` ... `v0.15.0`: the git tag `vX.Y.Z` and the Rust crate `re-log-triage-rs` used different numbers (`v0.9.0` = crate 0.1.0, `v0.9.1` = 0.2.0, `v0.10.0` = 0.3.0, `v0.11.0` = 0.4.0, `v0.12.0` = 0.5.0, `v0.12.1` = 0.5.1, `v0.13.0` = 0.6.0, `v0.14.0` = 0.7.0, `v0.15.0` = 0.8.0).
-- **From `v0.16.0` on, the tag and the Rust crate share one version** (`v0.16.0` = crate `0.16.0`, `v0.17.0` = crate `0.17.0`, `v0.17.1` = crate `0.17.1`). `re-log-triage --version` prints `re-log-triage 0.17.1`.
+- **From `v0.16.0` on, the tag and the Rust crate share one version** (`v0.16.0` = crate `0.16.0`, `v0.17.0` = crate `0.17.0`, `v0.17.1` = crate `0.17.1`, `v0.18.0` = crate `0.18.0`). `re-log-triage --version` prints `re-log-triage 0.18.0`.
+
+## v0.18.0 (crate 0.18.0) — next-direction iteration: config diff, event/dump cross-check, multi-file drop
+
+- **Config diff in compare / diagnose**:
+  - `compare --before-config PATH --after-config PATH` parses both `re2_fw_config.txt` files and lists changed/added/removed keys (`config_changes` in JSON, omitted when empty so existing reports/golden are unchanged; rendered in summary, Markdown and HTML).
+  - `diagnose --before OLD --before-config OLD_CFG --config NEW_CFG` adds a `config-changes` finding (info/low normally, likely/medium when regressions or new fault groups are also present) with each key change as evidence and concrete actions; attributed to side `environment` / owner `re2_fw_config.txt`; localized in en/zh.
+- **Windows Event 1000 × crash dump cross-check**: if the matched Event 1000 faulting module/offset disagrees with the attached crash dump, the `windows-crash-event` finding is downgraded from `confirmed/high` to `possible/medium` with an explicit conflict evidence line and a missing-evidence item; matching events stay `confirmed` (unit test covers both).
+- **UI multi-file drop / selection auto-assignment**: dropping or selecting several files at once classifies them by name and modification time: `.dmp` → crash dump slot; names containing `prev`/`previous`/`old`/`before`/`baseline` → older log; remaining logs newest → log slot, next newest → older log; JSON/config/revision files are ignored with a count. Status line reports what was assigned; localized in en/zh. Single-file drop into a specific slot keeps its old behaviour.
+- **Docs/tests**: README quick-start notes for multi-file drop and config diff; ROADMAP Next trimmed (event matching tightening, config diff in diagnose, UI multi-file drop moved to done); issue template version example updated. `cargo test` 44/44 (15 unit + 29 integration); UI eval 44 fixture checks / 47 with local bench; golden + fixture diagnosis unchanged.
 
 ## v0.17.1 (crate 0.17.1) — polish: errors, bilingual output, metadata, repo front door
 

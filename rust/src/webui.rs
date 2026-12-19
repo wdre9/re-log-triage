@@ -141,21 +141,22 @@ footer { color:var(--muted); font-size:12px; text-align:center; padding:0 24px 2
         <div class="title">1. 拖入日志（必填）</div>
         <div class="hint">re2_framework_log.txt</div>
         <div class="file" id="nameAfter">还没有选择文件</div>
-        <input type="file" id="fileAfter" accept=".txt,.log,text/plain">
+        <input type="file" id="fileAfter" accept=".txt,.log,text/plain" multiple>
       </div>
       <div class="slot" id="slotBefore" tabindex="0">
         <div class="title">2. 可选：拖入旧日志（前后对比）</div>
         <div class="hint">正常时的旧日志，用来发现回归 / 复测确认</div>
         <div class="file" id="nameBefore">还没有选择文件</div>
-        <input type="file" id="fileBefore" accept=".txt,.log,text/plain">
+        <input type="file" id="fileBefore" accept=".txt,.log,text/plain" multiple>
       </div>
       <div class="slot wide" id="slotDump" tabindex="0">
         <div class="title">3. 可选：拖入崩溃转储</div>
         <div class="hint">reframework_crash.dmp（挂到第一份日志；对比模式下挂到较新的日志）</div>
         <div class="file" id="nameDump">还没有选择文件</div>
-        <input type="file" id="fileDump" accept=".dmp">
+        <input type="file" id="fileDump" accept=".dmp" multiple>
       </div>
     </div>
+    <div class="hint" style="margin-top:8px">也可以一次拖入/选择多份文件（日志、含 prev/old/before 的旧日志、.dmp），会按文件名和时间自动分到对应格子。</div>
     <div class="controls">
       <button id="run" disabled>开始诊断 Diagnose</button>
       <button id="clear" class="secondary">清空</button>
@@ -224,11 +225,53 @@ footer { color:var(--muted); font-size:12px; text-align:center; padding:0 24px 2
     function take(file){ if(!file) return; state[key]=file; refresh(); setStatus('已选择：'+file.name, false); }
     slot.addEventListener('click', function(){ input.click(); });
     slot.addEventListener('keydown', function(e){ if(e.key==='Enter'||e.key===' '){ e.preventDefault(); input.click(); } });
-    input.addEventListener('change', function(){ take(input.files[0]); });
+    input.addEventListener('change', function(){ if(input.files && input.files.length>1) assignFiles(input.files); else take(input.files[0]); });
     ['dragenter','dragover'].forEach(function(ev){ slot.addEventListener(ev, function(e){ e.preventDefault(); slot.classList.add('over'); }); });
     ['dragleave','drop'].forEach(function(ev){ slot.addEventListener(ev, function(e){ e.preventDefault(); slot.classList.remove('over'); }); });
-    slot.addEventListener('drop', function(e){ if(e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length) take(e.dataTransfer.files[0]); });
+    slot.addEventListener('drop', function(e){
+      if(e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length){
+        if(e.dataTransfer.files.length>1) assignFiles(e.dataTransfer.files); else take(e.dataTransfer.files[0]);
+      }
+    });
   }
+  // Multi-file drop / selection: classify by name and modification time.
+  function assignFiles(files){
+    files=Array.prototype.slice.call(files||[]);
+    if(!files.length) return;
+    var dumpFile=null, prev=null, normals=[], ignored=0;
+    files.forEach(function(f){
+      var n=(f.name||'').toLowerCase();
+      if(n.slice(-4)==='.dmp'){ dumpFile=f; return; }
+      if(n==='re2_fw_config.txt' || n==='probe.json' || n==='reframework_revision.txt' || n.slice(-5)==='.json'){ ignored++; return; }
+      if(n.slice(-4)==='.txt' || n.slice(-4)==='.log' || (f.type||'').indexOf('text')===0){
+        if(/(^|[._-])(prev|previous|old|before|baseline)([._-]|$)/.test(n)){ if(!prev) prev=f; else normals.push(f); }
+        else normals.push(f);
+      } else { ignored++; }
+    });
+    normals.sort(function(a,b){ return (b.lastModified||0)-(a.lastModified||0); });
+    if(dumpFile) state.dump=dumpFile;
+    if(prev) state.before=prev;
+    if(normals.length>=1){
+      if(!prev && normals.length>=2){ state.after=normals[0]; state.before=normals[1]; }
+      else if(prev){ state.after=normals[0]; }
+      else if(!state.after){ state.after=normals[0]; }
+      else if(!state.before){ state.before=normals[0]; }
+      else { state.after=normals[0]; }
+    }
+    refresh();
+    var parts=[];
+    if(state.after) parts.push('日志 '+state.after.name);
+    if(state.before) parts.push('旧日志 '+state.before.name);
+    if(state.dump) parts.push('崩溃转储 '+state.dump.name);
+    if(ignored) parts.push('忽略 '+ignored+' 个非日志文件');
+    setStatus(parts.length ? ('已自动分配：'+parts.join('，')) : '没有可分配的文件。', !parts.length);
+  }
+  document.addEventListener('dragover', function(e){ e.preventDefault(); });
+  document.addEventListener('drop', function(e){
+    e.preventDefault();
+    if(e.target && e.target.closest && e.target.closest('.slot')) return;
+    if(e.dataTransfer && e.dataTransfer.files) assignFiles(e.dataTransfer.files);
+  });
   function readText(file){
     return new Promise(function(resolve,reject){
       var r=new FileReader();

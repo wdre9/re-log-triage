@@ -946,6 +946,16 @@ pub fn render_comparison_html(cmp: &ComparisonResult) -> String {
         ));
     }
     parts.push("</tbody></table></div>".to_string());
+    if !cmp.config_changes.is_empty() {
+        parts.push(crate::i18n::tr(crate::i18n::global(), "<h2>Config changes (re2_fw_config.txt)</h2>", "<h2>Config 变化（re2_fw_config.txt）</h2>").to_string());
+        parts.push("<div class=\"table-wrap\"><table><thead><tr><th>Key</th><th>Before</th><th>After</th></tr></thead><tbody>".to_string());
+        for c in &cmp.config_changes {
+            let b = c.before.clone().unwrap_or_else(|| "—".to_string());
+            let a = c.after.clone().unwrap_or_else(|| "—".to_string());
+            parts.push(format!("<tr><td>{}</td><td>{}</td><td>{}</td></tr>", code(&c.key), esc(&b), esc(&a)));
+        }
+        parts.push("</tbody></table></div>".to_string());
+    }
     if !cmp.sidecar_deltas.is_empty() {
         parts.push(crate::i18n::tr(crate::i18n::global(), "<h2>Sidecar metrics: before vs after</h2>", "<h2>Sidecar metrics：前后对比</h2>").to_string());
         parts.push("<div class=\"table-wrap\"><table><thead><tr><th>Metric</th><th class=\"num\">Before</th><th class=\"num\">After</th><th class=\"num\">Delta</th></tr></thead><tbody>".to_string());

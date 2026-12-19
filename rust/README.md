@@ -5,7 +5,10 @@ Python reference implementation. The Python package stays the oracle for the por
 commands: every Rust stage is verified against it on shared fixtures and real logs
 before release. The Rust binary is self-contained (no Python needed).
 
-## Status: v0.17.0 (crate 0.17.0) — Rust-only main
+## Status: v0.18.0 (crate 0.18.0) — Rust-only main
+
+- **v0.18.0**: config diff (`compare --before-config/--after-config`, `diagnose --before-config/--config` → `config-changes` finding; JSON `config_changes` omitted when empty), Windows Event 1000 vs dump conflict downgrade (`windows-crash-event`: `possible/medium` + conflict evidence), UI multi-file drop/select auto-assignment.
+- **v0.17.1**: `--lang en|zh` (global, env fallback, reports/UI/API), directory-input error, binary-file signal, PE version metadata + icon, matrix `*metrics*.json` only for `<log_stem>_metrics.json`.
 
 The Python reference implementation was archived on branch/tag `python-reference-v0.8.1`
 and removed from `main` in v0.17.0. Fixtures live in `../fixtures/`; golden snapshots

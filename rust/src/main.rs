@@ -75,6 +75,8 @@ DIAGNOSE (one-shot evidence-based diagnosis: verdict, confidence, evidence, next
   --events-xml PATH  attach a saved wevtutil /f:xml export of Event 1026 / 1000 (repeatable)\n\
   --event-window MIN minutes after the last log line to accept events (default 5)\n\
   --metrics PATH     attach sidecar metrics to the checked log (repeatable)\n\
+  --before-config PATH / --config PATH   re2_fw_config.txt before/after (with --before); changed keys are\n\
+                     listed as evidence and in a config-changes finding\n\
   --json PATH        write the machine-readable diagnosis report\n\
   --html PATH        write a self-contained HTML diagnosis card\n\
   --no-sanitize      keep user names in paths\n\n\
@@ -93,6 +95,7 @@ ANALYZE OPTIONS:\n  --dump PATH        attach a reframework_crash.dmp (or analyz
   --no-sanitize      keep user names in paths\n\
   Without --summary/--md/--html/--json the Markdown report is printed to stdout.\n\n\
 COMPARE OPTIONS:\n  --before-metrics PATH / --after-metrics PATH   sidecar metrics (repeatable)\n\
+  --before-config PATH / --after-config PATH     re2_fw_config.txt pair; changed keys are listed\n\
   --summary, --md PATH, --html PATH, --json PATH, --no-sanitize\n\
   Without --summary/--md/--html/--json the comparison Markdown is printed to stdout.\n\n\
 CHECK OPTIONS:\n  --before LOG       check regressions of LOG against this older log\n\
@@ -277,6 +280,8 @@ fn cmd_compare(args: &[String]) -> Result<u8, String> {
     let mut after: Option<PathBuf> = None;
     let mut before_metrics: Vec<String> = Vec::new();
     let mut after_metrics: Vec<String> = Vec::new();
+    let mut before_config: Option<PathBuf> = None;
+    let mut after_config: Option<PathBuf> = None;
     let mut summary = false;
     let mut json: Option<PathBuf> = None;
     let mut md: Option<PathBuf> = None;
@@ -295,6 +300,8 @@ fn cmd_compare(args: &[String]) -> Result<u8, String> {
                 require_file(&v, "metrics file")?;
                 after_metrics.push(v);
             }
+            "--before-config" => before_config = Some(require_file(&value_arg(args, &mut i, "--before-config")?, "before config")?),
+            "--after-config" => after_config = Some(require_file(&value_arg(args, &mut i, "--after-config")?, "after config")?),
             "--json" => json = Some(PathBuf::from(value_arg(args, &mut i, "--json")?)),
             "--md" => md = Some(PathBuf::from(value_arg(args, &mut i, "--md")?)),
             "--html" => html = Some(PathBuf::from(value_arg(args, &mut i, "--html")?)),
@@ -317,9 +324,17 @@ fn cmd_compare(args: &[String]) -> Result<u8, String> {
     let (Some(before), Some(after)) = (before, after) else {
         return Err("compare requires BEFORE and AFTER log paths".to_string());
     };
+    if before_config.is_some() != after_config.is_some() {
+        return Err("--before-config and --after-config must be provided together".to_string());
+    }
     let b = parser::analyze_file(&before, sanitize, None, &before_metrics).map_err(|e| e.to_string())?;
     let a = parser::analyze_file(&after, sanitize, None, &after_metrics).map_err(|e| e.to_string())?;
-    let cmp = compare::compare_analyses(&b, &a);
+    let mut cmp = compare::compare_analyses(&b, &a);
+    if let (Some(bc), Some(ac)) = (&before_config, &after_config) {
+        let bt = std::fs::read_to_string(bc).map_err(|e| format!("cannot read {}: {e}", bc.display()))?;
+        let at = std::fs::read_to_string(ac).map_err(|e| format!("cannot read {}: {e}", ac.display()))?;
+        cmp.config_changes = compare::diff_fw_configs(&bt, &at);
+    }
     let mut wrote = false;
     if summary {
         print!("{}", render::render_comparison_summary_lang(&cmp, i18n::global()));
@@ -424,11 +439,15 @@ fn cmd_diagnose(args: &[String]) -> Result<u8, String> {
     let mut event_window = 5.0f64;
     let mut auto_mode = false;
     let mut scan_dirs: Vec<String> = Vec::new();
+    let mut config: Option<PathBuf> = None;
+    let mut before_config: Option<PathBuf> = None;
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
             "--auto" => auto_mode = true,
             "--scan-dir" => scan_dirs.push(value_arg(args, &mut i, "--scan-dir")?),
+            "--config" => config = Some(require_file(&value_arg(args, &mut i, "--config")?, "config file")?),
+            "--before-config" => before_config = Some(require_file(&value_arg(args, &mut i, "--before-config")?, "before config")?),
             "--dump" => dump = Some(require_file(&value_arg(args, &mut i, "--dump")?, "crash dump")?),
             "--before" => before = Some(require_file(&value_arg(args, &mut i, "--before")?, "before log")?),
             "--metrics" => {
@@ -504,6 +523,12 @@ fn cmd_diagnose(args: &[String]) -> Result<u8, String> {
     if log.is_none() && dump.is_none() {
         return Err("provide a log path, or --dump to diagnose a crash dump, or --auto".to_string());
     }
+    if config.is_some() != before_config.is_some() {
+        return Err("--config and --before-config must be provided together".to_string());
+    }
+    if (config.is_some() || before_config.is_some()) && before.is_none() {
+        return Err("--config/--before-config require --before (compare mode)".to_string());
+    }
     let opts = DiagOptions {
         persona: persona.clone(),
         mod_name: mod_name.clone(),
@@ -516,7 +541,13 @@ fn cmd_diagnose(args: &[String]) -> Result<u8, String> {
         let b = parser::analyze_file(before_path, sanitize, None, &[]).map_err(|e| e.to_string())?;
         let mut a = parser::analyze_file(log_path, sanitize, dump.as_deref(), &metrics).map_err(|e| e.to_string())?;
         attach_events_from_args(events_live, &events_xml, event_window, sanitize, &mut a)?;
-        diagnose::diagnose_compare(&compare::compare_analyses(&b, &a), &opts)
+        let mut cmp = compare::compare_analyses(&b, &a);
+        if let (Some(bc), Some(ac)) = (&before_config, &config) {
+            let bt = std::fs::read_to_string(bc).map_err(|e| format!("cannot read {}: {e}", bc.display()))?;
+            let at = std::fs::read_to_string(ac).map_err(|e| format!("cannot read {}: {e}", ac.display()))?;
+            cmp.config_changes = compare::diff_fw_configs(&bt, &at);
+        }
+        diagnose::diagnose_compare(&cmp, &opts)
     } else if let Some(log_path) = &log {
         let mut r = parser::analyze_file(log_path, sanitize, dump.as_deref(), &metrics).map_err(|e| e.to_string())?;
         attach_events_from_args(events_live, &events_xml, event_window, sanitize, &mut r)?;

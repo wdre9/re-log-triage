@@ -20,6 +20,20 @@ pub fn localize_page(html: &str, lang: Lang) -> String {
 pub const TRANSLATIONS: &[(&str, &str)] = &[
     ("title=\"中文\"", "title=\"Chinese\""),
     (
+        "也可以一次拖入/选择多份文件（日志、含 prev/old/before 的旧日志、.dmp），会按文件名和时间自动分到对应格子。",
+        "You can also drop/select several files at once (log, older log containing prev/old/before, .dmp); they are assigned to the right slots by file name and modification time.",
+    ),
+    (
+        "没有可分配的文件。",
+        "No assignable files found.",
+    ),
+    ("'已自动分配：'", "'Auto-assigned: '"),
+    ("'旧日志 '", "'older log '"),
+    ("'崩溃转储 '", "'crash dump '"),
+    ("'忽略 '", "'ignored '"),
+    ("' 个非日志文件'", "' non-log file(s)'"),
+    ("'，'", "', '"),
+    (
         "个含 REFramework 文件的位置（最新在前），点“一键诊断”直接出结果。",
         " location(s) with REFramework files (newest first). Click \"Diagnose\" to get the result directly.",
     ),

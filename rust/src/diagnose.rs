@@ -1628,13 +1628,61 @@ fn single_findings(result: &AnalysisResult, opts: &DiagOptions) -> (Vec<Finding>
             ));
         } else if result.windows_events.iter().any(|e| e.provider == ".NET Runtime" || e.event_id == 1000) {
             has_major = true;
+            // Event 1000 carries its own faulting module + offset: cross-check it against the dump.
+            // A conflict means the event probably belongs to another run/process, so the attribution
+            // must be downgraded instead of claiming confirmed evidence.
+            let conflict: Option<String> = if let Some(d) = &result.crash_dump {
+                if !d.faulting_module.is_empty() && !d.faulting_module_offset.is_empty() {
+                    result
+                        .windows_events
+                        .iter()
+                        .find(|e| {
+                            e.event_id == 1000
+                                && !e.faulting_module.is_empty()
+                                && !e.fault_offset.is_empty()
+                                && (!e.faulting_module.eq_ignore_ascii_case(&d.faulting_module)
+                                    || e.fault_offset.trim().to_lowercase() != d.faulting_module_offset.trim().to_lowercase())
+                        })
+                        .map(|e| {
+                            format!(
+                                "Windows Event 1000 faulting module {} + {} conflicts with the crash dump faulting module {} + {}",
+                                e.faulting_module, e.fault_offset, d.faulting_module, d.faulting_module_offset
+                            )
+                        })
+                } else {
+                    None
+                }
+            } else {
+                None
+            };
+            let conflicting = conflict.is_some();
+            if let Some(line) = &conflict {
+                evidence.push(line.clone());
+                missing.push(tr(
+                    lang,
+                    "Crash dump and Windows events from the same run that agree on the faulting module/offset",
+                    "来自同一次运行且出错模块/偏移一致的 crash dump 与 Windows 事件",
+                ));
+            }
             f.push(finding(
                 "windows-crash-event",
-                tr(lang, "Windows crash event matched the end of this log", "Windows 崩溃事件与日志末尾匹配"),
+                if conflicting {
+                    tr(lang, "Windows crash event matched, but conflicts with the crash dump", "匹配到 Windows 崩溃事件，但与 crash dump 冲突")
+                } else {
+                    tr(lang, "Windows crash event matched the end of this log", "Windows 崩溃事件与日志末尾匹配")
+                },
                 "crash",
-                "confirmed",
-                "high",
-                tr(lang, "Windows Application events (1026/1000) were written for this application around the end of the log.", "日志结束时间附近，Windows Application 事件（1026/1000）记录了这个应用程序。"),
+                if conflicting { "possible" } else { "confirmed" },
+                if conflicting { "medium" } else { "high" },
+                if conflicting {
+                    tr(
+                        lang,
+                        "Windows Application events (1026/1000) were written around the end of the log, but Event 1000's faulting module/offset disagrees with the attached crash dump. The event probably belongs to another run or process; treat this attribution as uncertain.",
+                        "日志结束附近有 Windows Application 事件（1026/1000），但 Event 1000 的出错模块/偏移与附带的 crash dump 不一致。该事件很可能来自另一次运行或另一个进程，归因只能视为不确定。",
+                    )
+                } else {
+                    tr(lang, "Windows Application events (1026/1000) were written for this application around the end of the log.", "日志结束时间附近，Windows Application 事件（1026/1000）记录了这个应用程序。")
+                },
                 evidence,
                 vec![
                     tr(lang, "Inspect the faulting module and managed stack above; disable the owning mod/plugin and retry.", "检查上面的出错模块和托管堆栈；禁用所属 mod/plugin 后重试。"),
@@ -1958,6 +2006,46 @@ pub fn diagnose_compare(cmp: &ComparisonResult, opts: &DiagOptions) -> Diagnosis
             Vec::new(),
         ));
     }
+    // Config diff (re2_fw_config.txt) between the two runs, when supplied.
+    if !cmp.config_changes.is_empty() {
+        let breaking_cfg = !bad.is_empty() || !cmp.new_groups.is_empty();
+        let evidence: Vec<String> = cmp
+            .config_changes
+            .iter()
+            .map(|c| {
+                format!(
+                    "{}: {} -> {}",
+                    c.key,
+                    c.before.clone().unwrap_or_else(|| "(not set)".to_string()),
+                    c.after.clone().unwrap_or_else(|| "(not set)".to_string())
+                )
+            })
+            .collect();
+        let keys = cmp.config_changes.iter().take(4).map(|c| c.key.clone()).collect::<Vec<_>>().join(", ");
+        extra.push(finding(
+            "config-changes",
+            crate::tr!(
+                lang,
+                "{n} re2_fw_config.txt key(s) changed between the runs: {keys}",
+                "两次运行之间有 {n} 个 re2_fw_config.txt 键发生变化：{keys}",
+                n = cmp.config_changes.len(),
+                keys = keys
+            ),
+            "config",
+            if breaking_cfg { "likely" } else { "info" },
+            if breaking_cfg { "medium" } else { "low" },
+            if breaking_cfg {
+                tr(lang, "The config differs between the two runs and the newer run has regressions or new faults; a config switch may be involved.", "两次运行的 config 不同，且新运行出现回归或新 fault；可能与某个配置开关有关。")
+            } else {
+                tr(lang, "These re2_fw_config.txt keys differ between the two runs; check whether the change was intended before comparing behaviour.", "两次运行之间这些 re2_fw_config.txt 键不同；对比行为前先确认改动是否有意为之。")
+            },
+            evidence,
+            vec![
+                tr(lang, "Confirm whether each changed key was intended (mod settings, log level, feature switches).", "确认每个变化的键是否有意修改（模组设置、日志级别、功能开关）。"),
+                tr(lang, "Re-run with the previous config to see whether the regression or new fault disappears.", "用之前的 config 重跑，看回归或新 fault 是否消失。"),
+            ],
+        ));
+    }
     let mut findings = extra;
     findings.extend(after_findings);
     annotate(&cmp.after, &mut findings, &opts.mod_name);
@@ -1966,6 +2054,8 @@ pub fn diagnose_compare(cmp: &ComparisonResult, opts: &DiagOptions) -> Diagnosis
             f.attribution = Attribution { side: "environment".to_string(), owner: "REFramework upgrade".to_string(), proof: if f.confidence == "likely" { "suspect".to_string() } else { "info".to_string() } };
         } else if f.id == "resolution-confirmed" {
             f.attribution = Attribution { side: "mod".to_string(), owner: disabled.join(", "), proof: "fact".to_string() };
+        } else if f.id == "config-changes" {
+            f.attribution = Attribution { side: "environment".to_string(), owner: "re2_fw_config.txt".to_string(), proof: if f.confidence == "likely" { "suspect".to_string() } else { "info".to_string() } };
         }
     }
     let suspects = build_suspects(&cmp.after, !cmp.after.windows_events.is_empty(), lang);

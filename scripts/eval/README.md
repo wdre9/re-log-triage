@@ -7,7 +7,7 @@ fixtures live in `fixtures/` and expected Rust outputs in `golden.json`.
 |---|---|---|
 | `golden_check.py` | Runs `analyze`, `compare` and `check` on every fixture case and compares summary, JSON, Markdown, HTML (and check exit code/stdout) against `golden.json`. Only the version string and generated-at timestamp are normalized. | no |
 | `rust_diagnose_eval.py` | Runs `diagnose` on the labelled corpus (expected top finding, confidence, healthy, persona, contact) and prints a stratified accuracy/calibration report. Fixture cases always run; real cases run with `--bench-dir` when present. | optional |
-| `rust_ui_eval.py` | End-to-end HTTP checks of the local UI: token/Host/Origin, idle exit, auto-discovery with fake game folders, ask card, infrastructure suspects, backup/undo actions, baseline retest, and bilingual behaviour (`?lang=en` page with zero CJK, `?lang=zh` Chinese labels + English terms, `ui --lang zh`, API `lang=en|zh`). Fixture layer 43 checks; real-log layer adds 3 (real 2.1 MB dump + live Windows events) = 46. | optional |
+| `rust_ui_eval.py` | End-to-end HTTP checks of the local UI: token/Host/Origin, idle exit, auto-discovery with fake game folders, ask card, infrastructure suspects, backup/undo actions, baseline retest, and bilingual behaviour (`?lang=en` page with zero CJK, `?lang=zh` Chinese labels + English terms, `ui --lang zh`, API `lang=en|zh`). Fixture layer 44 checks (incl. multi-file auto-assign presence); real-log layer adds 3 (real 2.1 MB dump + live Windows events) = 47. | optional |
 
 ## Commands
 

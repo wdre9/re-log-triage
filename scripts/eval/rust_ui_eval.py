@@ -153,6 +153,8 @@ try:
     check("setLangZh" in page_en and "setLangEn" in page and "UI_LANG" not in page_en,
           "language switcher links are present and the page language placeholder is resolved")
     check("placeholderPanel" in page and "X-RLT-Token" in page, "page shows a summary area below the drop zone and sends the session token")
+    check("assignFiles" in page_en and "multiple" in page_en and "Auto-assigned" in page_en,
+          "multi-file drop/select auto-assignment is present and localized in the English page")
     check("https://" not in page and "http://" not in page, "page is self-contained (no external URLs)")
 
     log_text = open(os.path.join(FIX, "env_and_signals.log"), encoding="utf-8").read()

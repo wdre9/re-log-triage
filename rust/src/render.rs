@@ -766,9 +766,18 @@ pub fn render_comparison_summary_lang(cmp: &ComparisonResult, lang: crate::i18n:
         let change = delta_part(row.delta, row.delta_pct, &unit_suffix);
         lines.push(format!("  {}: {bv} to {av}{change}", row.label));
     }
+    if !cmp.config_changes.is_empty() {
+        lines.push(String::new());
+        lines.push(format!("{}:", tr(lang, "Config changes (re2_fw_config.txt)", "Config 变化（re2_fw_config.txt）")));
+        for c in &cmp.config_changes {
+            let b = c.before.clone().unwrap_or_else(|| tr(lang, "(not set)", "（未设置）"));
+            let a = c.after.clone().unwrap_or_else(|| tr(lang, "(not set)", "（未设置）"));
+            lines.push(format!("  {}: {b} -> {a}", c.key));
+        }
+    }
     if !cmp.sidecar_deltas.is_empty() {
         lines.push(String::new());
-        lines.push("Sidecar metrics:".to_string());
+        lines.push(format!("{}:", tr(lang, "Sidecar metrics", "Sidecar 指标")));
         for row in &cmp.sidecar_deltas {
             let bv = row.before.map(fmt_scalar_float).unwrap_or_else(|| "n/a".to_string());
             let av = row.after.map(fmt_scalar_float).unwrap_or_else(|| "n/a".to_string());

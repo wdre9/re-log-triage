@@ -1001,6 +1001,18 @@ pub fn render_comparison_markdown(cmp: &ComparisonResult) -> String {
         ));
     }
     out.push(String::new());
+    if !cmp.config_changes.is_empty() {
+        out.push(crate::i18n::tr(crate::i18n::global(), "## Config changes (re2_fw_config.txt)", "## Config 变化（re2_fw_config.txt）").to_string());
+        out.push(String::new());
+        out.push("| Key | Before | After |".to_string());
+        out.push("|---|---|---|".to_string());
+        for c in &cmp.config_changes {
+            let b = c.before.clone().unwrap_or_else(|| "—".to_string());
+            let a = c.after.clone().unwrap_or_else(|| "—".to_string());
+            out.push(format!("| {} | {} | {} |", md_code(&c.key), md_cell(&b), md_cell(&a)));
+        }
+        out.push(String::new());
+    }
     if !cmp.sidecar_deltas.is_empty() {
         out.push(crate::i18n::tr(crate::i18n::global(), "## Sidecar metrics: before vs after", "## Sidecar metrics：前后对比").to_string());
         out.push(String::new());

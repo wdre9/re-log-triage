@@ -312,6 +312,13 @@ pub struct TestCaseDelta {
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct ConfigChange {
+    pub key: String,
+    pub before: Option<String>,
+    pub after: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct ComparisonResult {
     pub before: AnalysisResult,
     pub after: AnalysisResult,
@@ -321,6 +328,9 @@ pub struct ComparisonResult {
     pub removed_groups: Vec<GroupDelta>,
     pub test_changes: Vec<TestCaseDelta>,
     pub sidecar_deltas: Vec<MetricRow>,
+    /// re2_fw_config.txt keys that differ between the two runs (only when configs were supplied).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub config_changes: Vec<ConfigChange>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]

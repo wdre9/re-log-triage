@@ -262,5 +262,62 @@ pub fn compare_analyses(before: &AnalysisResult, after: &AnalysisResult) -> Comp
         removed_groups,
         test_changes,
         sidecar_deltas,
+        config_changes: Vec::new(),
+    }
+}
+
+/// Parse a REFramework `re2_fw_config.txt` (line based `Key=Value`, `#`/`;` comments).
+pub fn parse_fw_config_text(text: &str) -> std::collections::BTreeMap<String, String> {
+    let mut map = std::collections::BTreeMap::new();
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') || trimmed.starts_with(';') {
+            continue;
+        }
+        if let Some((key, value)) = trimmed.split_once('=') {
+            let key = key.trim();
+            if !key.is_empty() {
+                map.insert(key.to_string(), value.trim().to_string());
+            }
+        }
+    }
+    map
+}
+
+/// Keys whose presence or value differ between two configs, sorted by key.
+pub fn diff_fw_configs(before_text: &str, after_text: &str) -> Vec<ConfigChange> {
+    let before = parse_fw_config_text(before_text);
+    let after = parse_fw_config_text(after_text);
+    let mut keys: std::collections::BTreeSet<String> = before.keys().cloned().collect();
+    keys.extend(after.keys().cloned());
+    let mut changes = Vec::new();
+    for key in keys {
+        let b = before.get(&key).cloned();
+        let a = after.get(&key).cloned();
+        if b != a {
+            changes.push(ConfigChange { key, before: b, after: a });
+        }
+    }
+    changes
+}
+
+#[cfg(test)]
+mod config_tests {
+    use super::*;
+
+    #[test]
+    fn parses_and_diffs_fw_config() {
+        let before = "# comment\nCamera_Enabled=false\nVerboseLogging=false\nOnlyBefore=1\n";
+        let after = "Camera_Enabled=true\nVerboseLogging=false\nOnlyAfter=x=y\n";
+        let changes = diff_fw_configs(before, after);
+        assert_eq!(changes.len(), 3);
+        assert_eq!(changes[0].key, "Camera_Enabled");
+        assert_eq!(changes[0].before.as_deref(), Some("false"));
+        assert_eq!(changes[0].after.as_deref(), Some("true"));
+        assert_eq!(changes[1].key, "OnlyAfter");
+        assert_eq!(changes[1].before, None);
+        assert_eq!(changes[1].after.as_deref(), Some("x=y"));
+        assert_eq!(changes[2].key, "OnlyBefore");
+        assert!(diff_fw_configs(before, before).is_empty());
     }
 }

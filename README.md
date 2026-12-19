@@ -61,9 +61,13 @@ re-log-triage matrix run-master run-pr --md matrix.md --html matrix.html --json 
 re-log-triage analyze log.txt --dump reframework_crash.dmp --stackwalk --summary   # needs: cargo install minidump-stackwalk
 re-log-triage analyze log.txt --events --summary                                   # Windows Application events 1026/1000
 re-log-triage analyze log.txt --events-xml events.xml --event-window 5 --summary
+
+# Config diff (re2_fw_config.txt) between two runs
+re-log-triage compare old.log new.log --before-config old_cfg.txt --after-config new_cfg.txt --summary
+re-log-triage diagnose new.log --before old.log --before-config old_cfg.txt --config new_cfg.txt
 ```
 
-`re-log-triage --help` lists every option. The UI supports drag-and-drop of a log / older log / crash dump, auto-discovery one-click diagnosis, copy-ready ask card, backup/undo buttons and “我已复现，重新诊断验收”.
+`re-log-triage --help` lists every option. The UI supports drag-and-drop of a log / older log / crash dump (drop or select **several files at once** and they are assigned to the right slots by name/time), auto-discovery one-click diagnosis, copy-ready ask card, backup/undo buttons and “我已复现，重新诊断验收”. Windows Event 1000 records are cross-checked against the crash dump: a module/offset conflict downgrades the event finding to `possible` instead of claiming confirmed evidence.
 
 ### Language (`--lang en|zh`)
 

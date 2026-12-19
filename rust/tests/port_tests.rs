@@ -724,3 +724,75 @@ fn ask_card_is_english_in_en_and_bilingual_in_zh() {
     let text_zh = re_log_triage_rs::diagnose::render_diagnosis_text(&zh);
     assert!(text_zh.contains("结论：") && text_zh.contains("建议：") && !text_zh.contains("Next steps:"));
 }
+
+#[test]
+fn event_1000_conflict_with_dump_downgrades_to_possible() {
+    use re_log_triage_rs::diagnose::{diagnose_single, DiagOptions};
+    use re_log_triage_rs::models::WindowsEvent;
+    let data = std::fs::read(fixture("env_and_signals.log")).unwrap();
+    let dump = std::fs::read(fixture("sample_crash.dmp")).unwrap();
+    let mut dump_info = re_log_triage_rs::minidump::parse_minidump_bytes(&dump, "sample_crash.dmp", true).unwrap();
+    let mut result = re_log_triage_rs::parser::analyze_bytes(&data, "env_and_signals.log", "", true);
+    re_log_triage_rs::minidump::correlate_log_and_dump(&mut result, &mut dump_info);
+    result.crash_dump = Some(dump_info);
+    let mut ev = WindowsEvent::default();
+    ev.provider = "Application Error".to_string();
+    ev.event_id = 1000;
+    ev.application = "TestGame.exe".to_string();
+    ev.faulting_module = "coreclr.dll".to_string();
+    ev.fault_offset = "0x9999".to_string();
+    ev.timestamp_utc = "2026-12-18T10:00:10Z".to_string();
+    result.windows_events.push(ev);
+    let report = diagnose_single(&result, &DiagOptions::default());
+    let finding = report.findings.iter().find(|f| f.id == "windows-crash-event").expect("windows-crash-event finding");
+    assert_eq!(finding.confidence, "possible", "conflicting Event 1000 must not stay confirmed");
+    assert_eq!(finding.severity, "medium");
+    assert!(finding.evidence.iter().any(|e| e.contains("conflicts with the crash dump")), "evidence: {:?}", finding.evidence);
+    assert!(report.missing_evidence.iter().any(|m| m.contains("agree on the faulting module/offset")));
+    // Matching Event 1000 stays confirmed.
+    result.windows_events[0].faulting_module = "my_mod.dll".to_string();
+    result.windows_events[0].fault_offset = "0x1234".to_string();
+    let report2 = diagnose_single(&result, &DiagOptions::default());
+    let finding2 = report2.findings.iter().find(|f| f.id == "windows-crash-event").unwrap();
+    assert_eq!(finding2.confidence, "confirmed");
+}
+
+#[test]
+fn config_diff_in_compare_and_diagnose() {
+    let dir = std::env::temp_dir().join(format!("rlt_cli_cfg_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let before_cfg = dir.join("before_fw_config.txt");
+    let after_cfg = dir.join("after_fw_config.txt");
+    std::fs::write(&before_cfg, "# config\nCamera_Enabled=false\nVerboseLogging=false\n").unwrap();
+    std::fs::write(&after_cfg, "Camera_Enabled=true\nVerboseLogging=false\nNewFlag=1\n").unwrap();
+    let before_log = fixture("rftest_before.log").to_string_lossy().to_string();
+    let after_log = fixture("rftest_after.log").to_string_lossy().to_string();
+    let jpath = dir.join("compare.json");
+    let (code, out, err) = cli_output(
+        &["compare", &before_log, &after_log, "--before-config", &before_cfg.to_string_lossy(), "--after-config", &after_cfg.to_string_lossy(), "--summary", "--json", &jpath.to_string_lossy()],
+        &[],
+    );
+    assert_eq!(code, 0, "stderr: {err}");
+    assert!(out.contains("Config changes") && out.contains("Camera_Enabled") && out.contains("false -> true"), "summary: {out}");
+    let j: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&jpath).unwrap()).unwrap();
+    let changes = j["config_changes"].as_array().unwrap();
+    assert_eq!(changes.len(), 2);
+    assert_eq!(changes[0]["key"], "Camera_Enabled");
+    // diagnose in compare mode turns the diff into a finding
+    let dpath = dir.join("diagnose.json");
+    let (code2, out2, err2) = cli_output(
+        &["diagnose", &after_log, "--before", &before_log, "--before-config", &before_cfg.to_string_lossy(), "--config", &after_cfg.to_string_lossy(), "--json", &dpath.to_string_lossy()],
+        &[],
+    );
+    assert_eq!(code2, 0, "stderr: {err2}");
+    let dj: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&dpath).unwrap()).unwrap();
+    let cf = dj["findings"].as_array().unwrap().iter().find(|f| f["id"] == "config-changes").expect("config-changes finding").clone();
+    assert!(cf["evidence"].as_array().unwrap().iter().any(|e| e.as_str().unwrap_or("").contains("Camera_Enabled: false -> true")));
+    assert!(out2.contains("re2_fw_config.txt"));
+    // without config flags the JSON keeps no config_changes key (schema/golden unchanged)
+    let jpath2 = dir.join("compare2.json");
+    let (code3, _out3, _err3) = cli_output(&["compare", &before_log, &after_log, "--json", &jpath2.to_string_lossy()], &[]);
+    assert_eq!(code3, 0);
+    let j2: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&jpath2).unwrap()).unwrap();
+    assert!(j2.get("config_changes").is_none());
+}
