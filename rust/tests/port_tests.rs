@@ -421,6 +421,64 @@ fn ui_serves_page_and_diagnoses() {
 }
 
 #[test]
+fn matrix_rows_summary_and_markdown() {
+    use re_log_triage_rs::matrix::{build_matrix, render_matrix_html, render_matrix_markdown, render_matrix_summary, MatrixOptions};
+    let paths = vec![
+        fixture("rftest_before.log").to_string_lossy().into_owned(),
+        fixture("rftest_after.log").to_string_lossy().into_owned(),
+    ];
+    let labels = vec!["before".to_string(), "after".to_string()];
+    let opts = MatrixOptions { labels: &labels, sanitize: true, auto_dump: false, auto_bundle: false, events: None, event_window: 5.0 };
+    let matrix = build_matrix(&paths, &opts).unwrap();
+    assert_eq!(matrix.rows.len(), 2);
+    assert_eq!(matrix.rows[0].label, "before");
+    assert_eq!((matrix.rows[0].tests_passed, matrix.rows[0].tests_failed, matrix.rows[0].tests_pending), (2, 1, 1));
+    assert_eq!((matrix.rows[1].tests_passed, matrix.rows[1].tests_failed, matrix.rows[1].tests_pending), (3, 1, 0));
+    assert!(matrix.rows[0].suites.contains("csharp 2/1/0/1"));
+    let summary = render_matrix_summary(&matrix);
+    assert!(summary.starts_with("REFramework run matrix\n"));
+    assert!(summary.contains("Run: before (rftest_before.log)"));
+    assert!(summary.contains("Tests: 2 passed, 1 failed, 0 skipped, 1 pending [csharp 2/1/0/1]"));
+    let md = render_matrix_markdown(&matrix, "test");
+    assert!(md.starts_with("# REFramework Run Matrix\n"));
+    assert!(md.contains("### before"));
+    assert!(md.contains("- Failing / pending tests"));
+    let html = render_matrix_html(&matrix, "test");
+    assert!(html.contains("<h2>Run matrix</h2>"));
+    assert!(html.contains("Run details"));
+}
+
+#[test]
+fn matrix_issue_bundle_discovery() {
+    use re_log_triage_rs::matrix::{build_matrix, render_matrix_markdown, MatrixOptions};
+    let base = std::env::temp_dir().join("re-log-triage-matrix-tests").join(format!("run-{}", std::process::id()));
+    std::fs::create_dir_all(&base).unwrap();
+    std::fs::copy(fixture("rftest_after.log"), base.join("re2_framework_log.txt")).unwrap();
+    std::fs::copy(fixture("rftest_before.log"), base.join("re2_framework_log.prev.txt")).unwrap();
+    std::fs::write(base.join("re2_fw_config.txt"), "Camera_Enabled=false\nFreeCam_Enabled=true\nEnabled_X_Enabled=TRUE\nCamera_FOV=81.0\n").unwrap();
+    std::fs::write(base.join("reframework_revision.txt"), "\nRevision: abc123\nsecond\n").unwrap();
+    std::fs::write(base.join("probe.json"), r#"{"calls":21,"done":true,"text":"C:\\Users\\alice\\x"}"#).unwrap();
+    let paths = vec![base.to_string_lossy().into_owned()];
+    let opts = MatrixOptions { labels: &[], sanitize: true, auto_dump: true, auto_bundle: true, events: None, event_window: 5.0 };
+    let matrix = build_matrix(&paths, &opts).unwrap();
+    let row = &matrix.rows[0];
+    assert_eq!(row.label, base.file_name().unwrap().to_string_lossy());
+    assert_eq!(row.prev_log, "re2_framework_log.prev.txt");
+    assert!(row.prev_summary.contains("tests "));
+    assert!(row.prev_summary.contains("new failures"));
+    assert_eq!(row.config_summary, "4 setting(s), 2 set to true; enabled flags: FreeCam, Enabled_X");
+    assert_eq!(row.revision_summary, "Revision: abc123");
+    assert_eq!(row.sidecar_source, "probe.json");
+    assert_eq!(row.sidecar.get("calls").and_then(|v| v.as_str()), Some("21"));
+    assert_eq!(row.sidecar.get("done").and_then(|v| v.as_str()), Some("true"));
+    assert!(row.sidecar.get("text").and_then(|v| v.as_str()).unwrap().contains("<USER>"));
+    let md = render_matrix_markdown(&matrix, "test");
+    assert!(md.contains("- Previous log (`re2_framework_log.prev.txt`):"));
+    assert!(md.contains("- Config (`re2_fw_config.txt`): 4 setting(s)"));
+    assert!(md.contains("- Sidecar (`probe.json`): calls=21"));
+}
+
+#[test]
 fn summary_has_no_markdown_markers() {
     let r = analyze_log("env_and_signals.log");
     let text = re_log_triage_rs::render::render_analysis_summary(&r);

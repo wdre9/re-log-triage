@@ -323,6 +323,45 @@ pub struct ComparisonResult {
     pub sidecar_deltas: Vec<MetricRow>,
 }
 
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct MatrixRow {
+    pub label: String,
+    pub source_name: String,
+    pub log_path: String,
+    pub dump_source: String,
+    pub game: String,
+    pub tdb_version: String,
+    pub ref_commit: String,
+    pub ref_tag: String,
+    pub ref_build: String,
+    pub plugins_loaded: usize,
+    pub dumps: usize,
+    pub top_fault: String,
+    pub tests_passed: usize,
+    pub tests_failed: usize,
+    pub tests_skipped: usize,
+    pub tests_pending: usize,
+    pub suites: String,
+    pub failing: Vec<String>,
+    pub crash_dump: String,
+    pub crash_match: String,
+    pub windows_event: String,
+    pub warnings: Vec<String>,
+    pub prev_log: String,
+    pub prev_summary: String,
+    pub config_source: String,
+    pub config_summary: String,
+    pub revision_source: String,
+    pub revision_summary: String,
+    pub sidecar_source: String,
+    pub sidecar: Map<String, Value>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct MatrixResult {
+    pub rows: Vec<MatrixRow>,
+}
+
 pub fn dump_category_label(category: &str) -> &str {
     match category {
         "game_exe" => "game executable",

@@ -5,10 +5,24 @@ Python reference implementation. The Python package stays the oracle for the por
 commands: every Rust stage is verified against it on shared fixtures and real logs
 before release. The Rust binary is self-contained (no Python needed).
 
-## Status: stage 5 (v0.12.0, crate 0.5.0)
+## Status: stage 6 (v0.13.0, crate 0.6.0)
 
 Ported to Rust (dependencies: `serde`, `serde_json` with `preserve_order`, `regex`,
 `sha2`, `chrono`, `base64`):
+
+- `matrix PATHS... [--label TEXT]... [--summary] [--md PATH] [--html PATH] [--json PATH]
+  [--events | --events-xml PATH]... [--event-window MIN] [--no-auto-dump] [--no-bundle]
+  [--no-sanitize]` — multi-run evidence matrix (port of matrix.py):
+  - resolves log files or run folders (folder -> `re2_framework_log.txt` or first `*log*.txt`,
+    sibling `reframework_crash.dmp` auto-attached);
+  - issue-bundle companions (`--no-bundle` disables): `re2_framework_log.prev.txt` delta
+    line (tests, new failures/fixed, dumps, actionable groups, global exceptions, REF
+    commit), `re2_fw_config.txt` summary (settings / true count / enabled flags),
+    `reframework_revision.txt` first line, `probe.json` / `*metrics*.json` sidecar metrics
+    (prefixed keys when several);
+  - summary, JSON and Markdown outputs are verified identical to the Python reference
+    (Markdown ignoring the generated-at line); HTML output is a self-contained simplified
+    table page (not byte-identical to the Python full report page).
 
 - `ui [--port 8765] [--no-open]` (or simply **run `re-log-triage.exe` with no arguments / double-click it**) — **one-click local web UI, pure Rust, no Python needed**.
   Serves a self-contained page on `http://127.0.0.1:<port>/` (standard-library HTTP server):
@@ -55,10 +69,15 @@ Ported to Rust (dependencies: `serde`, `serde_json` with `preserve_order`, `rege
 
 ## Verification
 
-- `cargo test --manifest-path rust/Cargo.toml`: 15 integration tests on the shared
+- `cargo test --manifest-path rust/Cargo.toml`: 17 integration tests on the shared
   fixtures (parser, dump, compare, check, diagnose player/author/events/retest/healthy,
-  and a live localhost UI test covering GET /, /healthz, POST /api/diagnose for player,
-  author and dump-only requests and invalid uploads).
+  matrix rows/summary/markdown/bundle discovery, and a live localhost UI test covering
+  GET /, /healthz, POST /api/diagnose for player, author and dump-only requests and invalid uploads).
+- `work/auto/rust_matrix_eval.py`: Python vs Rust `matrix --summary --json --md` on 3 cases
+  (real `re4-original` bundle folder + 1923-1page-master / 1923-1page-pr / 1922-baseline +
+  probe-baseline / probe-pr1921 with real Windows events XML; fixtures with `--no-bundle
+  --no-auto-dump`; fixtures with sidecar discovery) -> **3/3 identical** (summary, JSON,
+  Markdown modulo the generated-at line).
 - `work/auto/rust_ui_eval.py`: starts the real release binary (`ui --no-open`), checks
   15 end-to-end HTTP assertions: page is self-contained (no external URLs), player env
   plugin crash with strong suspect and do-not-delete wording, author skipped plugin,
@@ -79,11 +98,12 @@ Ported to Rust (dependencies: `serde`, `serde_json` with `preserve_order`, `rege
 
 ## Still to port (next stages)
 
-- Markdown/HTML full report renderers (`--md`, `--html`, default output) for analyze/compare.
-- `matrix` (incl. issue-bundle config discovery), `--stackwalk`.
+- Markdown/HTML full report renderers (`--md`, `--html`, default output) for analyze/compare
+  and the full matrix HTML page.
+- `--stackwalk` in Rust.
 - Prebuilt Linux binary asset alongside the Windows x64 executable, and switching the
   README primary install to the Rust binary (then the Python package becomes test
-  oracle / archive only). Windows x64 portable binary is attached to the v0.12.0 release.
+  oracle / archive only). Windows x64 portable binary is attached to releases.
 
 ## Build locally
 

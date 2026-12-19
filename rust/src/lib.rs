@@ -2,6 +2,7 @@
 pub mod check;
 pub mod compare;
 pub mod diagnose;
+pub mod matrix;
 pub mod minidump;
 pub mod models;
 pub mod parser;

@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use re_log_triage_rs::diagnose::DiagOptions;
+use re_log_triage_rs::matrix::{build_matrix, render_matrix_html, render_matrix_markdown, render_matrix_summary, MatrixOptions};
 use re_log_triage_rs::{check, compare, diagnose, parser, render, webui, win_events};
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -14,7 +15,12 @@ fn usage() -> String {
 Offline triage and diagnosis for REFramework logs. Stage 5 of the Rust port.\n\n\
 Running with no arguments (double-click) starts the one-click local web UI.\n\n\
 USAGE:\n  re-log-triage ui [--port 8765] [--no-open]      one-click local web UI (no Python)\n\
-  re-log-triage diagnose [LOG] [--dump PATH] [--before OLD] [OPTIONS]\n  re-log-triage analyze [LOG] [OPTIONS]\n  re-log-triage compare BEFORE AFTER [OPTIONS]\n  re-log-triage check LOG [--before OLD] [OPTIONS]\n  re-log-triage --version\n\n\
+  re-log-triage diagnose [LOG] [--dump PATH] [--before OLD] [OPTIONS]\n  re-log-triage analyze [LOG] [OPTIONS]\n  re-log-triage compare BEFORE AFTER [OPTIONS]\n  re-log-triage check LOG [--before OLD] [OPTIONS]\n  re-log-triage matrix PATHS... [OPTIONS]\n  re-log-triage --version\n\n\
+MATRIX (multi-run evidence table; folders auto-attach sibling dump and issue-bundle companions):\n  --label TEXT       row label per path (repeatable)\n\
+  --summary, --md PATH, --html PATH, --json PATH   outputs (default: Markdown to stdout)\n\
+  --no-auto-dump     do not attach sibling reframework_crash.dmp\n\
+  --no-bundle        do not discover prev log / config / revision / probe metrics\n\
+  --events, --events-xml PATH, --event-window MIN, --no-sanitize\n\n\
 UI: serves a self-contained page on http://127.0.0.1:<port>/ with drag-and-drop for a log,\n\
 an optional older log and an optional crash dump, player/author modes, and a one-click\n\
 diagnosis report (plus downloadable HTML card). No Python, no external network.\n\n\
@@ -386,6 +392,94 @@ fn cmd_diagnose(args: &[String]) -> Result<u8, String> {
     Ok(0)
 }
 
+fn write_text(path: &Path, text: &str, label: &str) -> Result<(), String> {
+    if let Some(parent) = path.parent() {
+        if !parent.as_os_str().is_empty() {
+            std::fs::create_dir_all(parent).map_err(|e| format!("cannot create {}: {e}", parent.display()))?;
+        }
+    }
+    std::fs::write(path, text).map_err(|e| format!("cannot write {}: {e}", path.display()))?;
+    eprintln!("Wrote {label}: {}", path.display());
+    Ok(())
+}
+
+fn cmd_matrix(args: &[String]) -> Result<u8, String> {
+    let mut paths: Vec<String> = Vec::new();
+    let mut labels: Vec<String> = Vec::new();
+    let mut md: Option<PathBuf> = None;
+    let mut html: Option<PathBuf> = None;
+    let mut json: Option<PathBuf> = None;
+    let mut summary = false;
+    let mut auto_dump = true;
+    let mut auto_bundle = true;
+    let mut sanitize = true;
+    let mut events_live = false;
+    let mut events_xml: Vec<String> = Vec::new();
+    let mut event_window = 5.0f64;
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--label" => labels.push(value_arg(args, &mut i, "--label")?),
+            "--md" => md = Some(PathBuf::from(value_arg(args, &mut i, "--md")?)),
+            "--html" => html = Some(PathBuf::from(value_arg(args, &mut i, "--html")?)),
+            "--json" => json = Some(PathBuf::from(value_arg(args, &mut i, "--json")?)),
+            "--summary" => summary = true,
+            "--no-auto-dump" => auto_dump = false,
+            "--no-bundle" => auto_bundle = false,
+            "--no-sanitize" => sanitize = false,
+            "--events" => events_live = true,
+            "--events-xml" => events_xml.push(value_arg(args, &mut i, "--events-xml")?),
+            "--event-window" => {
+                event_window = value_arg(args, &mut i, "--event-window")?.parse::<f64>().map_err(|_| "--event-window must be a number".to_string())?;
+            }
+            other if other.starts_with('-') => return Err(format!("unknown option '{other}'")),
+            other => paths.push(other.to_string()),
+        }
+        i += 1;
+    }
+    if paths.is_empty() {
+        return Err("matrix requires at least one log path or run folder".to_string());
+    }
+    for path in &events_xml {
+        require_file(path, "events XML")?;
+    }
+    let events = if events_live || !events_xml.is_empty() {
+        Some(win_events::collect_events(events_live, &events_xml, sanitize)?)
+    } else {
+        None
+    };
+    let opts = MatrixOptions {
+        labels: &labels,
+        sanitize,
+        auto_dump,
+        auto_bundle,
+        events: events.as_deref(),
+        event_window,
+    };
+    let matrix = build_matrix(&paths, &opts)?;
+    let mut wrote = false;
+    if summary {
+        print!("{}", render_matrix_summary(&matrix));
+        wrote = true;
+    }
+    if let Some(path) = &md {
+        write_text(path, &render_matrix_markdown(&matrix, VERSION), "Markdown")?;
+        wrote = true;
+    }
+    if let Some(path) = &html {
+        write_text(path, &render_matrix_html(&matrix, VERSION), "HTML")?;
+        wrote = true;
+    }
+    if let Some(path) = &json {
+        write_json(path, &matrix)?;
+        wrote = true;
+    }
+    if !wrote {
+        print!("{}", render_matrix_markdown(&matrix, VERSION));
+    }
+    Ok(0)
+}
+
 fn cmd_ui(args: &[String]) -> Result<u8, String> {
     let mut port: u16 = 8765;
     let mut open_browser = true;
@@ -426,8 +520,9 @@ fn run() -> Result<u8, String> {
         "analyze" => cmd_analyze(&args[1..]),
         "compare" => cmd_compare(&args[1..]),
         "check" => cmd_check(&args[1..]),
+        "matrix" => cmd_matrix(&args[1..]),
         other => Err(format!(
-            "unsupported command '{other}' (Rust port stage 3 supports diagnose, analyze, compare and check)"
+            "unsupported command '{other}' (Rust port stage 6 supports ui, diagnose, analyze, compare, check and matrix)"
         )),
     }
 }

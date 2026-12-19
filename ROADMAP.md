@@ -2,6 +2,12 @@
 
 This file records what was deliberately left for later. Nothing here is promised for a specific release; items move into code only when a real triage task needs them.
 
+## Done in v0.13.0 (Rust rewrite stage 6: matrix + issue-bundle discovery)
+
+- New `matrix.rs` + CLI `matrix`: resolves log files / run folders (sibling reframework_crash.dmp auto-attached), builds MatrixRow table, discovers issue-bundle companions (prev log delta, re2_fw_config summary, reframework_revision, probe.json / *metrics*.json sidecars), attaches Windows events (`--events`/`--events-xml`/`--event-window`), renders summary, JSON and Markdown identical to the Python reference (Markdown modulo generated-at line); self-contained simplified HTML page.
+- Tests: cargo test 17/17 (matrix rows/summary/markdown + issue-bundle discovery); `work/auto/rust_matrix_eval.py` 3/3 cases identical on real bundles/runs/fixtures. Regression: Python parity 25/25, diagnose eval 15/15, UI eval 15/15 all still pass with the v0.13.0 binary.
+- Next: Markdown/HTML full renderers for analyze/compare (+ full matrix HTML), --stackwalk, Linux asset, release-workflow automation, UI polish (multi-file drop, bundle companions in UI).
+
 ## Done in v0.12.0 (Rust rewrite stage 5: one-click local UI + portable Windows binary)
 
 - New `ui` subcommand (webui.rs, pure Rust std HTTP server + base64): serves a self-contained bilingual page on 127.0.0.1 (default port 8765, `--port`, `--no-open`) with player/author mode switch, author mod-name input, drag-and-drop slots (log, optional older log, optional reframework_crash.dmp), optional live Windows event query and path sanitisation toggles, one-click Diagnose, in-page report rendering and a "Download HTML card" button. `POST /api/diagnose` -> `{report, html}`, `GET /healthz`; loopback only, size caps, JSON 400/404 errors.

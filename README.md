@@ -4,13 +4,15 @@ Offline triage reports for REFramework logs. Point it at `re2_framework_log.txt`
 
 REFramework asks users to upload the whole log, but a single log can contain hundreds of repeated `Call stack:` dumps. `re-log-triage` separates the noise from the signal without running the game or sending anything over the network.
 
-Status: **v0.12.0 — Rust rewrite stage 5: one-click local UI (`re-log-triage ui`) + portable Windows binary** (the Python package remains the reference implementation at 0.8.1 and is validated against real REFramework logs from RE4, Dragons Dogma 2, the in-game `rftest` suites, real `reframework_crash.dmp` files, real Windows Application events from a CoreCLR finalizer crash, a 5-run RE4 experiment for REFramework PR #1923 and real issue bundles).
+Status: **v0.13.0 — Rust rewrite stage 6: `matrix` (multi-run evidence matrix + issue-bundle discovery) ported to Rust** (the Python package remains the reference implementation at 0.8.1 and is validated against real REFramework logs from RE4, Dragons Dogma 2, the in-game `rftest` suites, real `reframework_crash.dmp` files, real Windows Application events from a CoreCLR finalizer crash, a 5-run RE4 experiment for REFramework PR #1923 and real issue bundles).
 
 ## Rust rewrite (`rust/`)
 
 The tool is being rewritten in Rust in `rust/` (`re-log-triage-rs`, binary `re-log-triage`), stage by stage, with the Python version kept as the test oracle. The Rust binary is self-contained: **download one executable and run it, no Python needed** (Windows x64 release asset `re-log-triage-windows-x64.exe` is attached to the GitHub Release; it is built with static CRT and imports only Windows system DLLs).
 
-**Stage 5 (this release, crate 0.5.0): one-click local UI.**
+**Stage 6 (this release, crate 0.6.0): `matrix`.** `re-log-triage matrix PATHS... [--label]... [--summary] [--md] [--html] [--json] [--events|--events-xml] [--event-window] [--no-auto-dump] [--no-bundle]` builds the multi-run evidence table from log files or run folders (sibling dump auto-attached) and discovers issue-bundle companions (previous log delta, `re2_fw_config.txt` summary, `reframework_revision.txt`, `probe.json` / `*metrics*.json` sidecars). Summary, JSON and Markdown match the Python reference exactly (Markdown modulo generated-at timestamp; verified on real `re4-original`, 1923/1922 runs and probe bundles with real Windows events); matrix HTML is a self-contained simplified page.
+
+**Stage 5 (v0.12.0, crate 0.5.0): one-click local UI.**
 - `re-log-triage ui [--port 8765] [--no-open]` starts a pure-Rust local HTTP server on `http://127.0.0.1:8765/` serving a self-contained page (no external assets/network):
   - switch between **"我是玩家 / I'm a player"** and **"我是模组作者 / I'm a mod author"** (author optionally enters the mod/plugin name);
   - drag-and-drop (or click to pick) the log, an optional older log for before/after comparison and A/B retest confirmation, and an optional `reframework_crash.dmp`;
