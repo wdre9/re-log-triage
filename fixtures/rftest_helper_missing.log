@@ -1,0 +1,8 @@
+[2026-12-19 20:00:00.000] [REFramework] [info] [rftest] regression: starting (game re4)
+[2026-12-19 20:00:00.100] [REFramework] [info] [rftest] regression: FAIL peek test -- rftest_peek (registered by tests/plugin's rftest_plugin.dll): expected a truthy value, got nil
+[2026-12-19 20:00:00.200] [REFramework] [info] [rftest] regression: FAIL freecam test -- the FreeCam movement test ran its sequence (rftest_post_key is missing): expected a truthy value, got false
+[2026-12-19 20:00:00.300] [REFramework] [info] [rftest] regression: DONE pass=0 fail=2 skip=0 (results written)
+[2026-12-19 20:00:00.400] [REFramework] [info] [rftest] plugin_regression: FAIL teardown test -- at shutdown: not run (the game exited without running its TerminateScene entry, REFramework did not call on_pre_application_entry(TerminateScene), or the game ended before the result was written)
+[2026-12-19 20:00:00.500] [REFramework] [info] [rftest] plugin_regression: SKIP job validation: a job -- REFramework validates job functions from TDB 82 on (immediate_patch_re9); this game is TDB 71
+[2026-12-19 20:00:00.600] [REFramework] [info] [rftest] plugin_regression: SKIP quick check -- n/a
+[2026-12-19 20:00:00.700] [REFramework] [info] [rftest] plugin_regression: DONE pass=0 fail=1 skip=2 (results written)

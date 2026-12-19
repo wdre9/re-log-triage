@@ -128,6 +128,14 @@ pub fn compare_analyses(before: &AnalysisResult, after: &AnalysisResult) -> Comp
         metric_row("managed_exceptions", "Managed exceptions", Some(before.managed_exceptions as f64), Some(after.managed_exceptions as f64), ""),
         metric_row("duration_seconds", "Session duration", before.meta.duration_seconds, after.meta.duration_seconds, "s"),
     ];
+    // An old log dumps every repeated fault (dumps + 0 suppressed); a PR #1921 log dumps the first one and suppresses
+    // the rest (1 dump + N-1 suppressed). Both have the same number of fault occurrences; add the normalized view
+    // only when suppression is in play so older comparisons keep their exact metric list.
+    if before.suppressed_total > 0 || after.suppressed_total > 0 {
+        let bo = (before.call_stack_total + before.suppressed_total) as f64;
+        let ao = (after.call_stack_total + after.suppressed_total) as f64;
+        metrics.push(metric_row("fault_occurrences", "Fault occurrences (dumps + suppressed)", Some(bo), Some(ao), ""));
+    }
 
     // Fault group deltas.
     let mut bmap: Vec<((String, String, String), i64)> = Vec::new();

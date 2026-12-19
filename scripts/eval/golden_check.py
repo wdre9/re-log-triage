@@ -28,6 +28,8 @@ ARGS = {
     "rftest_run": [FIX("rftest_run.log")],
     "global_no_tdb": [FIX("global_no_tdb.log")],
     "suppressed": [FIX("suppressed.log")],
+    "suppressed_caller": [FIX("suppressed_caller.log")],
+    "rftest_helper_missing": [FIX("rftest_helper_missing.log")],
     "scan_interleaved": [FIX("scan_interleaved.log")],
     "cjk_no_dumps": [FIX("cjk_no_dumps.log")],
     "sample": [FIX("sample.log")],
@@ -41,6 +43,7 @@ ARGS = {
     "chk_compare_pass": [FIX("rftest_after.log"), "--before", FIX("rftest_before.log")],
     "chk_compare_fail": [FIX("rftest_before.log"), "--before", FIX("rftest_after.log")],
     "chk_compare_new_faults": [FIX("env_and_signals.log"), "--before", FIX("rftest_after.log"), "--checks", "new-fault-groups,dump-mismatch"],
+    "chk_test_infra": [FIX("rftest_helper_missing.log"), "--checks", "test-infra,run-incomplete"],
 }
 
 

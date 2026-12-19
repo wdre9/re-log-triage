@@ -1,0 +1,23 @@
+[2026-12-19 20:04:17.000] [REFramework] [info] VMContext: Caught exception code c0000005
+[2026-12-19 20:04:17.001] [REFramework] [error] RIP: 1a84fb90000
+[2026-12-19 20:04:17.001] [REFramework] [error] RCX: 0
+[2026-12-19 20:04:17.001] [REFramework] [error] SS: 2b
+[2026-12-19 20:04:17.001] [REFramework] [error] Call stack:
+[2026-12-19 20:04:17.002] [REFramework] [error] 
+ app.Character::get_IsDrawedWeapon [TDB: app.Character.get_IsDrawedWeapon]
+  C:\Games\RE4\DD2.exe + 0x4444
+
+[2026-12-19 20:04:17.010] [REFramework] [error] Exception thrown in REMethodDefinition::invoke for app.Character.get_IsDrawedWeapon
+[2026-12-19 20:04:17.010] [REFramework] [error] 1
+[2026-12-19 20:04:18.000] [REFramework] [info] VMContext: Caught exception code c0000005
+[2026-12-19 20:04:18.000] [REFramework] [error] VMContext: Access violation at RIP 1a84fb90000 (caller 7ff717616dee, repeat 2; suppressing duplicate register/callstack dump)
+[2026-12-19 20:04:18.010] [REFramework] [error] Exception thrown in REMethodDefinition::invoke for app.Character.get_IsDrawedWeapon
+[2026-12-19 20:04:18.010] [REFramework] [error] 1
+[2026-12-19 20:04:19.000] [REFramework] [info] VMContext: Caught exception code c0000005
+[2026-12-19 20:04:19.000] [REFramework] [error] VMContext: Access violation at RIP 1a84fb90000 (caller 7ff717616dee, repeat 3; suppressing duplicate register/callstack dump)
+[2026-12-19 20:04:19.010] [REFramework] [error] Exception thrown in REMethodDefinition::invoke for app.Character.get_IsDrawedWeapon
+[2026-12-19 20:04:19.010] [REFramework] [error] 1
+[2026-12-19 20:04:20.000] [REFramework] [info] VMContext: Caught exception code c0000005
+[2026-12-19 20:04:20.000] [REFramework] [error] VMContext: Access violation at RIP 1a84fb90000 (caller 7ff717616dff, repeat 2; suppressing duplicate register/callstack dump)
+[2026-12-19 20:04:20.010] [REFramework] [error] Exception thrown in REMethodDefinition::invoke for app.Character.get_IsDrawedWeapon
+[2026-12-19 20:04:20.010] [REFramework] [error] 1

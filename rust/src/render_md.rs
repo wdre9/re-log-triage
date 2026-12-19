@@ -184,6 +184,34 @@ fn render_test_suites_md(result: &AnalysisResult) -> Vec<String> {
         }
         out.push(String::new());
     }
+    if result.test_results_source == "results-json" {
+        out.push("Suite results were read from `reframework/data/rftest/results/*.json` (the contract; log lines are informational).".to_string());
+        out.push(String::new());
+    }
+    if !result.test_anomalies.is_empty() {
+        out.push("**Test run issues:**".to_string());
+        out.push(String::new());
+        for anomaly in &result.test_anomalies {
+            let label = match anomaly.kind.as_str() {
+                "helper-missing" => "helper-missing (test setup problem)",
+                "run-incomplete" => "run-incomplete (game exited before shutdown)",
+                "run-crashed" => "run-crashed (runner summary reports a crash)",
+                "expected-skip" => "expected-skip (TDB)",
+                "skip-unexplained" => "skip-unexplained (SKIP without a reason)",
+                _ => "test anomaly",
+            };
+            let scope = if anomaly.suite.is_empty() {
+                format!("x{}: ", fmt_commas(anomaly.count))
+            } else {
+                format!("{} x{}: ", md_code(&anomaly.suite), fmt_commas(anomaly.count))
+            };
+            out.push(format!(
+                "- {label} — {scope}{}",
+                clip_detail(&anomaly.detail, 400)
+            ));
+        }
+        out.push(String::new());
+    }
     out
 }
 
@@ -867,20 +895,43 @@ pub fn render_analysis_markdown(result: &AnalysisResult) -> String {
             out.push(String::new());
         }
         if !result.suppressed_repeats.is_empty() {
-            out.push("Suppressed duplicate dumps by RIP:".to_string());
-            out.push(String::new());
-            out.push("| Suppressed lines | Faulting RIP | First seen | Last seen |".to_string());
-            out.push("|---:|---|---|---|".to_string());
-            for s in &result.suppressed_repeats {
-                out.push(format!(
-                    "| {} | {} | {} | {} |",
-                    fmt_commas(s.count),
-                    md_code(&format_hex(&s.rip)),
-                    s.first_seen.clone().unwrap_or_else(|| "unknown".to_string()),
-                    s.last_seen.clone().unwrap_or_else(|| "unknown".to_string())
-                ));
+            let with_caller = result
+                .suppressed_repeats
+                .iter()
+                .any(|s| !s.caller.is_empty() || s.last_repeat > 0);
+            if with_caller {
+                out.push("Suppressed duplicate dumps by RIP + caller:".to_string());
+                out.push(String::new());
+                out.push("| Suppressed occurrences | Last repeat | Faulting RIP | Caller | First seen | Last seen |".to_string());
+                out.push("|---:|---:|---|---|---|---|".to_string());
+                for s in &result.suppressed_repeats {
+                    out.push(format!(
+                        "| {} | {} | {} | {} | {} | {} |",
+                        fmt_commas(s.count),
+                        if s.last_repeat > 0 { s.last_repeat.to_string() } else { "—".to_string() },
+                        md_code(&format_hex(&s.rip)),
+                        if s.caller.is_empty() { "—".to_string() } else { md_code(&format_hex(&s.caller)) },
+                        s.first_seen.clone().unwrap_or_else(|| "unknown".to_string()),
+                        s.last_seen.clone().unwrap_or_else(|| "unknown".to_string())
+                    ));
+                }
+                out.push(String::new());
+            } else {
+                out.push("Suppressed duplicate dumps by RIP:".to_string());
+                out.push(String::new());
+                out.push("| Suppressed lines | Faulting RIP | First seen | Last seen |".to_string());
+                out.push("|---:|---|---|---|".to_string());
+                for s in &result.suppressed_repeats {
+                    out.push(format!(
+                        "| {} | {} | {} | {} |",
+                        fmt_commas(s.count),
+                        md_code(&format_hex(&s.rip)),
+                        s.first_seen.clone().unwrap_or_else(|| "unknown".to_string()),
+                        s.last_seen.clone().unwrap_or_else(|| "unknown".to_string())
+                    ));
+                }
+                out.push(String::new());
             }
-            out.push(String::new());
         }
     }
     if !result.invoke_error_methods.is_empty() {

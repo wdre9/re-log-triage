@@ -19,8 +19,9 @@ static TDB_IN_STACK_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"\[TDB: ([^\]]+)\]").unwrap());
 static TDB_TRAIL_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"\s*\[TDB: [^\]]+\]\s*$").unwrap());
+// Two shapes: the original `(repeat; ...)` line and the PR #1921 one `(caller <hex>, repeat <n>; ...)`.
 static SUPPRESSED_RE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"^VMContext: Access violation at RIP ([0-9A-Fa-f]+)\s+\(repeat; suppressing duplicate register/callstack dump\)").unwrap()
+    Regex::new(r"^VMContext: Access violation at RIP ([0-9A-Fa-f]+)\s+\((?:caller ([0-9A-Fa-f]+), repeat (\d+)|repeat); suppressing duplicate register/callstack dump\)").unwrap()
 });
 static SCRIPT_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^\[ScriptState\] Running script (.+)$").unwrap());
@@ -639,6 +640,134 @@ fn record_event(
     }
 }
 
+/// True when a failing test failed because a `tests/plugin` helper (`rftest_*`) was not registered: a stale or
+/// missing `rftest_plugin.dll`, or the `plugin` suite was not installed for the run.
+pub fn is_helper_missing_detail(detail: &str) -> bool {
+    let d = detail.to_lowercase();
+    if !d.contains("rftest_") {
+        return false;
+    }
+    let not_registered = d.contains("registered by tests/plugin's rftest_plugin.dll")
+        && (d.contains("got nil") || d.contains("got false") || d.contains("not registered"));
+    let missing = d.contains("is missing") && (d.contains("got nil") || d.contains("got false"));
+    let plugin_suite = d.contains("the plugin suite registers") && (d.contains("got nil") || d.contains("got false"));
+    not_registered || missing || plugin_suite
+}
+
+pub fn is_run_incomplete_detail(detail: &str) -> bool {
+    let d = detail.to_lowercase();
+    d.contains("at shutdown: not run")
+        || d.contains("game exited without running the terminatscene entry")
+        || d.contains("did not reach terminatscene")
+}
+
+/// Classify test-run problems from the suite results: helper-missing failures, tests cut off by an early exit,
+/// and SKIPs that are expected because the game's TDB version does not have the feature under test.
+pub fn collect_test_anomalies(suites: &[TestSuiteResult]) -> Vec<TestAnomaly> {
+    let mut out: Vec<TestAnomaly> = Vec::new();
+    for suite in suites {
+        let mut helper: Vec<&TestCase> = Vec::new();
+        let mut incomplete: Vec<&TestCase> = Vec::new();
+        let mut expected_skip: Vec<&TestCase> = Vec::new();
+        let mut unexplained_skip: Vec<&TestCase> = Vec::new();
+        for case in &suite.tests {
+            let detail_l = case.detail.trim().to_lowercase();
+            match case.status.as_str() {
+                "FAIL" if is_helper_missing_detail(&case.detail) => helper.push(case),
+                "FAIL" | "PENDING" if is_run_incomplete_detail(&case.detail) => incomplete.push(case),
+                "SKIP" => {
+                    if detail_l.contains("this game is tdb ") {
+                        expected_skip.push(case);
+                    } else if case.detail.trim().len() < 8
+                        || matches!(detail_l.as_str(), "skip" | "skipped" | "n/a" | "none" | "todo" | "-")
+                    {
+                        unexplained_skip.push(case);
+                    }
+                }
+                _ => {}
+            }
+        }
+        let names = |cases: &[&TestCase]| -> String {
+            cases.iter().take(3).map(|c| c.name.clone()).collect::<Vec<_>>().join("; ")
+        };
+        if !helper.is_empty() {
+            out.push(TestAnomaly {
+                kind: "helper-missing".to_string(),
+                suite: suite.suite.clone(),
+                count: helper.len(),
+                detail: format!(
+                    "{} test(s) failed because tests/plugin helpers (rftest_*) were not registered (stale or missing rftest_plugin.dll, or the plugin suite was not installed): {}{}",
+                    helper.len(),
+                    names(&helper),
+                    helper.first().map(|c| format!(" [{}]", c.detail)).unwrap_or_default()
+                ),
+            });
+        }
+        if !incomplete.is_empty() {
+            out.push(TestAnomaly {
+                kind: "run-incomplete".to_string(),
+                suite: suite.suite.clone(),
+                count: incomplete.len(),
+                detail: format!(
+                    "{} test(s) did not finish because the run ended before shutdown (no TerminateScene entry): {}",
+                    incomplete.len(),
+                    names(&incomplete)
+                ),
+            });
+        }
+        if !expected_skip.is_empty() {
+            out.push(TestAnomaly {
+                kind: "expected-skip".to_string(),
+                suite: suite.suite.clone(),
+                count: expected_skip.len(),
+                detail: format!(
+                    "{} SKIP(s) because this game's TDB does not have the feature under test: {} [{}]",
+                    expected_skip.len(),
+                    names(&expected_skip),
+                    expected_skip.first().map(|c| c.detail.clone()).unwrap_or_default()
+                ),
+            });
+        }
+        if !unexplained_skip.is_empty() {
+            out.push(TestAnomaly {
+                kind: "skip-unexplained".to_string(),
+                suite: suite.suite.clone(),
+                count: unexplained_skip.len(),
+                detail: format!(
+                    "{} SKIP(s) without a reason (tests/TESTING.md: a SKIP must say what this game is missing): {}",
+                    unexplained_skip.len(),
+                    names(&unexplained_skip)
+                ),
+            });
+        }
+    }
+    out
+}
+
+/// Adds one warning per test-run anomaly (deduplicated, since log and results-JSON passes can both reach here).
+pub fn push_anomaly_warnings(result: &mut AnalysisResult) {
+    for anomaly in &result.test_anomalies {
+        let msg = match anomaly.kind.as_str() {
+            "helper-missing" => format!(
+                "Suite '{}': {} failing test(s) look like a test-run setup problem: tests/plugin helpers (rftest_*) were not registered (stale or missing rftest_plugin.dll, or the plugin suite was not installed). Rebuild tests/plugin and rerun with the plugin suite.",
+                anomaly.suite, anomaly.count
+            ),
+            "run-incomplete" => format!(
+                "Suite '{}': {} test(s) did not finish because the game exited without running its TerminateScene entry; the run is incomplete.",
+                anomaly.suite, anomaly.count
+            ),
+            "run-crashed" => format!(
+                "{} Treat this run as incomplete.",
+                anomaly.detail.trim()
+            ),
+            _ => continue,
+        };
+        if !result.warnings.contains(&msg) {
+            result.warnings.push(msg);
+        }
+    }
+}
+
 pub fn analyze_bytes(
     data: &[u8],
     source_name: &str,
@@ -794,8 +923,9 @@ pub fn analyze_bytes(
 
     let mut invoke_error_methods: HashMap<String, usize> = HashMap::new();
     let mut managed_types: HashMap<String, usize> = HashMap::new();
-    let mut suppressed_order: Vec<(String, usize, Option<String>, Option<String>)> = Vec::new();
-    let mut suppressed_index: HashMap<String, usize> = HashMap::new();
+    // (rip, caller, suppressed lines, highest repeat number, first, last)
+    let mut suppressed_order: Vec<(String, String, usize, usize, Option<String>, Option<String>)> = Vec::new();
+    let mut suppressed_index: HashMap<(String, String), usize> = HashMap::new();
     let mut scripts_order: Vec<ScriptRun> = Vec::new();
     let mut script_index: HashMap<String, usize> = HashMap::new();
     let mut global_events: Vec<GlobalException> = Vec::new();
@@ -891,13 +1021,17 @@ pub fn analyze_bytes(
         } else {
             if let Some(caps) = SUPPRESSED_RE.captures(&msg) {
                 let rip = caps.get(1).unwrap().as_str().to_lowercase();
-                if let Some(&pos) = suppressed_index.get(&rip) {
+                let caller = caps.get(2).map(|m| m.as_str().to_lowercase()).unwrap_or_default();
+                let repeat = caps.get(3).and_then(|m| m.as_str().parse::<usize>().ok()).unwrap_or(0);
+                let key = (rip, caller);
+                if let Some(&pos) = suppressed_index.get(&key) {
                     let entry = &mut suppressed_order[pos];
-                    entry.1 += 1;
-                    entry.3 = Some(ts.clone());
+                    entry.2 += 1;
+                    entry.3 = entry.3.max(repeat);
+                    entry.5 = Some(ts.clone());
                 } else {
-                    suppressed_index.insert(rip.clone(), suppressed_order.len());
-                    suppressed_order.push((rip, 1, Some(ts.clone()), Some(ts.clone())));
+                    suppressed_index.insert(key.clone(), suppressed_order.len());
+                    suppressed_order.push((key.0, key.1, 1, repeat, Some(ts.clone()), Some(ts.clone())));
                 }
             }
             if let Some(caps) = SCRIPT_RE.captures(&msg) {
@@ -985,11 +1119,27 @@ pub fn analyze_bytes(
     };
     result.invoke_error_methods = sort_counts(&invoke_error_methods);
     result.managed_exception_types = sort_counts(&managed_types);
-    suppressed_order.sort_by(|a, b| (-(a.1 as i64), &a.0).cmp(&(-(b.1 as i64), &b.0)));
-    result.suppressed_total = suppressed_order.iter().map(|s| s.1).sum();
+    let suppressed_count = |lines: usize, max_repeat: usize| -> usize {
+        // New-format lines carry the cumulative repeat number (2 = first suppressed repeat; 1 is the dumped one).
+        // Use it when present so dropped/rate-limited lines do not undercount; old-format logs count lines.
+        lines.max(max_repeat.saturating_sub(1))
+    };
+    suppressed_order.sort_by(|a, b| {
+        let ca = suppressed_count(a.2, a.3) as i64;
+        let cb = suppressed_count(b.2, b.3) as i64;
+        (-ca, &a.0, &a.1).cmp(&(-cb, &b.0, &b.1))
+    });
+    result.suppressed_total = suppressed_order.iter().map(|s| suppressed_count(s.2, s.3)).sum();
     result.suppressed_repeats = suppressed_order
         .into_iter()
-        .map(|(rip, count, first, last)| SuppressedRepeat { rip, count, first_seen: first, last_seen: last })
+        .map(|(rip, caller, lines, max_repeat, first, last)| SuppressedRepeat {
+            rip,
+            caller,
+            count: suppressed_count(lines, max_repeat),
+            last_repeat: max_repeat,
+            first_seen: first,
+            last_seen: last,
+        })
         .collect();
     scripts_order.sort_by(|a, b| {
         (a.first_seen.clone().unwrap_or_default(), a.path.clone())
@@ -1073,6 +1223,7 @@ pub fn analyze_bytes(
         });
     }
     result.test_suites = built_suites;
+    result.test_anomalies = collect_test_anomalies(&result.test_suites);
 
     // Signals.
     let actionable_events: Vec<&LogEventGroup> = result.event_groups.iter().filter(|g| !g.is_noise).collect();
@@ -1154,6 +1305,7 @@ pub fn analyze_bytes(
         ));
     }
     result.warnings = warnings;
+    push_anomaly_warnings(&mut result);
     result
 }
 
@@ -1190,6 +1342,152 @@ pub fn enrich_analysis(
     Ok(())
 }
 
+#[derive(serde::Deserialize)]
+struct ResultsJsonSuite {
+    suite: String,
+    #[serde(default)]
+    tests: Vec<ResultsJsonCase>,
+}
+
+#[derive(serde::Deserialize)]
+struct ResultsJsonCase {
+    name: String,
+    status: String,
+    #[serde(default)]
+    detail: String,
+}
+
+fn rftest_results_dirs(log_path: &Path) -> Vec<std::path::PathBuf> {
+    let mut dirs = Vec::new();
+    if let Some(parent) = log_path.parent() {
+        for rel in ["reframework/data/rftest/results", "reframework\\data\\rftest\\results", "results"] {
+            let d = parent.join(rel);
+            if d.is_dir() && !dirs.contains(&d) {
+                dirs.push(d);
+            }
+        }
+        if parent.is_dir() {
+            dirs.push(parent.to_path_buf());
+        }
+    }
+    dirs
+}
+
+/// Reads rftest suite result JSON files (`{"suite": "...", "tests": [{"name", "status", "detail"}]}`).
+/// `tests/TESTING.md` makes the results JSON the contract; the `[rftest]` log lines are only for reading.
+fn load_results_json_suites(log_path: &Path, sanitize: bool) -> Vec<TestSuiteResult> {
+    let mut suites: Vec<TestSuiteResult> = Vec::new();
+    for dir in rftest_results_dirs(log_path) {
+        let Ok(entries) = std::fs::read_dir(&dir) else { continue };
+        let mut files: Vec<std::path::PathBuf> = entries
+            .filter_map(|e| e.ok().map(|e| e.path()))
+            .filter(|p| p.extension().map(|e| e == "json").unwrap_or(false))
+            .collect();
+        files.sort();
+        for file in files {
+            let Ok(text) = std::fs::read_to_string(&file) else { continue };
+            let Ok(parsed) = serde_json::from_str::<ResultsJsonSuite>(&text) else { continue };
+            if parsed.suite.trim().is_empty() || parsed.tests.is_empty() {
+                continue;
+            }
+            let suite_name = if sanitize { sanitize_text(&parsed.suite) } else { parsed.suite.clone() };
+            if suites.iter().any(|s| s.suite == suite_name) {
+                continue;
+            }
+            let mut cases: Vec<TestCase> = Vec::new();
+            for case in &parsed.tests {
+                let (name, detail) = if sanitize {
+                    (sanitize_text(&case.name), sanitize_text(&case.detail))
+                } else {
+                    (case.name.clone(), case.detail.clone())
+                };
+                // The runner writes an unresolved pending placeholder as FAIL with a `pending: ...` detail.
+                // Log-line parsing turns those into PENDING; the JSON path must do the same or an abrupt run
+                // looks like a normal test failure instead of tests-pending-abrupt.
+                let mut status = case.status.trim().to_uppercase();
+                if status == "FAIL" && detail.trim_start().to_lowercase().starts_with("pending") {
+                    status = "PENDING".to_string();
+                }
+                cases.push(TestCase {
+                    suite: suite_name.clone(),
+                    name,
+                    status,
+                    detail,
+                });
+            }
+            let passed = cases.iter().filter(|c| c.status == "PASS").count();
+            let failed = cases.iter().filter(|c| c.status == "FAIL").count();
+            let skipped = cases.iter().filter(|c| c.status == "SKIP").count();
+            let pending = cases.iter().filter(|c| c.status == "PENDING").count();
+            suites.push(TestSuiteResult {
+                suite: suite_name,
+                passed,
+                failed,
+                skipped,
+                pending,
+                pending_resolved: 0,
+                done_pass: None,
+                done_fail: None,
+                done_skip: None,
+                done_snapshots: 0,
+                counts_match_done: None,
+                tests: cases,
+            });
+        }
+    }
+    suites
+}
+
+/// Merges results-JSON suites into the log-derived ones. The JSON wins for a suite it describes; a disagreement
+/// with the log lines is kept as a warning.
+fn merge_results_json(result: &mut AnalysisResult, log_path: &Path, sanitize: bool) {
+    let json_suites = load_results_json_suites(log_path, sanitize);
+    if json_suites.is_empty() {
+        return;
+    }
+    for js in json_suites {
+        if let Some(existing) = result.test_suites.iter_mut().find(|s| s.suite == js.suite) {
+            if existing.passed != js.passed || existing.failed != js.failed || existing.skipped != js.skipped {
+                result.warnings.push(format!(
+                    "Suite '{}': the log lines give {} passed, {} failed, {} skipped, but the results JSON gives {} passed, {} failed, {} skipped; using the results JSON.",
+                    js.suite, existing.passed, existing.failed, existing.skipped, js.passed, js.failed, js.skipped
+                ));
+            }
+            *existing = js;
+        } else {
+            result.test_suites.push(js);
+        }
+    }
+    result.test_results_source = "results-json".to_string();
+    result.test_anomalies = collect_test_anomalies(&result.test_suites);
+    push_anomaly_warnings(result);
+}
+
+#[derive(serde::Deserialize)]
+struct ResultsJsonRunSummary {
+    #[serde(default)]
+    crash: Option<String>,
+}
+
+/// Reads the runner's `summary.json` next to the log. A non-empty `crash` means the run did not finish cleanly,
+/// even when the suites reported PASS; record it as a `run-crashed` anomaly (with a warning).
+fn merge_run_summary(result: &mut AnalysisResult, log_path: &Path) {
+    let Some(parent) = log_path.parent() else { return };
+    let summary_path = parent.join("summary.json");
+    let Ok(text) = std::fs::read_to_string(&summary_path) else { return };
+    let Ok(parsed) = serde_json::from_str::<ResultsJsonRunSummary>(&text) else { return };
+    let Some(crash) = parsed.crash.map(|c| c.trim().to_string()).filter(|c| !c.is_empty()) else { return };
+    if !result.test_anomalies.iter().any(|a| a.kind == "run-crashed") {
+        result.test_anomalies.push(TestAnomaly {
+            kind: "run-crashed".to_string(),
+            suite: String::new(),
+            count: 1,
+            detail: format!("runner summary reports a crash: {crash}"),
+        });
+    }
+    push_anomaly_warnings(result);
+}
+
 pub fn analyze_file(
     path: &Path,
     sanitize: bool,
@@ -1205,6 +1503,8 @@ pub fn analyze_file(
         .map(|p| p.display().to_string())
         .unwrap_or_else(|_| path.display().to_string());
     let mut result = analyze_bytes(&data, &name, &abs, sanitize);
+    merge_results_json(&mut result, path, sanitize);
+    merge_run_summary(&mut result, path);
     enrich_analysis(&mut result, sanitize, dump_path, metrics_paths)?;
     Ok(result)
 }

@@ -51,7 +51,20 @@ ACTIONS (backup-first, undoable; nothing is deleted, everything is moved/copied 
   re-log-triage action disable-plugin --game-dir DIR --plugin NAME.dll\n\
   re-log-triage action config-set --game-dir DIR --key KEY --value VALUE\n\
   re-log-triage action undo --game-dir DIR [--id ID]   (default: newest active action)\n\n\
-MATRIX (multi-run evidence table; folders auto-attach sibling dump and issue-bundle companions):\n  --label TEXT       row label per path (repeatable)\n\
+PR-CARD (one command for PR evidence: compare + matrix evidence + check gate; first run = baseline):\n\
+  re-log-triage pr-card BASELINE CANDIDATE [CANDIDATE...] [options]\n\
+  --label TEXT       row label per path (repeatable; the first label belongs to the baseline)\n\
+  --checks NAMES     comma-separated compare check names (default: regression,test-weakened,\n\
+                     skip-growth,test-count-drop,test-infra,run-incomplete)\n\
+  --out PATH         write the Markdown evidence card to PATH (default: print it)\n\
+  --json PATH        write the whole card (comparison + checks + matrix evidence) as JSON\n\
+  --no-auto-dump, --no-bundle, --no-sanitize\n\
+  Exit codes: 0 ready (all checks passed), 1 checks failed, 2 usage error.\n\n\
+MATRIX (multi-run evidence table; folders auto-attach sibling dump and issue-bundle companions):\n\
+  With two or more runs that contain tests, the first run is the baseline and an Evidence card\n\
+  lists red-to-green / regressed / still-failing tests, pass-pass controls, flaky same-build runs\n\
+  and game/TDB coverage (Markdown, summary and JSON; HTML stays the simplified table).\n\
+  --label TEXT       row label per path (repeatable)\n\
   --summary, --md PATH, --html PATH, --json PATH   outputs (default: Markdown to stdout)\n\
   --no-auto-dump     do not attach sibling reframework_crash.dmp\n\
   --no-bundle        do not discover prev log / config / revision / probe metrics\n\
@@ -101,8 +114,12 @@ COMPARE OPTIONS:\n  --before-metrics PATH / --after-metrics PATH   sidecar metri
 CHECK OPTIONS:\n  --before LOG       check regressions of LOG against this older log\n\
   --dump PATH        attach a crash dump to the checked log\n\
   --metrics PATH     attach sidecar metrics to the checked log (repeatable)\n\
-  --checks NAMES     comma-separated check names (default single: test-failed,test-pending,\n\
-                     suite-mismatch,dump-mismatch; default with --before: regression,dump-mismatch)\n\
+  --checks NAMES     comma-separated check names. Single: test-failed, test-pending, suite-mismatch,\n\
+                     dump-mismatch, plugin-fault, any-dump, test-infra (missing/stale rftest helper),\n\
+                     run-incomplete (tests cut off before shutdown). With --before also: regression,\n\
+                     new-fault-groups, test-weakened (a test turned into SKIP), skip-growth, test-count-drop.\n\
+                     Defaults: single test-failed,test-pending,suite-mismatch,dump-mismatch;\n\
+                     with --before regression,dump-mismatch\n\
   --json PATH        write check results as JSON\n\
   Exit codes: 0 pass, 1 check failed, 2 usage error.\n\n\
 Everything (ui, diagnose, analyze, compare, check, matrix, actions, Windows events) runs\n\
@@ -662,6 +679,51 @@ fn cmd_matrix(args: &[String]) -> Result<u8, String> {
     Ok(0)
 }
 
+fn cmd_pr_card(args: &[String]) -> Result<u8, String> {
+    let mut paths: Vec<String> = Vec::new();
+    let mut labels: Vec<String> = Vec::new();
+    let mut out_md: Option<PathBuf> = None;
+    let mut json: Option<PathBuf> = None;
+    let mut checks_arg: Option<String> = None;
+    let mut sanitize = true;
+    let mut auto_dump = true;
+    let mut auto_bundle = true;
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--label" => labels.push(value_arg(args, &mut i, "--label")?),
+            "--out" | "--md" => out_md = Some(PathBuf::from(value_arg(args, &mut i, "--out")?)),
+            "--json" => json = Some(PathBuf::from(value_arg(args, &mut i, "--json")?)),
+            "--checks" => checks_arg = Some(value_arg(args, &mut i, "--checks")?),
+            "--no-sanitize" => sanitize = false,
+            "--no-auto-dump" => auto_dump = false,
+            "--no-bundle" => auto_bundle = false,
+            other if other.starts_with('-') => return Err(format!("unknown option '{other}'")),
+            other => paths.push(other.to_string()),
+        }
+        i += 1;
+    }
+    if paths.len() < 2 {
+        return Err("pr-card requires a baseline and at least one candidate log or run folder".to_string());
+    }
+    let check_names: Vec<String> = match &checks_arg {
+        Some(text) => check::parse_checks(text, "compare")?,
+        None => re_log_triage_rs::pr_card::PR_CHECKS.iter().map(|s| s.to_string()).collect(),
+    };
+    let card = re_log_triage_rs::pr_card::build_pr_card(&paths, &labels, sanitize, auto_dump, auto_bundle, &check_names)?;
+    let md = re_log_triage_rs::pr_card::render_pr_card_markdown(&card, VERSION);
+    if let Some(path) = &out_md {
+        write_text(path, &md, "Markdown")?;
+        print!("{}", re_log_triage_rs::pr_card::render_pr_card_status(&card));
+    } else {
+        print!("{md}");
+    }
+    if let Some(path) = &json {
+        write_json(path, &card)?;
+    }
+    Ok(if card.checks_passed { 0 } else { 1 })
+}
+
 fn cmd_ui(args: &[String]) -> Result<u8, String> {
     let mut port: u16 = 0;
     let mut open_browser = true;
@@ -801,9 +863,10 @@ fn run() -> Result<u8, String> {
         "compare" => cmd_compare(&args[1..]),
         "check" => cmd_check(&args[1..]),
         "matrix" => cmd_matrix(&args[1..]),
+        "pr-card" => cmd_pr_card(&args[1..]),
         "action" => cmd_action(&args[1..]),
         other => Err(format!(
-            "unsupported command '{other}' (supported: ui, diagnose, analyze, compare, check, matrix, action)"
+            "unsupported command '{other}' (supported: ui, diagnose, analyze, compare, check, matrix, pr-card, action)"
         )),
     }
 }

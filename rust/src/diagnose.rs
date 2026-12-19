@@ -50,6 +50,15 @@ pub struct Finding {
     pub evidence: Vec<String>,
     pub actions: Vec<String>,
     pub attribution: Attribution,
+    /// How the claim rests on evidence: `observed` (in this log/dump/results), `inferred` (drawn from a
+    /// pattern), or `assumed` (unverified). A `confirmed` finding must be `observed`, otherwise it is
+    /// downgraded to `likely` in `finalize`.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub basis: String,
+    /// What kind of claim this is: `bug` (a demonstrated failure), `suspicion` (possible, not proven),
+    /// `info`, or `behaviour-change` / `latent` for callers that classify a change that way.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub claim_class: String,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -128,6 +137,8 @@ fn finding(
         evidence,
         actions,
         attribution: Attribution::default(),
+        basis: String::new(),
+        claim_class: String::new(),
     }
 }
 
@@ -297,7 +308,8 @@ fn route_contact(lang: Lang, findings: &[Finding], healthy: bool) -> Contact {
             }
             "plugins-skipped" | "author-mod-not-loaded" | "author-mod-not-observed"
             | "log-level-filters-info" | "not-a-reframework-log" | "suite-counts-mismatch"
-            | "dump-without-log-exception" | "context-rip-note" | "author-mod" => {
+            | "dump-without-log-exception" | "context-rip-note" | "author-mod"
+            | "test-helper-missing" | "run-incomplete" => {
                 return mk(
                     "environment",
                     local_issue(),
@@ -425,6 +437,28 @@ fn finalize(
     retest: Vec<String>,
 ) -> DiagnosisReport {
     apply_persona_persona(lang, persona, mod_name, &mut findings, &suspects);
+    // Evidence discipline: say how each finding is grounded, classify the claim, and do not let a finding be
+    // `confirmed` on an assumption (a guess stays `likely`/`suspicion`).
+    for f in findings.iter_mut() {
+        f.basis = match f.attribution.proof.as_str() {
+            "fact" | "strong-suspect" => "observed",
+            "suspect" | "info" => "inferred",
+            _ => "assumed",
+        }
+        .to_string();
+        f.claim_class = if confidence_rank(&f.confidence) == 0 || f.severity == "info" {
+            "info"
+        } else if f.basis == "assumed" || f.confidence == "possible" {
+            "suspicion"
+        } else {
+            "bug"
+        }
+        .to_string();
+        if f.confidence == "confirmed" && f.basis != "observed" {
+            f.confidence = "likely".to_string();
+            f.claim_class = "suspicion".to_string();
+        }
+    }
     findings.sort_by(|a, b| {
         let ma = is_mod_match(a, mod_name);
         let mb = is_mod_match(b, mod_name);
@@ -1303,13 +1337,116 @@ fn single_findings(result: &AnalysisResult, opts: &DiagOptions) -> (Vec<Finding>
         for suite in &result.test_suites {
             for case in &suite.tests {
                 if case.status == "FAIL" {
+                    // Failures already explained as test-run problems (missing helper, cut-off run) are not code failures.
+                    if crate::parser::is_helper_missing_detail(&case.detail)
+                        || crate::parser::is_run_incomplete_detail(&case.detail)
+                    {
+                        continue;
+                    }
                     failed_names.push(format!("{}: {}", suite.suite, case.name));
                 } else if case.status == "PENDING" {
+                    if crate::parser::is_run_incomplete_detail(&case.detail) {
+                        continue;
+                    }
                     pending_names.push(format!("{}: {}", suite.suite, case.name));
                 }
             }
         }
-        if failed_t > 0 {
+        // Test-run problems that are not code failures: a missing/stale helper plugin, or a run that ended early.
+        let helper_missing: Vec<&TestAnomaly> = result.test_anomalies.iter().filter(|a| a.kind == "helper-missing").collect();
+        let helper_missing_count: usize = helper_missing.iter().map(|a| a.count).sum();
+        if !helper_missing.is_empty() {
+            has_major = true;
+            let mut evidence: Vec<String> = helper_missing
+                .iter()
+                .map(|a| format!("{} x{}: {}", a.suite, a.count, clip_detail(&a.detail, 300)))
+                .collect();
+            evidence.push(format!(
+                "Test totals: {} passed, {} failed, {} skipped, {} pending unresolved across {} suite(s)",
+                passed_t, failed_t, skipped_t, pending_t, result.test_suites.len()
+            ));
+            f.push(finding(
+                "test-helper-missing",
+                crate::tr!(
+                    lang,
+                    "Test setup problem: rftest helper plugin missing or stale ({n} failure(s))",
+                    "测试环境问题：rftest 插件 helper 缺失或过旧（{n} 个失败）",
+                    n = helper_missing_count
+                ),
+                "tests",
+                "confirmed",
+                "medium",
+                tr(
+                    lang,
+                    "Failing tests report that rftest_* helpers from tests/plugin are not registered. That is the test harness, not the code under test: either rftest_plugin.dll is stale/missing or the `plugin` suite was not installed for this run.",
+                    "失败测试报告 tests/plugin 提供的 rftest_* helper 没有注册。这是测试环境问题，不是被测代码：rftest_plugin.dll 过旧/缺失，或这次运行没有安装 `plugin` 套件。",
+                ),
+                evidence,
+                vec![
+                    tr(lang, "Rebuild the test plugin (tests\\plugin\\build.bat) and make sure Run-RFTests.ps1 installs it (include the plugin suite).", "重新编译测试插件（tests\\plugin\\build.bat），并确保 Run-RFTests.ps1 安装它（套件里包含 plugin）。"),
+                    tr(lang, "Re-run the same build; only treat remaining failures as code failures.", "用同一构建重跑；只有重跑后仍失败的测试才算代码失败。"),
+                ],
+            ));
+        }
+        let incomplete: Vec<&TestAnomaly> = result
+            .test_anomalies
+            .iter()
+            .filter(|a| a.kind == "run-incomplete" || a.kind == "run-crashed")
+            .collect();
+        if !incomplete.is_empty() {
+            has_major = true;
+            let cut_off: usize = incomplete.iter().filter(|a| a.kind == "run-incomplete").map(|a| a.count).sum();
+            let crashed = incomplete.iter().any(|a| a.kind == "run-crashed");
+            let evidence: Vec<String> = incomplete
+                .iter()
+                .map(|a| {
+                    if a.kind == "run-crashed" {
+                        clip_detail(&a.detail, 300)
+                    } else {
+                        format!("{} x{}: {}", a.suite, a.count, clip_detail(&a.detail, 300))
+                    }
+                })
+                .collect();
+            let (title, summary) = if crashed && cut_off == 0 {
+                (
+                    tr(lang, "Test run did not finish cleanly: runner summary reports a crash", "测试运行未正常结束：runner 汇总报告了一次崩溃").to_string(),
+                    tr(
+                        lang,
+                        "The run's summary.json reports a crash, so the suite results of this run are incomplete even if some suites passed. Re-run to completion (or with the crash dump attached) before trusting the counts.",
+                        "该次运行的 summary.json 报告了崩溃，因此即使部分套件显示通过，这次运行的测试结果也不完整；先完整重跑（或附上崩溃 dump）再相信这些计数。",
+                    ).to_string(),
+                )
+            } else {
+                (
+                    crate::tr!(
+                        lang,
+                        "Test run incomplete: {n} test(s) were cut off before shutdown",
+                        "测试运行不完整：{n} 个测试在关机前被截断",
+                        n = if cut_off > 0 { cut_off } else { incomplete.len() }
+                    ),
+                    tr(
+                        lang,
+                        "The game exited without running its TerminateScene entry, so shutdown-only test results were never written. This is an incomplete run, not a failing assertion.",
+                        "游戏退出前没有执行 TerminateScene 入口，只在该阶段记录结果的测试没有写出来。这是运行不完整，不是断言失败。",
+                    ).to_string(),
+                )
+            };
+            f.push(finding(
+                "run-incomplete",
+                title,
+                "tests",
+                "confirmed",
+                "medium",
+                summary,
+                evidence,
+                vec![
+                    tr(lang, "Check whether the game crashed or was closed before the suites finished, then re-run to completion.", "检查游戏是否在套件结束前崩溃或被关闭，然后完整重跑。"),
+                    tr(lang, "Compare the same build against a complete run before treating shutdown tests as failed.", "把这个构建与一次完整运行对比后，再把关机阶段测试当失败处理。"),
+                ],
+            ));
+        }
+        let failed_code = failed_names.len();
+        if failed_code > 0 {
             has_major = true;
             let mut evidence = vec![format!(
                 "Test totals: {} passed, {} failed, {} skipped, {} pending unresolved across {} suite(s)",
@@ -1324,13 +1461,13 @@ fn single_findings(result: &AnalysisResult, opts: &DiagOptions) -> (Vec<Finding>
                     lang,
                     "{n} failing test(s): {names}",
                     "{n} 个失败测试：{names}",
-                    n = failed_t,
+                    n = failed_code,
                     names = failed_names.iter().take(3).cloned().collect::<Vec<_>>().join(", ")
                 ),
                 "tests",
                 "confirmed",
                 "high",
-                crate::tr!(lang, "{n} test(s) ended in FAIL.", "{n} 个测试最终为 FAIL。", n = failed_t),
+                crate::tr!(lang, "{n} test(s) ended in FAIL.", "{n} 个测试最终为 FAIL。", n = failed_code),
                 evidence,
                 vec![
                     tr(lang, "Re-run the failing test(s) in isolation to confirm they reproduce.", "单独重跑失败测试，确认可以复现。"),
@@ -2112,6 +2249,12 @@ pub fn render_diagnosis_text(report: &DiagnosisReport) -> String {
             let mut tag = format!("{}/{}", f.confidence, f.severity);
             if !attr.proof.is_empty() {
                 tag.push_str(&format!(", proof: {}", attr.proof));
+            }
+            if !f.basis.is_empty() {
+                tag.push_str(&format!(", basis: {}", f.basis));
+            }
+            if !f.claim_class.is_empty() {
+                tag.push_str(&format!(", class: {}", f.claim_class));
             }
             if !attr.side.is_empty() && attr.side != "unknown" {
                 tag.push_str(&format!(", side: {}", attr.side));

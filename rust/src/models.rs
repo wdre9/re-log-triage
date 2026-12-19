@@ -35,12 +35,34 @@ pub struct FaultGroup {
     pub max_block_lines: usize,
 }
 
+fn is_zero_usize(value: &usize) -> bool {
+    *value == 0
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct SuppressedRepeat {
     pub rip: String,
+    /// Return address of the caller that reached the faulting RIP (REFramework PR #1921 logs). Empty on older logs.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub caller: String,
     pub count: usize,
+    /// Highest `repeat N` printed for this site (2 = the first suppressed repeat). 0 on older logs.
+    #[serde(default, skip_serializing_if = "is_zero_usize")]
+    pub last_repeat: usize,
     pub first_seen: Option<String>,
     pub last_seen: Option<String>,
+}
+
+/// A problem with the test run itself rather than with a failing assertion.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct TestAnomaly {
+    /// `helper-missing` (tests/plugin helper not registered: stale or missing rftest_plugin.dll),
+    /// `run-incomplete` (game exited before TerminateScene / shutdown test did not run),
+    /// `expected-skip` (SKIP because the game's TDB version does not have the feature under test).
+    pub kind: String,
+    pub suite: String,
+    pub count: usize,
+    pub detail: String,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -253,6 +275,11 @@ pub struct AnalysisResult {
     pub global_exceptions: Vec<GlobalException>,
     pub scripts: Vec<ScriptRun>,
     pub test_suites: Vec<TestSuiteResult>,
+    /// `results-json` when `reframework/data/rftest/results/*.json` next to the log was read; empty otherwise.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub test_results_source: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub test_anomalies: Vec<TestAnomaly>,
     pub environment: EnvironmentInfo,
     pub event_groups: Vec<LogEventGroup>,
     pub sidecar: Vec<SidecarMetrics>,
@@ -351,6 +378,12 @@ pub struct MatrixRow {
     pub tests_failed: usize,
     pub tests_skipped: usize,
     pub tests_pending: usize,
+    /// Suppressed repeated faults in this run (matches the normalized `fault occurrences` view).
+    #[serde(default, skip_serializing_if = "is_zero_usize")]
+    pub suppressed: usize,
+    /// Test-run anomalies (helper-missing, run-incomplete, expected-skip ...) as one-line strings.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub test_anomalies: Vec<String>,
     pub suites: String,
     pub failing: Vec<String>,
     pub crash_dump: String,
@@ -367,9 +400,45 @@ pub struct MatrixRow {
     pub sidecar: Map<String, Value>,
 }
 
+/// One test followed across the matrix rows (first row = baseline). `outcome` is one of:
+/// `red-to-green`, `regressed`, `new-failure`, `still-failing`, `pass-pass`, `added-pass`,
+/// `skipped`, `became-skip`, `unskipped`, `removed`, `changed`.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct EvidenceTest {
+    pub suite: String,
+    pub name: String,
+    pub baseline: Option<String>,
+    pub statuses: Vec<String>,
+    pub outcome: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub baseline_detail: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub last_detail: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct MatrixCoverage {
+    pub game: String,
+    pub tdb: String,
+    pub runs: Vec<String>,
+}
+
+/// Evidence card for a before/after run matrix (for example master vs PR).
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct MatrixEvidence {
+    pub baseline: String,
+    pub rows: Vec<String>,
+    pub tests: Vec<EvidenceTest>,
+    pub flaky: Vec<String>,
+    pub coverage: Vec<MatrixCoverage>,
+    pub notes: Vec<String>,
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct MatrixResult {
     pub rows: Vec<MatrixRow>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub evidence: Option<MatrixEvidence>,
 }
 
 pub fn dump_category_label(category: &str) -> &str {

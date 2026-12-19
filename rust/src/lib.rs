@@ -9,6 +9,7 @@ pub mod matrix;
 pub mod minidump;
 pub mod models;
 pub mod parser;
+pub mod pr_card;
 pub mod render;
 pub mod render_html;
 pub mod render_md;

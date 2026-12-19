@@ -2,12 +2,14 @@
 use crate::models::{test_totals, AnalysisResult, ComparisonResult};
 use serde::{Deserialize, Serialize};
 
-pub const SINGLE_CHECKS: [&str; 6] = [
+pub const SINGLE_CHECKS: [&str; 8] = [
     "test-failed", "test-pending", "suite-mismatch", "dump-mismatch", "plugin-fault", "any-dump",
+    "test-infra", "run-incomplete",
 ];
-pub const COMPARE_CHECKS: [&str; 8] = [
-    "regression", "new-fault-groups", "test-failed", "test-pending", "suite-mismatch",
-    "dump-mismatch", "plugin-fault", "any-dump",
+pub const COMPARE_CHECKS: [&str; 13] = [
+    "regression", "new-fault-groups", "test-weakened", "skip-growth", "test-count-drop",
+    "test-failed", "test-pending", "suite-mismatch", "dump-mismatch", "plugin-fault", "any-dump",
+    "test-infra", "run-incomplete",
 ];
 pub const DEFAULT_SINGLE: [&str; 4] = ["test-failed", "test-pending", "suite-mismatch", "dump-mismatch"];
 pub const DEFAULT_COMPARE: [&str; 2] = ["regression", "dump-mismatch"];
@@ -122,6 +124,60 @@ fn single_condition(name: &str, result: &AnalysisResult) -> Result<CheckConditio
                 Ok(cond(true, "no Call stack dumps in the log".to_string()))
             }
         }
+        "test-infra" => {
+            let helper: Vec<&crate::models::TestAnomaly> = result
+                .test_anomalies
+                .iter()
+                .filter(|a| a.kind == "helper-missing")
+                .collect();
+            if helper.is_empty() {
+                Ok(cond(true, "no missing/stale tests/plugin helper (rftest_plugin.dll)".to_string()))
+            } else {
+                let total: usize = helper.iter().map(|a| a.count).sum();
+                let items: Vec<String> = helper.iter().map(|a| format!("{} x{}", a.suite, a.count)).collect();
+                Ok(cond(
+                    false,
+                    format!(
+                        "{total} failing test(s) look like a missing/stale tests/plugin helper (rftest_* not registered; rebuild tests/plugin and rerun with the plugin suite): {}",
+                        examples(&items, 3)
+                    ),
+                ))
+            }
+        }
+        "run-incomplete" => {
+            let incomplete: Vec<&crate::models::TestAnomaly> = result
+                .test_anomalies
+                .iter()
+                .filter(|a| a.kind == "run-incomplete" || a.kind == "run-crashed")
+                .collect();
+            if incomplete.is_empty() {
+                Ok(cond(true, "the run finished cleanly (no cut-off tests, no crash in summary.json)".to_string()))
+            } else {
+                let cut_off: usize = incomplete.iter().filter(|a| a.kind == "run-incomplete").map(|a| a.count).sum();
+                let crashed = incomplete.iter().any(|a| a.kind == "run-crashed");
+                let items: Vec<String> = incomplete
+                    .iter()
+                    .map(|a| {
+                        if a.kind == "run-crashed" {
+                            "runner summary reports a crash".to_string()
+                        } else {
+                            format!("{} x{}", a.suite, a.count)
+                        }
+                    })
+                    .collect();
+                let mut parts = Vec::new();
+                if cut_off > 0 {
+                    parts.push(format!("{cut_off} test(s) cut off before TerminateScene"));
+                }
+                if crashed {
+                    parts.push("runner summary reports a crash".to_string());
+                }
+                Ok(cond(
+                    false,
+                    format!("run did not finish cleanly ({}): {}", parts.join("; "), examples(&items, 3)),
+                ))
+            }
+        }
         other => Err(format!("unknown check: {other}")),
     }
 }
@@ -191,6 +247,91 @@ fn compare_condition(name: &str, cmp: &ComparisonResult) -> Result<CheckConditio
                 Ok(cond(false, format!("{} new fault group(s): {}", cmp.new_groups.len(), examples(&items, 3))))
             } else {
                 Ok(cond(true, "no new fault groups".to_string()))
+            }
+        }
+        "test-weakened" => {
+            // tests/TESTING.md: a red test must be fixed in the code; turning a test into a SKIP deletes coverage.
+            let bad: Vec<&crate::models::TestCaseDelta> = cmp
+                .test_changes
+                .iter()
+                .filter(|c| {
+                    c.after.as_deref() == Some("SKIP")
+                        && matches!(c.before.as_deref(), Some("PASS") | Some("FAIL") | Some("PENDING"))
+                })
+                .collect();
+            if bad.is_empty() {
+                Ok(cond(true, "no test was turned into a SKIP".to_string()))
+            } else {
+                let items: Vec<String> = bad
+                    .iter()
+                    .map(|c| {
+                        format!(
+                            "{}: {} [{} -> SKIP]",
+                            c.suite,
+                            c.name,
+                            c.before.clone().unwrap_or_else(|| "absent".to_string())
+                        )
+                    })
+                    .collect();
+                Ok(cond(
+                    false,
+                    format!("{} test(s) were turned into a SKIP (weakened): {}", bad.len(), examples(&items, 3)),
+                ))
+            }
+        }
+        "skip-growth" => {
+            let before_skipped: usize = cmp.before.test_suites.iter().map(|s| s.skipped).sum();
+            let after_skipped: usize = cmp.after.test_suites.iter().map(|s| s.skipped).sum();
+            if after_skipped > before_skipped {
+                let mut items: Vec<String> = Vec::new();
+                for suite in &cmp.after.test_suites {
+                    for case in &suite.tests {
+                        if case.status != "SKIP" {
+                            continue;
+                        }
+                        let was_skip = cmp
+                            .before
+                            .test_suites
+                            .iter()
+                            .flat_map(|s| s.tests.iter())
+                            .any(|b| b.suite == case.suite && b.name == case.name && b.status == "SKIP");
+                        if !was_skip {
+                            items.push(format!("{}: {} -- {}", case.suite, case.name, case.detail));
+                        }
+                    }
+                }
+                Ok(cond(
+                    false,
+                    format!(
+                        "skipped tests grew from {before_skipped} to {after_skipped}: {}",
+                        examples(&items, 3)
+                    ),
+                ))
+            } else {
+                Ok(cond(true, format!("skipped tests: {before_skipped} -> {after_skipped}")))
+            }
+        }
+        "test-count-drop" => {
+            let count = |r: &AnalysisResult| -> usize { r.test_suites.iter().map(|s| s.tests.len()).sum() };
+            let before_count = count(&cmp.before);
+            let after_count = count(&cmp.after);
+            if before_count > after_count {
+                let removed: Vec<String> = cmp
+                    .test_changes
+                    .iter()
+                    .filter(|c| c.after.is_none())
+                    .map(|c| format!("{}: {}", c.suite, c.name))
+                    .collect();
+                Ok(cond(
+                    false,
+                    format!(
+                        "test count dropped from {before_count} to {after_count} ({} removed): {}",
+                        removed.len(),
+                        examples(&removed, 3)
+                    ),
+                ))
+            } else {
+                Ok(cond(true, format!("test count: {before_count} -> {after_count}")))
             }
         }
         other => single_condition(other, &cmp.after),

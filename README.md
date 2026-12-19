@@ -53,9 +53,17 @@ re-log-triage action undo --game-dir <game_dir> [--id ID]
 # CI gate (exit 0 pass / 1 check failed / 2 usage)
 re-log-triage check run-after.log --checks test-failed,test-pending,suite-mismatch,dump-mismatch --json check.json
 re-log-triage check run-after.log --before run-before.log --checks regression,new-fault-groups,dump-mismatch
+# PR review guard: a test turned into SKIP, skipped tests growing, tests disappearing, missing/stale rftest helper
+re-log-triage check run-pr.log --before run-master.log --checks regression,test-weakened,skip-growth,test-count-drop,test-infra,run-incomplete
 
-# Multi-run evidence matrix (summary / JSON / Markdown match the reference; HTML is a simplified table)
+# Multi-run evidence matrix (summary / JSON / Markdown match the reference; HTML is a simplified table).
+# With 2+ runs that contain tests, the first run is the baseline and an Evidence card lists red-to-green /
+# regressed tests, pass-pass controls, flaky same-build runs, game/TDB coverage and notes.
 re-log-triage matrix run-master run-pr --md matrix.md --html matrix.html --json matrix.json
+
+# One command for PR evidence: compare + matrix evidence + PR check gate + paste-ready PR comment
+# (first run = baseline; exit 0 = ready, 1 = a check failed, 2 = usage error)
+re-log-triage pr-card run-master run-pr --label master --label pr --out evidence.md --json evidence.json
 
 # Optional extras
 re-log-triage analyze log.txt --dump reframework_crash.dmp --stackwalk --summary   # needs: cargo install minidump-stackwalk

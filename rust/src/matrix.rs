@@ -1,7 +1,10 @@
 //! Multi-run evidence matrix (port of matrix.py): rows from logs / run folders,
 //! issue-bundle companions (previous log delta, config summary, revision, sidecars),
 //! summary, JSON and Markdown renderers.
-use crate::models::{dump_category_label, test_totals, AnalysisResult, MatrixRow, MatrixResult, WindowsEvent};
+use crate::models::{
+    dump_category_label, test_totals, AnalysisResult, EvidenceTest, MatrixCoverage, MatrixEvidence, MatrixRow,
+    MatrixResult, WindowsEvent,
+};
 use crate::parser::{analyze_file, fmt_commas};
 use crate::render::{clip_detail, fmt_g, env_ref_text};
 use crate::sanitize::sanitize_text;
@@ -330,6 +333,12 @@ fn row_from_result(label: &str, log_path: &str, dump_path: Option<&Path>, result
         tests_failed: failed,
         tests_skipped: skipped,
         tests_pending: pending,
+        suppressed: result.suppressed_total,
+        test_anomalies: result
+            .test_anomalies
+            .iter()
+            .map(|a| format!("{} {} x{}", a.kind, a.suite, a.count))
+            .collect(),
         suites,
         failing,
         crash_dump,
@@ -402,8 +411,210 @@ pub struct MatrixOptions<'a> {
     pub event_window: f64,
 }
 
+fn evidence_outcome(baseline: Option<&str>, later: &[&str], last: &str) -> &'static str {
+    match baseline {
+        None => {
+            if later.iter().any(|s| *s == "FAIL" || *s == "PENDING") {
+                "new-failure"
+            } else if last == "SKIP" {
+                "added-skip"
+            } else if last == "PASS" {
+                "added-pass"
+            } else if last.is_empty() {
+                "absent"
+            } else {
+                "changed"
+            }
+        }
+        Some("FAIL") | Some("PENDING") => match last {
+            "PASS" => "red-to-green",
+            "SKIP" => "became-skip",
+            "" => "removed",
+            "FAIL" | "PENDING" => "still-failing",
+            _ => "changed",
+        },
+        Some("PASS") => match last {
+            "FAIL" | "PENDING" => "regressed",
+            "SKIP" => "became-skip",
+            "PASS" => {
+                if later.iter().any(|s| *s == "FAIL" || *s == "PENDING") {
+                    "changed"
+                } else {
+                    "pass-pass"
+                }
+            }
+            "" => "removed",
+            _ => "changed",
+        },
+        Some("SKIP") => match last {
+            "PASS" => "unskipped-pass",
+            "FAIL" | "PENDING" => "new-failure",
+            "SKIP" => "skipped",
+            "" => "removed",
+            _ => "changed",
+        },
+        Some(_) => "changed",
+    }
+}
+
+type RowCase = (String, String, String, String);
+
+fn find_case<'a>(row: &'a [RowCase], suite: &str, name: &str) -> Option<&'a RowCase> {
+    row.iter().find(|(s, n, _, _)| s == suite && n == name)
+}
+
+fn build_evidence(rows: &[MatrixRow], cases: &[Vec<RowCase>]) -> Option<MatrixEvidence> {
+    if rows.len() < 2 || rows.len() != cases.len() {
+        return None;
+    }
+    if !rows.iter().any(|r| !r.suites.is_empty()) {
+        return None;
+    }
+    let find = find_case;
+    let mut keys: Vec<(String, String)> = Vec::new();
+    for row in cases {
+        for (suite, name, _, _) in row {
+            let key = (suite.clone(), name.clone());
+            if !keys.contains(&key) {
+                keys.push(key);
+            }
+        }
+    }
+    let mut tests: Vec<EvidenceTest> = Vec::new();
+    for (suite, name) in &keys {
+        let statuses: Vec<String> = cases
+            .iter()
+            .map(|row| find(row, suite, name).map(|c| c.2.clone()).unwrap_or_default())
+            .collect();
+        let baseline = statuses.first().cloned().filter(|s| !s.is_empty());
+        let baseline_detail = cases.first().and_then(|row| find(row, suite, name)).map(|c| c.3.clone()).unwrap_or_default();
+        // The latest state is the last row: a test that is absent from it is "removed", not "unchanged".
+        let last_status = statuses.last().map(|s| s.as_str()).unwrap_or("");
+        let last_detail = statuses
+            .iter()
+            .rposition(|s| !s.is_empty())
+            .and_then(|i| find(&cases[i], suite, name))
+            .map(|c| c.3.clone())
+            .unwrap_or_default();
+        let later: Vec<&str> = statuses.iter().skip(1).filter(|s| !s.is_empty()).map(|s| s.as_str()).collect();
+        let outcome = evidence_outcome(baseline.as_deref(), &later, last_status);
+        tests.push(EvidenceTest {
+            suite: suite.clone(),
+            name: name.clone(),
+            baseline,
+            statuses,
+            outcome: outcome.to_string(),
+            baseline_detail,
+            last_detail,
+        });
+    }
+    let rank = |o: &str| -> u8 {
+        match o {
+            "regressed" => 0,
+            "red-to-green" => 1,
+            "new-failure" => 2,
+            "became-skip" => 3,
+            "still-failing" => 4,
+            "unskipped-pass" => 5,
+            "added-pass" => 6,
+            "changed" => 7,
+            "removed" => 8,
+            "added-skip" => 9,
+            "skipped" => 10,
+            "pass-pass" => 11,
+            _ => 12,
+        }
+    };
+    tests.sort_by(|a, b| (rank(&a.outcome), &a.suite, &a.name).cmp(&(rank(&b.outcome), &b.suite, &b.name)));
+
+    // Flakiness: the same build identity (game, TDB, REF core) run more than once gives different test statuses.
+    let identity = |r: &MatrixRow| -> String {
+        format!("{}|{}|{}|{}|{}", r.game, r.tdb_version, r.ref_commit, r.ref_tag, r.ref_build)
+    };
+    let mut groups: Vec<(String, Vec<usize>)> = Vec::new();
+    for (i, row) in rows.iter().enumerate() {
+        let id = identity(row);
+        if id.trim_matches('|').is_empty() {
+            continue;
+        }
+        if let Some((_, idxs)) = groups.iter_mut().find(|(g, _)| *g == id) {
+            idxs.push(i);
+        } else {
+            groups.push((id, vec![i]));
+        }
+    }
+    let mut flaky: Vec<String> = Vec::new();
+    for (_id, idxs) in &groups {
+        if idxs.len() < 2 {
+            continue;
+        }
+        for t in &tests {
+            let seen: Vec<&str> = idxs
+                .iter()
+                .filter_map(|&i| {
+                    let s = t.statuses.get(i).map(|s| s.as_str()).unwrap_or("");
+                    if s.is_empty() { None } else { Some(s) }
+                })
+                .collect();
+            if seen.len() >= 2 && seen.iter().any(|s| *s != seen[0]) {
+                let runs: Vec<&str> = idxs.iter().map(|&i| rows[i].label.as_str()).collect();
+                flaky.push(format!("{}: {} (same build across {}: {})", t.suite, t.name, runs.join(", "), seen.join(" -> ")));
+            }
+        }
+    }
+
+    let mut coverage: Vec<MatrixCoverage> = Vec::new();
+    for row in rows {
+        let game = if row.game.is_empty() { "?".to_string() } else { row.game.clone() };
+        let tdb = if row.tdb_version.is_empty() { "?".to_string() } else { row.tdb_version.clone() };
+        if let Some(c) = coverage.iter_mut().find(|c| c.game == game && c.tdb == tdb) {
+            c.runs.push(row.label.clone());
+        } else {
+            coverage.push(MatrixCoverage { game, tdb, runs: vec![row.label.clone()] });
+        }
+    }
+
+    let count = |o: &str| tests.iter().filter(|t| t.outcome == o).count();
+    let mut notes: Vec<String> = Vec::new();
+    if coverage.len() == 1 {
+        if let Some(c) = coverage.first() {
+            if c.tdb != "?" {
+                notes.push(format!(
+                    "TDB coverage: only {} (game {}); tests/TESTING.md asks for games on both sides of TDB 74 when the code branches on the version.",
+                    c.tdb, c.game
+                ));
+            }
+        }
+    }
+    let no_tests: Vec<&str> = rows.iter().filter(|r| r.suites.is_empty()).map(|r| r.label.as_str()).collect();
+    if !no_tests.is_empty() {
+        notes.push(format!("No test results in: {} (cannot serve as test evidence).", no_tests.join(", ")));
+    }
+    if count("pass-pass") > 0 {
+        notes.push(format!(
+            "{} test(s) pass in every run (unchanged controls or not covered by the change; they do not demonstrate a fix).",
+            count("pass-pass")
+        ));
+    }
+    for row in rows {
+        if !row.test_anomalies.is_empty() {
+            notes.push(format!("{}: {}", row.label, row.test_anomalies.join("; ")));
+        }
+    }
+
+    Some(MatrixEvidence {
+        baseline: rows[0].label.clone(),
+        rows: rows.iter().map(|r| r.label.clone()).collect(),
+        tests,
+        flaky,
+        coverage,
+        notes,
+    })
+}
+
 pub fn build_matrix(paths: &[String], opts: &MatrixOptions) -> Result<MatrixResult, String> {
     let mut rows: Vec<MatrixRow> = Vec::new();
+    let mut cases_per_row: Vec<Vec<(String, String, String, String)>> = Vec::new();
     for (index, path) in paths.iter().enumerate() {
         let (log_path, dump_path) = resolve_run_input(path)?;
         let mut result = analyze_file(&log_path, opts.sanitize, dump_path.as_deref().filter(|_| opts.auto_dump), &[])?;
@@ -422,9 +633,22 @@ pub fn build_matrix(paths: &[String], opts: &MatrixOptions) -> Result<MatrixResu
         if opts.auto_bundle {
             attach_bundle(&mut row, &log_path.to_string_lossy(), &result, opts.sanitize);
         }
+        cases_per_row.push(
+            result
+                .test_suites
+                .iter()
+                .flat_map(|s| {
+                    s.tests
+                        .iter()
+                        .map(|c| (c.suite.clone(), c.name.clone(), c.status.clone(), c.detail.clone()))
+                        .collect::<Vec<_>>()
+                })
+                .collect(),
+        );
         rows.push(row);
     }
-    Ok(MatrixResult { rows })
+    let evidence = build_evidence(&rows, &cases_per_row);
+    Ok(MatrixResult { rows, evidence })
 }
 
 fn ref_text(row: &MatrixRow) -> String {
@@ -495,6 +719,82 @@ pub fn render_matrix_markdown(matrix: &MatrixResult, version: &str) -> String {
             md_escape(if row.crash_dump.is_empty() { "—" } else { &row.crash_dump }),
             md_escape(if row.windows_event.is_empty() { "—" } else { &row.windows_event }),
         ));
+    }
+    if let Some(ev) = &matrix.evidence {
+        out.push(String::new());
+        out.push(format!("## Evidence (first run = baseline: {})", md_escape(&ev.baseline)));
+        out.push(String::new());
+        let count = |o: &str| ev.tests.iter().filter(|t| t.outcome == o).count();
+        out.push(format!(
+            "Outcomes: {} red-to-green, {} regressed, {} new-failure, {} still-failing, {} became-skip, {} skipped, {} unskipped-pass, {} added-pass, {} pass-pass, {} removed.",
+            count("red-to-green"), count("regressed"), count("new-failure"), count("still-failing"),
+            count("became-skip"), count("skipped"), count("unskipped-pass"), count("added-pass"),
+            count("pass-pass"), count("removed")
+        ));
+        out.push(String::new());
+        let interesting: Vec<&EvidenceTest> = ev.tests.iter().filter(|t| t.outcome != "pass-pass").collect();
+        if !interesting.is_empty() {
+            let labels: Vec<String> = ev.rows.iter().map(|r| md_escape(r)).collect();
+            out.push(format!("| Test | Outcome | {}", labels.join(" | ")));
+            out.push(format!("|---|---|{}", "---|".repeat(ev.rows.len())));
+            for t in interesting.iter().take(60) {
+                let cells: Vec<String> = t.statuses.iter().map(|s| if s.is_empty() { "—".to_string() } else { s.clone() }).collect();
+                out.push(format!(
+                    "| {} / {} | {} | {} |",
+                    md_escape(&t.suite),
+                    md_escape(&t.name),
+                    t.outcome,
+                    cells.join(" | ")
+                ));
+            }
+            if interesting.len() > 60 {
+                out.push(format!("| … {} more test(s) in the JSON output | | |", fmt_commas(interesting.len() - 60)));
+            }
+            out.push(String::new());
+        } else {
+            out.push("No changed tests: every test has the same status in every run.".to_string());
+            out.push(String::new());
+        }
+        let red: Vec<&EvidenceTest> = ev.tests.iter().filter(|t| t.outcome == "red-to-green").collect();
+        if !red.is_empty() {
+            out.push("**Red -> green (failing on the baseline, passing after the change):**".to_string());
+            out.push(String::new());
+            for t in red.iter().take(12) {
+                out.push(format!(
+                    "- `{}` / `{}` — baseline: {}; latest: {}",
+                    md_escape(&t.suite),
+                    md_escape(&t.name),
+                    if t.baseline_detail.is_empty() { "FAIL".to_string() } else { clip_detail(&t.baseline_detail, 300) },
+                    if t.last_detail.is_empty() { "PASS".to_string() } else { clip_detail(&t.last_detail, 300) }
+                ));
+            }
+            if red.len() > 12 {
+                out.push(format!("- … {} more in the JSON output", fmt_commas(red.len() - 12)));
+            }
+            out.push(String::new());
+        }
+        if !ev.flaky.is_empty() {
+            out.push("**Flaky (same build, different status across runs):**".to_string());
+            out.push(String::new());
+            for f in &ev.flaky {
+                out.push(format!("- {}", md_escape(f)));
+            }
+            out.push(String::new());
+        }
+        out.push("**Coverage:**".to_string());
+        out.push(String::new());
+        for c in &ev.coverage {
+            out.push(format!("- game {} / TDB {}: {}", c.game, c.tdb, c.runs.join(", ")));
+        }
+        out.push(String::new());
+        if !ev.notes.is_empty() {
+            out.push("**Notes:**".to_string());
+            out.push(String::new());
+            for n in &ev.notes {
+                out.push(format!("- {n}"));
+            }
+            out.push(String::new());
+        }
     }
     out.push(String::new());
     out.push("## Details".to_string());
@@ -623,6 +923,35 @@ pub fn render_matrix_summary(matrix: &MatrixResult) -> String {
         }
         if row.warnings.len() > 4 {
             lines.push(format!("  ... {} more signal(s) in the full report", fmt_commas(row.warnings.len() - 4)));
+        }
+        lines.push(String::new());
+    }
+    if let Some(ev) = &matrix.evidence {
+        let count = |o: &str| ev.tests.iter().filter(|t| t.outcome == o).count();
+        lines.push(format!("Evidence (first run = baseline: {}):", ev.baseline));
+        lines.push(format!(
+            "  red-to-green {}; regressed {}; new-failure {}; still-failing {}; became-skip {}; skipped {}; pass-pass {}",
+            count("red-to-green"), count("regressed"), count("new-failure"), count("still-failing"),
+            count("became-skip"), count("skipped"), count("pass-pass")
+        ));
+        for t in ev.tests.iter().filter(|t| t.outcome == "red-to-green" || t.outcome == "regressed").take(8) {
+            lines.push(format!(
+                "  [{}] {}: {} -- baseline: {}; latest: {}",
+                t.outcome,
+                t.suite,
+                t.name,
+                if t.baseline_detail.is_empty() { t.baseline.clone().unwrap_or_default() } else { clip_detail(&t.baseline_detail, 160) },
+                if t.last_detail.is_empty() { "PASS".to_string() } else { clip_detail(&t.last_detail, 160) }
+            ));
+        }
+        for f in &ev.flaky {
+            lines.push(format!("  flaky: {f}"));
+        }
+        for c in &ev.coverage {
+            lines.push(format!("  coverage: game {} / TDB {} -- {}", c.game, c.tdb, c.runs.join(", ")));
+        }
+        for n in &ev.notes {
+            lines.push(format!("  note: {n}"));
         }
         lines.push(String::new());
     }

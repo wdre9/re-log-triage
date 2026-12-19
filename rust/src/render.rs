@@ -515,6 +515,41 @@ pub fn render_analysis_summary_lang(result: &AnalysisResult, lang: crate::i18n::
         "Unique fault groups: {}",
         fmt_commas(result.fault_groups.len())
     ));
+    let detailed_suppressed: Vec<&SuppressedRepeat> = result
+        .suppressed_repeats
+        .iter()
+        .filter(|s| !s.caller.is_empty() || s.last_repeat > 0)
+        .collect();
+    if !detailed_suppressed.is_empty() {
+        lines.push(format!(
+            "{}: {} (RIP + caller)",
+            tr(lang, "Suppressed fault sites", "被抑制的重复故障位置"),
+            fmt_commas(detailed_suppressed.len())
+        ));
+        for s in detailed_suppressed.iter().take(10) {
+            let caller = if s.caller.is_empty() {
+                tr(lang, "caller unknown", "调用者未知").to_string()
+            } else {
+                format!("{} {}", tr(lang, "caller", "调用者"), format_hex(&s.caller))
+            };
+            let repeat = if s.last_repeat > 0 {
+                format!("repeat {}", s.last_repeat)
+            } else {
+                format!("x{}", s.count)
+            };
+            lines.push(format!(
+                "  RIP {} ({caller}): {} suppressed, {repeat}",
+                format_hex(&s.rip),
+                fmt_commas(s.count)
+            ));
+        }
+        if detailed_suppressed.len() > 10 {
+            lines.push(format!(
+                "  ... {} more in the full report",
+                fmt_commas(detailed_suppressed.len() - 10)
+            ));
+        }
+    }
     if !result.test_suites.is_empty() {
         let (passed, failed, skipped, pending, _) = test_totals(&result.test_suites);
         lines.push(format!(
@@ -550,6 +585,32 @@ pub fn render_analysis_summary_lang(result: &AnalysisResult, lang: crate::i18n::
                 lines.push(format!("    ... {} more in the full report", fmt_commas(items.len() - 20)));
             }
         }
+        if result.test_results_source == "results-json" {
+            lines.push(format!(
+                "  {}",
+                tr(lang, "Test results source: results JSON (the contract; log lines are informational).", "测试结果来源：results JSON（合同；日志行仅供参考）。")
+            ));
+        }
+    }
+    for anomaly in &result.test_anomalies {
+        let label = match anomaly.kind.as_str() {
+            "helper-missing" => tr(lang, "Test setup problem (helper missing)", "测试环境问题（helper 未注册）"),
+            "run-incomplete" => tr(lang, "Test run incomplete", "测试运行不完整"),
+            "run-crashed" => tr(lang, "Test run crashed (runner summary)", "测试运行崩溃（runner 汇总）"),
+            "expected-skip" => tr(lang, "Expected skips (TDB)", "预期跳过（TDB）"),
+            "skip-unexplained" => tr(lang, "Skips without a reason", "没有写原因的跳过"),
+            _ => tr(lang, "Test anomaly", "测试异常"),
+        };
+        let scope = if anomaly.suite.is_empty() {
+            String::new()
+        } else {
+            format!("{} ", anomaly.suite)
+        };
+        lines.push(format!(
+            "{label}: {scope}x{} -- {}",
+            anomaly.count,
+            clip_detail(&anomaly.detail, 300)
+        ));
     }
     if let Some(dump) = &result.crash_dump {
         lines.extend(summary_crash_dump(dump));
