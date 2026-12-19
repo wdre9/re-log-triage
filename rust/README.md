@@ -10,7 +10,7 @@ before release. The Rust binary is self-contained (no Python needed).
 Ported to Rust (dependencies: `serde`, `serde_json` with `preserve_order`, `regex`,
 `sha2`, `chrono`, `base64`):
 
-- `ui [--port 8765] [--no-open]` — **one-click local web UI, pure Rust, no Python needed**.
+- `ui [--port 8765] [--no-open]` (or simply **run `re-log-triage.exe` with no arguments / double-click it**) — **one-click local web UI, pure Rust, no Python needed**.
   Serves a self-contained page on `http://127.0.0.1:<port>/` (standard-library HTTP server):
   choose player vs author mode (author can type the mod/plugin name), drag-and-drop a
   log, an optional older log (before/after compare + A/B retest confirmation) and an

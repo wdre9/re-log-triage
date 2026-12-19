@@ -12,6 +12,7 @@ fn usage() -> String {
     format!(
         "re-log-triage (Rust rewrite) {VERSION}\n\
 Offline triage and diagnosis for REFramework logs. Stage 5 of the Rust port.\n\n\
+Running with no arguments (double-click) starts the one-click local web UI.\n\n\
 USAGE:\n  re-log-triage ui [--port 8765] [--no-open]      one-click local web UI (no Python)\n\
   re-log-triage diagnose [LOG] [--dump PATH] [--before OLD] [OPTIONS]\n  re-log-triage analyze [LOG] [OPTIONS]\n  re-log-triage compare BEFORE AFTER [OPTIONS]\n  re-log-triage check LOG [--before OLD] [OPTIONS]\n  re-log-triage --version\n\n\
 UI: serves a self-contained page on http://127.0.0.1:<port>/ with drag-and-drop for a log,\n\
@@ -407,7 +408,11 @@ fn cmd_ui(args: &[String]) -> Result<u8, String> {
 
 fn run() -> Result<u8, String> {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    if args.is_empty() || args.iter().any(|a| a == "-h" || a == "--help") {
+    if args.is_empty() {
+        // Double-click / no arguments: start the one-click local UI directly.
+        return cmd_ui(&[]);
+    }
+    if args.iter().any(|a| a == "-h" || a == "--help") {
         print!("{}", usage());
         return Ok(0);
     }
