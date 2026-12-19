@@ -352,6 +352,75 @@ fn diagnose_retest_confirms_disabled_plugin() {
 }
 
 #[test]
+fn ui_serves_page_and_diagnoses() {
+    use std::io::{Read, Write};
+    use std::net::TcpStream;
+    let (port, handle) = re_log_triage_rs::webui::spawn_test_server().unwrap();
+    let request = |raw: &[u8]| -> (String, String) {
+        let mut stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        stream.write_all(raw).unwrap();
+        let mut buf = Vec::new();
+        stream.read_to_end(&mut buf).unwrap();
+        let text = String::from_utf8_lossy(&buf).into_owned();
+        let (head, body) = text.split_once("\r\n\r\n").unwrap_or((&text, ""));
+        let status = head.lines().next().unwrap_or("").to_string();
+        (status, body.to_string())
+    };
+    let (status, body) = request(b"GET / HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n");
+    assert!(status.contains("200"), "{status}");
+    assert!(body.contains("一键诊断"));
+    assert!(body.contains("re-log-triage"));
+    assert!(!body.contains("https://"));
+    let (status, body) = request(b"GET /healthz HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n");
+    assert!(status.contains("200"));
+    assert!(body.contains("\"ok\":true"));
+
+    let post = |payload: &serde_json::Value| -> (String, serde_json::Value) {
+        let body = payload.to_string();
+        let raw = format!("POST /api/diagnose HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}", body.len(), body);
+        let (status, out) = request(raw.as_bytes());
+        (status, serde_json::from_str(&out).unwrap_or(serde_json::Value::Null))
+    };
+    use base64::Engine;
+    let log_text = std::fs::read_to_string(fixture("env_and_signals.log")).unwrap();
+    let dump_b64 = base64::engine::general_purpose::STANDARD.encode(std::fs::read(fixture("sample_crash.dmp")).unwrap());
+    let (status, data) = post(&serde_json::json!({
+        "persona": "player",
+        "log": {"filename": "../env_and_signals.log", "text": log_text},
+        "dump": {"filename": "reframework_crash.dmp", "data_base64": dump_b64}
+    }));
+    assert!(status.contains("200"), "{status} {data}");
+    assert_eq!(data["report"]["top_finding_id"], "crash-in-plugin");
+    assert_eq!(data["report"]["persona"], "player");
+    assert_eq!(data["report"]["suspects"][0]["name"], "my_mod.dll");
+    assert!(data["html"].as_str().unwrap().contains("my_mod.dll"));
+    assert!(data["report"].get("retest").is_some());
+    // author mode with a skipped plugin
+    let (status, data) = post(&serde_json::json!({
+        "persona": "author", "mod": "bad",
+        "log": {"filename": "env_and_signals.log", "text": log_text}
+    }));
+    assert!(status.contains("200"));
+    assert_eq!(data["report"]["top_finding_id"], "author-mod-not-loaded");
+    // dump only
+    let (status, data) = post(&serde_json::json!({
+        "dump": {"filename": "reframework_crash.dmp", "data_base64": base64::engine::general_purpose::STANDARD.encode(std::fs::read(fixture("sample_crash.dmp")).unwrap())}
+    }));
+    assert!(status.contains("200"));
+    assert_eq!(data["report"]["mode"], "dump-only");
+    // invalid requests
+    let (status, data) = post(&serde_json::json!({"persona": "player"}));
+    assert!(status.contains("400"));
+    assert!(data["error"].as_str().unwrap().contains("provide a log"));
+    let (status, data) = post(&serde_json::json!({"log": {"filename": "x.log", "text": "hi"}, "dump": {"filename": "x.dmp", "data_base64": "not base64!!"}}));
+    assert!(status.contains("400"));
+    assert!(data["error"].as_str().unwrap().contains("base64"));
+    let (status, _) = request(b"GET /missing HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n");
+    assert!(status.contains("404"));
+    drop(handle);
+}
+
+#[test]
 fn summary_has_no_markdown_markers() {
     let r = analyze_log("env_and_signals.log");
     let text = re_log_triage_rs::render::render_analysis_summary(&r);

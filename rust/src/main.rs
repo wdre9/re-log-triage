@@ -4,15 +4,19 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use re_log_triage_rs::diagnose::DiagOptions;
-use re_log_triage_rs::{check, compare, diagnose, parser, render, win_events};
+use re_log_triage_rs::{check, compare, diagnose, parser, render, webui, win_events};
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 fn usage() -> String {
     format!(
         "re-log-triage (Rust rewrite) {VERSION}\n\
-Offline triage and diagnosis for REFramework logs. Stage 4 of the Rust port.\n\n\
-USAGE:\n  re-log-triage diagnose [LOG] [--dump PATH] [--before OLD] [OPTIONS]\n  re-log-triage analyze [LOG] [OPTIONS]\n  re-log-triage compare BEFORE AFTER [OPTIONS]\n  re-log-triage check LOG [--before OLD] [OPTIONS]\n  re-log-triage --version\n\n\
+Offline triage and diagnosis for REFramework logs. Stage 5 of the Rust port.\n\n\
+USAGE:\n  re-log-triage ui [--port 8765] [--no-open]      one-click local web UI (no Python)\n\
+  re-log-triage diagnose [LOG] [--dump PATH] [--before OLD] [OPTIONS]\n  re-log-triage analyze [LOG] [OPTIONS]\n  re-log-triage compare BEFORE AFTER [OPTIONS]\n  re-log-triage check LOG [--before OLD] [OPTIONS]\n  re-log-triage --version\n\n\
+UI: serves a self-contained page on http://127.0.0.1:<port>/ with drag-and-drop for a log,\n\
+an optional older log and an optional crash dump, player/author modes, and a one-click\n\
+diagnosis report (plus downloadable HTML card). No Python, no external network.\n\n\
 DIAGNOSE (one-shot evidence-based diagnosis: verdict, confidence, evidence, next steps):\n  --dump PATH        attach a crash dump (or diagnose a dump alone without LOG)\n\
   --before OLD       compare LOG against an older log and include regressions\n\
   --for player|author  output persona (default: player; author = mod developer debugging their mod)\n\
@@ -381,6 +385,26 @@ fn cmd_diagnose(args: &[String]) -> Result<u8, String> {
     Ok(0)
 }
 
+fn cmd_ui(args: &[String]) -> Result<u8, String> {
+    let mut port: u16 = 8765;
+    let mut open_browser = true;
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--port" => {
+                let v = value_arg(args, &mut i, "--port")?;
+                port = v.parse::<u16>().map_err(|_| "--port must be a number between 0 and 65535".to_string())?;
+            }
+            "--no-open" => open_browser = false,
+            other if other.starts_with('-') => return Err(format!("unknown option '{other}'")),
+            other => return Err(format!("unexpected argument '{other}'")),
+        }
+        i += 1;
+    }
+    webui::serve(port, open_browser)?;
+    Ok(0)
+}
+
 fn run() -> Result<u8, String> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.is_empty() || args.iter().any(|a| a == "-h" || a == "--help") {
@@ -392,6 +416,7 @@ fn run() -> Result<u8, String> {
         return Ok(0);
     }
     match args[0].as_str() {
+        "ui" => cmd_ui(&args[1..]),
         "diagnose" => cmd_diagnose(&args[1..]),
         "analyze" => cmd_analyze(&args[1..]),
         "compare" => cmd_compare(&args[1..]),

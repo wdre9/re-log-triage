@@ -2,6 +2,13 @@
 
 This file records what was deliberately left for later. Nothing here is promised for a specific release; items move into code only when a real triage task needs them.
 
+## Done in v0.12.0 (Rust rewrite stage 5: one-click local UI + portable Windows binary)
+
+- New `ui` subcommand (webui.rs, pure Rust std HTTP server + base64): serves a self-contained bilingual page on 127.0.0.1 (default port 8765, `--port`, `--no-open`) with player/author mode switch, author mod-name input, drag-and-drop slots (log, optional older log, optional reframework_crash.dmp), optional live Windows event query and path sanitisation toggles, one-click Diagnose, in-page report rendering and a "Download HTML card" button. `POST /api/diagnose` -> `{report, html}`, `GET /healthz`; loopback only, size caps, JSON 400/404 errors.
+- Static CRT Windows build (`rust/.cargo/config.toml`) -> single 3.4 MB `re-log-triage.exe` importing only Windows system DLLs; attached as release asset `re-log-triage-windows-x64.exe` (download and run, no Python / no VC++ redistributable).
+- Verification: cargo test 15/15 (live localhost UI test); `work/auto/rust_ui_eval.py` 15/15 HTTP checks against the release binary (self-contained page, player env plugin crash with strong suspect + retest wording, author skipped plugin, real re4-original log + 2.1 MB dump upload, live Windows events path, A/B retest compare, bad input -> 400); parity 25/25 and diagnose eval 15/15 unchanged.
+- Next: Markdown/HTML full renderers, matrix + config probing, stackwalk, Linux release asset, README install switch to the Rust binary.
+
 ## Done in v0.11.0 (Rust rewrite stage 4: persona diagnosis + Windows events)
 
 - `diagnose --for player|author [--mod NAME]` with attribution (`side`, `owner`, `proof`) on every finding; player mode: cautious suspect ranking (strong = faulting module / managed event frame naming a plugin; loaded; skipped), "disable first, move it out, do not delete; confirm with retest" wording, A/B `resolution-confirmed` rule when a fault group disappears after a plugin is no longer loaded; author mode: "Your mod" framing, `author-mod-not-loaded` (skipped plugin reason e.g. Access is denied), `author-mod-not-observed`, mod-side knowledge rule for repeated call-path exceptions (check `self`/`this` argument), REFramework version/TDB change finding between runs.

@@ -4,11 +4,23 @@ Offline triage reports for REFramework logs. Point it at `re2_framework_log.txt`
 
 REFramework asks users to upload the whole log, but a single log can contain hundreds of repeated `Call stack:` dumps. `re-log-triage` separates the noise from the signal without running the game or sending anything over the network.
 
-Status: **v0.11.0 — Rust rewrite stage 4: player/author diagnosis, suspect ranking, retest closure, Windows events** (the Python package remains the reference implementation at 0.8.1 and is validated against real REFramework logs from RE4, Dragons Dogma 2, the in-game `rftest` suites, real `reframework_crash.dmp` files, real Windows Application events from a CoreCLR finalizer crash, a 5-run RE4 experiment for REFramework PR #1923 and real issue bundles).
+Status: **v0.12.0 — Rust rewrite stage 5: one-click local UI (`re-log-triage ui`) + portable Windows binary** (the Python package remains the reference implementation at 0.8.1 and is validated against real REFramework logs from RE4, Dragons Dogma 2, the in-game `rftest` suites, real `reframework_crash.dmp` files, real Windows Application events from a CoreCLR finalizer crash, a 5-run RE4 experiment for REFramework PR #1923 and real issue bundles).
 
 ## Rust rewrite (`rust/`)
 
-The tool is being rewritten in Rust in `rust/` (`re-log-triage-rs`, binary `re-log-triage`), stage by stage, with the Python version kept as the test oracle. The Rust binary is self-contained: users will download one executable and need no Python. **Stage 4 (this release, crate 0.4.0)** turns the diagnosis engine toward two real audiences and adds Windows event evidence:
+The tool is being rewritten in Rust in `rust/` (`re-log-triage-rs`, binary `re-log-triage`), stage by stage, with the Python version kept as the test oracle. The Rust binary is self-contained: **download one executable and run it, no Python needed** (Windows x64 release asset `re-log-triage-windows-x64.exe` is attached to the GitHub Release; it is built with static CRT and imports only Windows system DLLs).
+
+**Stage 5 (this release, crate 0.5.0): one-click local UI.**
+- `re-log-triage ui [--port 8765] [--no-open]` starts a pure-Rust local HTTP server on `http://127.0.0.1:8765/` serving a self-contained page (no external assets/network):
+  - switch between **"我是玩家 / I'm a player"** and **"我是模组作者 / I'm a mod author"** (author optionally enters the mod/plugin name);
+  - drag-and-drop (or click to pick) the log, an optional older log for before/after comparison and A/B retest confirmation, and an optional `reframework_crash.dmp`;
+  - optional "query Windows event log (1026/1000)" and "hide user names" checkboxes;
+  - one click on **Diagnose** shows the full report in the page (verdict, confidence, findings with attribution/evidence/actions, suspect ranking, missing evidence, next steps, retest checklist) and offers **Download HTML card**.
+- JSON API: `POST /api/diagnose` (`{persona, mod, sanitize, events, log, before, dump}`) -> `{report, html}`; `GET /healthz`. Loopback-only, 64 MiB body cap, log <= 10 MiB, dump <= 16 MiB, JSON errors for bad requests.
+- Verification: `cargo test` 15/15 (incl. live localhost UI test); `work/auto/rust_ui_eval.py` 15/15 HTTP checks against the real release binary, including a real 2.1 MB dump upload and the live Windows event query path; parity with Python for analyze/compare/check remains 25/25 and diagnose eval 15/15.
+- Still Python-only for now (next Rust stages): Markdown/HTML full report renderers (`--md`/`--html`), `matrix` + config probing, `--stackwalk`, Linux release asset.
+
+**Stage 4 (v0.11.0, crate 0.4.0)** turned the diagnosis engine toward two real audiences and added Windows event evidence:
 
 - `re-log-triage diagnose [LOG] [--dump PATH] [--before OLD] [--for player|author] [--mod NAME] [--events | --events-xml PATH]... [--event-window MIN] [--metrics PATH]... [--json PATH] [--html PATH]`
   - **Player persona (default)**: cautious suspect ranking instead of absolute blame. Strong suspects come from the faulting module in the dump or a managed stack frame naming a loaded plugin; loaded plugins / Lua scripts are listed as "loaded (no direct evidence)"; skipped plugins keep their reason. Wording is "disable X first by moving it out (do not delete) and retry", never "delete X". A new `resolution-confirmed` rule closes the loop: if a fault group disappears in a newer log after a plugin was no longer loaded, that A/B retest confirms the plugin.

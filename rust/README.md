@@ -5,11 +5,26 @@ Python reference implementation. The Python package stays the oracle for the por
 commands: every Rust stage is verified against it on shared fixtures and real logs
 before release. The Rust binary is self-contained (no Python needed).
 
-## Status: stage 4 (v0.11.0, crate 0.4.0)
+## Status: stage 5 (v0.12.0, crate 0.5.0)
 
 Ported to Rust (dependencies: `serde`, `serde_json` with `preserve_order`, `regex`,
-`sha2`, `chrono`):
+`sha2`, `chrono`, `base64`):
 
+- `ui [--port 8765] [--no-open]` — **one-click local web UI, pure Rust, no Python needed**.
+  Serves a self-contained page on `http://127.0.0.1:<port>/` (standard-library HTTP server):
+  choose player vs author mode (author can type the mod/plugin name), drag-and-drop a
+  log, an optional older log (before/after compare + A/B retest confirmation) and an
+  optional `reframework_crash.dmp`, optionally query the live Windows event log
+  (1026/1000), optionally hide user names in paths, then click **Diagnose**. The page
+  shows the diagnosis report (verdict, confidence, findings with attribution, evidence,
+  actions, suspect ranking, missing evidence, next steps, retest checklist) and offers a
+  "Download HTML card" button. API: `POST /api/diagnose` with JSON
+  `{persona, mod, sanitize, events, log:{filename,text}, before:{...}, dump:{filename,data_base64}}`
+  -> `{report, html}`; `GET /healthz`. Binds 127.0.0.1 only, no external assets/network,
+  request body capped at 64 MiB, log <= 10 MiB, dump <= 16 MiB.
+- Windows release build uses static CRT (`rust/.cargo/config.toml`), so the single
+  `re-log-triage.exe` (~3.4 MB) imports only Windows system DLLs (kernel32, ntdll,
+  ws2_32, bcryptprimitives) — download and run, no Python and no VC++ redistributable.
 - `diagnose [LOG] [--dump PATH] [--before OLD] [--for player|author] [--mod NAME]
   [--events | --events-xml PATH]... [--event-window MIN] [--metrics PATH]...
   [--json PATH] [--html PATH]` — evidence-driven diagnosis:
@@ -40,8 +55,16 @@ Ported to Rust (dependencies: `serde`, `serde_json` with `preserve_order`, `rege
 
 ## Verification
 
-- `cargo test --manifest-path rust/Cargo.toml`: 14 integration tests on the shared
-  fixtures (parser, dump, compare, check, diagnose player/author/events/retest/healthy).
+- `cargo test --manifest-path rust/Cargo.toml`: 15 integration tests on the shared
+  fixtures (parser, dump, compare, check, diagnose player/author/events/retest/healthy,
+  and a live localhost UI test covering GET /, /healthz, POST /api/diagnose for player,
+  author and dump-only requests and invalid uploads).
+- `work/auto/rust_ui_eval.py`: starts the real release binary (`ui --no-open`), checks
+  15 end-to-end HTTP assertions: page is self-contained (no external URLs), player env
+  plugin crash with strong suspect and do-not-delete wording, author skipped plugin,
+  real `re4-original` log + 2.1 MB dump uploaded over HTTP (crash-in-reframework-core
+  likely + skipped plugin finding), live Windows event query path, A/B retest
+  resolution-confirmed, non-REFramework log handling, JSON 400 error -> 15/15 pass.
 - `work/auto/rust_parity.py`: Python vs Rust on 25 cases (11 analyze incl. real
   Windows events XML attached to the 1923 log, 5 compare, 9 check) -> **25/25**
   byte-identical text and deep-equal JSON.
@@ -56,11 +79,11 @@ Ported to Rust (dependencies: `serde`, `serde_json` with `preserve_order`, `rege
 
 ## Still to port (next stages)
 
-- One-click local UI (`ui` served by the Rust binary, drag-and-drop diagnose).
 - Markdown/HTML full report renderers (`--md`, `--html`, default output) for analyze/compare.
 - `matrix` (incl. issue-bundle config discovery), `--stackwalk`.
-- Release binaries attached to GitHub Releases and switching the primary CLI to Rust
-  (then the Python package becomes test oracle / archive only).
+- Prebuilt Linux binary asset alongside the Windows x64 executable, and switching the
+  README primary install to the Rust binary (then the Python package becomes test
+  oracle / archive only). Windows x64 portable binary is attached to the v0.12.0 release.
 
 ## Build locally
 
