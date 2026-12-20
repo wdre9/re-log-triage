@@ -1,0 +1,63 @@
+# GitHub Actions template: build a re-log-triage PR evidence card from two REFramework runs
+# and (optionally) post it as a comment on an issue / PR.
+#
+# Copy to .github/workflows/pr-card.yml and adjust the log paths (inputs or the
+# `pull_request.paths` filter) to wherever your CI puts the baseline/candidate logs
+# and crash dumps. A run folder works too: pass "logs/candidate" instead of the file.
+#
+# Note on permissions: commenting with the default GITHUB_TOKEN works for
+# workflow_dispatch and same-repository pull_request events when `pull-requests: write`
+# is granted. Pull requests from forks get a read-only token; run the workflow via
+# workflow_dispatch (or use a PAT / pull_request_target with care) for those.
+name: REFramework PR evidence card
+
+on:
+  workflow_dispatch:
+    inputs:
+      baseline:
+        description: "Baseline log file or run folder"
+        required: true
+        default: "logs/baseline/re2_framework_log.txt"
+      candidate:
+        description: "Candidate log file or run folder"
+        required: true
+        default: "logs/candidate/re2_framework_log.txt"
+      issue_ref:
+        description: "Optional issue/PR to comment on (owner/repo#N or PR URL); empty = no comment"
+        required: false
+        default: ""
+  pull_request:
+    paths:
+      - "logs/**"   # change to the folder where your CI stores REFramework logs/dumps
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  pr-card:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build re-log-triage
+        run: cargo build --release --locked --manifest-path rust/Cargo.toml
+      - name: Build PR evidence card
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          BIN=rust/target/release/re-log-triage
+          BASE="${{ inputs.baseline || 'logs/baseline/re2_framework_log.txt' }}"
+          CAND="${{ inputs.candidate || 'logs/candidate/re2_framework_log.txt' }}"
+          REF="${{ inputs.issue_ref }}"
+          ARGS=(pr-card "$BASE" "$CAND" --label baseline --label candidate --out pr-card.md --json pr-card.json)
+          if [ -n "$REF" ]; then ARGS+=(--github-comment "$REF"); fi
+          "$BIN" "${ARGS[@]}"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pr-evidence-card
+          path: |
+            pr-card.md
+            pr-card.json

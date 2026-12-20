@@ -1,0 +1,7 @@
+[2026-12-20 10:00:00.000] [REFramework] [info] Previous log preserved as C:\Games\RE4\re2_framework_log.prev.txt
+[2026-12-20 10:00:00.100] [REFramework] [info] Game name: re4
+[2026-12-20 10:00:00.200] [REFramework] [info] Game Module Addr: 7ff7667b0000
+[2026-12-20 10:00:01.000] [REFramework] [info] [ScriptState] Running script C:\Games\RE4\reframework\autorun\heavy_texture_loader.lua
+[2026-12-20 10:05:30.000] [REFramework] [error] [ScriptRunner] Exception in Lua: not enough memory
+[2026-12-20 10:05:30.100] [REFramework] [error] [Allocator] std::bad_alloc while allocating 1073741824 bytes
+[2026-12-20 10:05:31.000] [REFramework] [info] The game shuts down cleanly

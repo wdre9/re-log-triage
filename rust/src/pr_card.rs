@@ -456,6 +456,109 @@ pub fn render_pr_card_markdown(card: &PrCard, version: &str) -> String {
     format!("{}\n", out.join("\n").trim_end())
 }
 
+/// Comment body (without the Markdown code fence) used for `--github-comment owner/repo#N`.
+pub fn render_pr_comment(card: &PrCard, version: &str) -> String {
+    let lines = render_paste_comment(card, version);
+    let body: Vec<String> = lines.into_iter().filter(|l| !l.trim_start().starts_with("```")).collect();
+    format!("{}\n", body.join("\n").trim())
+}
+
+/// Parse `owner/repo#123` (also accepts `https://github.com/owner/repo/pull/123` or
+/// `owner/repo/pull/123` / `owner/repo/issues/123`).
+pub fn parse_issue_ref(input: &str) -> Result<(String, String, u64), String> {
+    let text = input.trim().trim_end_matches('/');
+    let (repo_part, num_part) = if let Some((a, b)) = text.rsplit_once('#') {
+        (a, b)
+    } else if let Some((a, b)) = text.rsplit_once("/pull/") {
+        (a, b)
+    } else if let Some((a, b)) = text.rsplit_once("/issues/") {
+        (a, b)
+    } else {
+        return Err("--github-comment expects owner/repo#N (for example wdre9/REFramework#1921)".to_string());
+    };
+    let num: u64 = num_part
+        .trim()
+        .parse()
+        .map_err(|_| format!("invalid comment/PR number '{num_part}'"))?;
+    if num == 0 {
+        return Err("comment/PR number must be positive".to_string());
+    }
+    let repo_part = repo_part
+        .trim_start_matches("https://github.com/")
+        .trim_start_matches("http://github.com/")
+        .trim_end_matches('/');
+    let mut parts = repo_part.split('/');
+    let owner = parts.next().unwrap_or("").trim();
+    let repo = parts.next().unwrap_or("").trim();
+    if owner.is_empty() || repo.is_empty() || parts.next().is_some() {
+        return Err(format!("invalid repository '{repo_part}', expected owner/repo"));
+    }
+    Ok((owner.to_string(), repo.to_string(), num))
+}
+
+fn curl_quote(value: &str) -> String {
+    value.replace('\\', "\\\\").replace('"', "\\\"").replace(['\r', '\n'], "")
+}
+
+/// Post a comment to `{api_base}/repos/{repo}/issues/{number}/comments` via `curl`.
+/// The token is passed through curl's stdin config (`-K -`), never on the command line.
+pub fn post_github_comment_at(api_base: &str, repo: &str, number: u64, body: &str, token: &str) -> Result<String, String> {
+    if token.trim().is_empty() || token.contains(['\r', '\n']) {
+        return Err("GitHub token is empty or contains a newline".to_string());
+    }
+    let url = format!("{}/repos/{}/issues/{}/comments", api_base.trim_end_matches('/'), repo, number);
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let body_path = std::env::temp_dir().join(format!("rlt_gh_comment_{}_{}.json", std::process::id(), stamp));
+    let payload = serde_json::json!({ "body": body }).to_string();
+    std::fs::write(&body_path, payload).map_err(|e| format!("cannot write temp comment body: {e}"))?;
+    let config = format!(
+        "header = \"Authorization: Bearer {token}\"\nheader = \"Accept: application/vnd.github+json\"\nheader = \"X-GitHub-Api-Version: 2022-11-28\"\nheader = \"User-Agent: re-log-triage\"\nheader = \"Content-Type: application/json\"\nrequest = \"POST\"\nurl = \"{url}\"\ndata-binary = \"@{body}\"\n",
+        token = curl_quote(token.trim()),
+        url = curl_quote(&url),
+        body = curl_quote(&body_path.display().to_string()),
+    );
+    use std::io::Write as _;
+    let mut child = std::process::Command::new("curl")
+        .args(["-sS", "--fail-with-body", "-K", "-"])
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("failed to run curl (install curl or use --out and post manually): {e}"))?;
+    if let Some(mut stdin) = child.stdin.take() {
+        stdin
+            .write_all(config.as_bytes())
+            .map_err(|e| format!("cannot write curl config: {e}"))?;
+    }
+    let out = child.wait_with_output().map_err(|e| format!("curl failed: {e}"))?;
+    let _ = std::fs::remove_file(&body_path);
+    let stdout = String::from_utf8_lossy(&out.stdout).to_string();
+    if !out.status.success() {
+        let detail: String = stdout.trim().chars().take(300).collect();
+        return Err(format!(
+            "GitHub API request failed (curl exit {}): {}",
+            out.status.code().unwrap_or(-1),
+            detail
+        ));
+    }
+    let value: serde_json::Value = serde_json::from_str(&stdout)
+        .map_err(|e| format!("GitHub API returned non-JSON ({e}): {}", stdout.trim().chars().take(200).collect::<String>()))?;
+    Ok(value
+        .get("html_url")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string())
+}
+
+/// Post using `https://api.github.com` (override with `RLT_GITHUB_API` only for tests/mocks).
+pub fn post_github_comment(repo: &str, number: u64, body: &str, token: &str) -> Result<String, String> {
+    let base = std::env::var("RLT_GITHUB_API").unwrap_or_else(|_| "https://api.github.com".to_string());
+    post_github_comment_at(&base, repo, number, body, token)
+}
+
 /// Short stdout summary when `--out` writes the Markdown to a file.
 pub fn render_pr_card_status(card: &PrCard) -> String {
     let failed: Vec<&str> = card.checks.conditions.iter().filter(|c| !c.passed).map(|c| c.name.as_str()).collect();

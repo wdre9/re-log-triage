@@ -1,0 +1,66 @@
+0024:trace:seh:dispatch_exception code=c0000005 flags=0 addr=00007FF600001010 ip=7ff600001010
+0024:trace:seh:dispatch_exception  rip=00007FF600001010 rcx=0000000000000001
+0024:trace:seh:dispatch_exception code=c0000005 flags=0 addr=00007FF600001010 ip=7ff600001010
+0024:trace:seh:dispatch_exception  rip=00007FF600001010 rcx=0000000000000001
+0024:trace:seh:dispatch_exception code=c0000005 flags=0 addr=00007FF600001010 ip=7ff600001010
+0024:trace:seh:dispatch_exception  rip=00007FF600001010 rcx=0000000000000001
+0024:trace:seh:dispatch_exception code=c0000005 flags=0 addr=00007FF600001010 ip=7ff600001010
+0024:trace:seh:dispatch_exception  rip=00007FF600001010 rcx=0000000000000001
+0024:trace:seh:dispatch_exception code=c0000005 flags=0 addr=00007FF600001010 ip=7ff600001010
+0024:trace:seh:dispatch_exception  rip=00007FF600001010 rcx=0000000000000001
+0024:trace:seh:dispatch_exception code=c0000005 flags=0 addr=00007FF600001010 ip=7ff600001010
+0024:trace:seh:dispatch_exception  rip=00007FF600001010 rcx=0000000000000001
+0024:trace:seh:dispatch_exception code=c0000005 flags=0 addr=00007FF600001010 ip=7ff600001010
+0024:trace:seh:dispatch_exception  rip=00007FF600001010 rcx=0000000000000001
+0024:trace:seh:dispatch_exception code=c0000005 flags=0 addr=00007FF600001010 ip=7ff600001010
+0024:trace:seh:dispatch_exception  rip=00007FF600001010 rcx=0000000000000001
+0024:trace:seh:dispatch_exception code=c0000005 flags=0 addr=00007FF600001010 ip=7ff600001010
+0024:trace:seh:dispatch_exception  rip=00007FF600001010 rcx=0000000000000001
+0024:trace:seh:dispatch_exception code=c0000005 flags=0 addr=00007FF600001010 ip=7ff600001010
+0024:trace:seh:dispatch_exception  rip=00007FF600001010 rcx=0000000000000001
+0024:trace:seh:dispatch_exception code=c0000005 flags=0 addr=00007FF600001010 ip=7ff600001010
+0024:trace:seh:dispatch_exception  rip=00007FF600001010 rcx=0000000000000001
+0024:trace:seh:dispatch_exception code=c0000005 flags=0 addr=00007FF600001010 ip=7ff600001010
+0024:trace:seh:dispatch_exception  rip=00007FF600001010 rcx=0000000000000001
+0024:trace:seh:dispatch_exception code=c0000005 flags=0 addr=00007FF600001010 ip=7ff600001010
+0024:trace:seh:dispatch_exception  rip=00007FF600001010 rcx=0000000000000001
+0024:trace:seh:dispatch_exception code=c0000005 flags=0 addr=00007FF600001010 ip=7ff600001010
+0024:trace:seh:dispatch_exception  rip=00007FF600001010 rcx=0000000000000001
+0024:trace:seh:dispatch_exception code=c0000005 flags=0 addr=00007FF600001010 ip=7ff600001010
+0024:trace:seh:dispatch_exception  rip=00007FF600001010 rcx=0000000000000001
+0024:trace:seh:dispatch_exception code=c0000005 flags=0 addr=00007FF600001010 ip=7ff600001010
+0024:trace:seh:dispatch_exception  rip=00007FF600001010 rcx=0000000000000001
+0024:trace:seh:dispatch_exception code=c0000005 flags=0 addr=00007FF600001010 ip=7ff600001010
+0024:trace:seh:dispatch_exception  rip=00007FF600001010 rcx=0000000000000001
+0024:trace:seh:dispatch_exception code=c0000005 flags=0 addr=00007FF600001010 ip=7ff600001010
+0024:trace:seh:dispatch_exception  rip=00007FF600001010 rcx=0000000000000001
+0024:trace:seh:dispatch_exception code=c0000005 flags=0 addr=00007FF600001010 ip=7ff600001010
+0024:trace:seh:dispatch_exception  rip=00007FF600001010 rcx=0000000000000001
+0024:trace:seh:dispatch_exception code=c0000005 flags=0 addr=00007FF600001010 ip=7ff600001010
+0024:trace:seh:dispatch_exception  rip=00007FF600001010 rcx=0000000000000001
+0024:trace:seh:dispatch_exception code=c0000005 flags=0 addr=00007FF600001010 ip=7ff600001010
+0024:trace:seh:dispatch_exception  rip=00007FF600001010 rcx=0000000000000001
+0024:trace:seh:dispatch_exception code=c0000005 flags=0 addr=00007FF600001010 ip=7ff600001010
+0024:trace:seh:dispatch_exception  rip=00007FF600001010 rcx=0000000000000001
+0024:trace:seh:dispatch_exception code=c0000005 flags=0 addr=00007FF600001010 ip=7ff600001010
+0024:trace:seh:dispatch_exception  rip=00007FF600001010 rcx=0000000000000001
+0024:trace:seh:dispatch_exception code=c0000005 flags=0 addr=00007FF600001010 ip=7ff600001010
+0024:trace:seh:dispatch_exception  rip=00007FF600001010 rcx=0000000000000001
+0024:trace:seh:dispatch_exception code=c0000005 flags=0 addr=00007FF600001010 ip=7ff600001010
+0024:trace:seh:dispatch_exception  rip=00007FF600001010 rcx=0000000000000001
+0024:trace:seh:dispatch_exception code=c0000005 flags=0 addr=00007FF600001010 ip=7ff600001010
+0024:trace:seh:dispatch_exception  rip=00007FF600001010 rcx=0000000000000001
+0024:trace:seh:dispatch_exception code=c0000005 flags=0 addr=00007FF600001010 ip=7ff600001010
+0024:trace:seh:dispatch_exception  rip=00007FF600001010 rcx=0000000000000001
+0024:trace:seh:dispatch_exception code=c0000005 flags=0 addr=00007FF600001010 ip=7ff600001010
+0024:trace:seh:dispatch_exception  rip=00007FF600001010 rcx=0000000000000001
+0024:trace:seh:dispatch_exception code=c0000005 flags=0 addr=00007FF600001010 ip=7ff600001010
+0024:trace:seh:dispatch_exception  rip=00007FF600001010 rcx=0000000000000001
+0024:trace:seh:dispatch_exception code=c0000005 flags=0 addr=00007FF600001010 ip=7ff600001010
+0024:trace:seh:dispatch_exception  rip=00007FF600001010 rcx=0000000000000001
+0024:trace:seh:dispatch_exception code=c0000005 flags=0 addr=00000001401C85C2 ip=1401C85C2
+0024:trace:seh:dispatch_exception  info[0]=0000000000000000
+0024:trace:seh:dispatch_exception  info[1]=0000000000000042
+0024:trace:seh:dispatch_exception  rip=00000001401C85C2 rsp=0000000000A1E2F0 rcx=0000000000000000
+0024:warn:seh:virtual_unwind backtrace: 00000001401C85C2: L"C:\Games\RE4\re4.exe" + 0x1c85c2.
+0024:warn:seh:virtual_unwind backtrace: 00007FFE12340000: L"C:\windows\system32\KERNEL32.dll" + 0x1234.

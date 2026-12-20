@@ -39,6 +39,12 @@ re-log-triage diagnose --auto --scan-dir E:\Dev\rftest-bench
 re-log-triage diagnose re2_framework_log.txt --dump reframework_crash.dmp --html card.html
 re-log-triage diagnose new.log --before old.log --json report.json
 
+# Run bundles: drop a whole folder or run ZIP (log + dump + prev log + config pair + Wine trace auto-attached),
+# or attach companions next to a single log; Wine/Proton (incl. macOS GPTK) WINEDEBUG=+seh stderr traces are parsed too
+re-log-triage diagnose E:\logs\run-with-crash --html card.html
+re-log-triage analyze run-bundle.zip --md report.md
+re-log-triage diagnose re2_framework_log.txt --auto-evidence --wine-log wine_seh.log --summary
+
 # Reports (default stdout is Markdown; write files explicitly)
 re-log-triage analyze re2_framework_log.txt --md report.md --html report.html --json report.json
 re-log-triage analyze re2_framework_log.txt --summary
@@ -64,6 +70,8 @@ re-log-triage matrix run-master run-pr --md matrix.md --html matrix.html --json 
 # One command for PR evidence: compare + matrix evidence + PR check gate + paste-ready PR comment
 # (first run = baseline; exit 0 = ready, 1 = a check failed, 2 = usage error)
 re-log-triage pr-card run-master run-pr --label master --label pr --out evidence.md --json evidence.json
+# Also post the paste-ready comment to an issue/PR (needs curl and GH_TOKEN / GITHUB_TOKEN; see docs/integrations/)
+re-log-triage pr-card run-master run-pr --out evidence.md --github-comment wdre9/REFramework#1921
 
 # Optional extras
 re-log-triage analyze log.txt --dump reframework_crash.dmp --stackwalk --summary   # needs: cargo install minidump-stackwalk
@@ -87,7 +95,8 @@ Windows binaries carry PE version metadata (`FileVersion`, `ProductName`, `FileD
 
 - Diagnosis findings carry a confidence, an attribution (`side` / `owner` / `proof`) and an evidence `basis` (`observed` / `inferred` / `assumed`) plus a claim `class` (`bug` / `suspicion` / `info`). A `confirmed` finding whose basis is not `observed` is downgraded to `likely`.
 - Run-level test issues (stale/missing `rftest_plugin.dll` helpers, a run cut off before `TerminateScene`, a crash in `summary.json`, `summary.json` disagreeing with parsed suites, SKIPs without a reason) are reported as warnings and `test_anomalies`; the first ones also become findings routed to `environment` instead of `tests-failed`.
-- Evaluation: `scripts/eval/golden_check.py` compares 23 recorded outputs; `scripts/eval/rust_diagnose_eval.py` reports top-1, contact, healthy-negative recall, confirmed precision/recall and per-finding precision/recall, supports `--split dev|heldout` and `--thresholds FILE` (CI uses `scripts/eval/thresholds.json` for the fixture layer). Local real-log corpora stay on the maintainer machine.
+- Evaluation: `scripts/eval/golden_check.py` compares 24 recorded outputs; `scripts/eval/rust_diagnose_eval.py` reports top-1, contact, healthy-negative recall, confirmed precision/recall and per-finding precision/recall, supports `--split dev|heldout`, `--thresholds FILE` (CI uses `scripts/eval/thresholds.json` for the fixture layer) and `--summary-md FILE` for release-note tables; `scripts/eval/add_case.py` appends/relabels corpus cases (label-first workflow). Local real-log corpora stay on the maintainer machine.
+- v0.22 adds Wine/Proton `+seh` traces (handled-exception floods vs unwound crash events), run-folder/ZIP bundles with automatic evidence, a crash timeline ("last changes before the end"), new rules (`d3d-device-lost`, `gpu-driver-reset`, `out-of-memory`, `plugin-duplicate`, `third-party-module`, `wine-crash`, `wine-exception-flood`), a `matrix` platform column and `pr-card --github-comment`.
 
 ## When to trust which confidence
 

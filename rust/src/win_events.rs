@@ -251,7 +251,27 @@ pub fn query_windows_events(sanitize: bool) -> Result<Vec<WindowsEvent>, String>
         ));
     }
     let text = String::from_utf8_lossy(&output.stdout);
-    parse_events_xml(&text, sanitize)
+    let mut events = parse_events_xml(&text, sanitize)?;
+    // Display driver resets (TDR) live in the System channel as Display 4101 / nvlddmkm / amdkmdag.
+    let gpu = std::process::Command::new("wevtutil")
+        .args([
+            "qe",
+            "System",
+            "/q:*[System[(EventID=4101)]]",
+            "/f:xml",
+            "/rd:true",
+            "/c:200",
+        ])
+        .output();
+    if let Ok(out) = gpu {
+        if out.status.success() {
+            let gpu_text = String::from_utf8_lossy(&out.stdout);
+            if let Ok(gpu_events) = parse_events_xml(&gpu_text, sanitize) {
+                events.extend(gpu_events);
+            }
+        }
+    }
+    Ok(events)
 }
 
 pub fn collect_events(
@@ -284,11 +304,30 @@ pub fn collect_events(
     Ok(unique)
 }
 
+/// Display-driver reset (TDR) events: System channel `Display` 4101 or any event whose text names
+/// a stopped-responding display driver. These are system-wide (no application name), so they are
+/// matched by time window only.
+pub fn is_gpu_event(event: &WindowsEvent) -> bool {
+    let text = format!("{} {} {}", event.provider, event.description, event.summary).to_lowercase();
+    let provider_text = format!("{} {}", event.provider, event.description).to_lowercase();
+    (event.event_id == 4101
+        && (provider_text.contains("display")
+            || provider_text.contains("nvlddmkm")
+            || provider_text.contains("amdkmdag")
+            || provider_text.contains("igfx")
+            || provider_text.contains("dxgkrnl")))
+        || text.contains("display driver stopped responding")
+        || text.contains("display driver has stopped working")
+        || text.contains("video tdr failure")
+        || text.contains("video hardware error")
+}
+
 pub fn is_crash_event(event: &WindowsEvent) -> bool {
     (event.provider == ".NET Runtime" && event.event_id == 1026 && !event.stack.is_empty())
         || (event.provider == "Application Error"
             && event.event_id == 1000
             && !event.faulting_module.is_empty())
+        || is_gpu_event(event)
 }
 
 pub fn describe_event(event: &WindowsEvent) -> String {
@@ -341,13 +380,15 @@ pub fn select_matching_events(
         if event_dt > end_utc + delta || event_dt < end_utc - grace {
             continue;
         }
-        let app = event.application.to_lowercase();
-        if !game_prefix.is_empty() {
-            if !app.starts_with(&game_prefix) {
+        if !is_gpu_event(event) {
+            let app = event.application.to_lowercase();
+            if !game_prefix.is_empty() {
+                if !app.starts_with(&game_prefix) {
+                    continue;
+                }
+            } else if app.is_empty() {
                 continue;
             }
-        } else if app.is_empty() {
-            continue;
         }
         matched.push(event.clone());
     }

@@ -1,0 +1,9 @@
+[2026-12-20 10:00:00.000] [REFramework] [info] Previous log preserved as C:\Games\RE4\re2_framework_log.prev.txt
+[2026-12-20 10:00:00.100] [REFramework] [info] Game name: re4
+[2026-12-20 10:00:00.200] [REFramework] [info] Game Module Addr: 7ff7667b0000
+[2026-12-20 10:00:00.300] [REFramework] [info] Game Module Size: e405000
+[2026-12-20 10:00:01.000] [REFramework] [info] [PluginLoader] Loaded C:\Games\RE4\reframework\plugins\good.dll
+[2026-12-20 10:00:02.000] [REFramework] [info] [ScriptState] Running script C:\Games\RE4\reframework\autorun\test.lua
+[2026-12-20 10:00:12.000] [REFramework] [error] [D3D12] Present failed: DXGI_ERROR_DEVICE_REMOVED (0x887a0005)
+[2026-12-20 10:00:12.100] [REFramework] [error] [D3D12] CreateCommittedResource failed: DXGI_ERROR_DEVICE_REMOVED
+[2026-12-20 10:00:12.900] [REFramework] [info] The game shuts down cleanly

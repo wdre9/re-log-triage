@@ -6,7 +6,8 @@ fixtures live in `fixtures/` and expected Rust outputs in `golden.json`.
 | Script | What it does | Needs real logs? |
 |---|---|---|
 | `golden_check.py` | Runs `analyze`, `compare` and `check` on every fixture case and compares summary, JSON, Markdown, HTML (and check exit code/stdout) against `golden.json`. Only the version string and generated-at timestamp are normalized. | no |
-| `rust_diagnose_eval.py` | Runs `diagnose` on the labelled corpus (expected top finding, confidence, healthy, persona, contact) and prints a stratified accuracy/calibration report. Fixture cases always run; real cases run with `--bench-dir` when present; `--extra-cases FILE` appends a local labelled corpus without committing logs. | optional |
+| `rust_diagnose_eval.py` | Runs `diagnose` on the labelled corpus (expected top finding, confidence, healthy, persona, contact) and prints a stratified accuracy/calibration report. Fixture cases always run; real cases run with `--bench-dir` when present; `--extra-cases FILE` appends a local labelled corpus without committing logs. `--summary-md FILE` writes a Markdown headline + per-finding precision/recall table for release notes. | optional |
+| `add_case.py` | Appends (or `--replace`s) one labelled case in an `--extra-cases` corpus JSON (`--log`, `--extra-arg` repeatable, `--top`/`--healthy`, `--confidence`, `--contact`, `--persona`, `--split dev|heldout`). Label-first helper: set the label before running the eval on held-out cases. | no |
 | `rust_ui_eval.py` | End-to-end HTTP checks of the local UI: token/Host/Origin, idle exit, auto-discovery with fake game folders, ask card, infrastructure suspects, backup/undo actions, baseline retest, config-pair payload/guards (v0.19.0), collapsed manual section and bilingual behaviour (`?lang=en` page with zero CJK, `?lang=zh` Chinese labels + English terms, `ui --lang zh`, API `lang=en|zh`). Fixture layer 49 checks; real-log layer adds 3 (real 2.1 MB dump + live Windows events) = 52. | optional |
 
 ## Commands
@@ -79,7 +80,18 @@ falls below a floor (`min_cases`, `min_pass_rate`, `min_top1_accuracy`,
 layer. The report also prints confirmed recall and per-finding top-1
 precision/recall.
 
-At v0.21.0 the local labelled corpus is 55 cases: dev 31 (8 fixture + 6 built-in
+Label-first workflow for new logs (v0.22+): add the case with its expected label
+first, using `add_case.py`, before looking at any tool output on held-out data:
+
+```bash
+python scripts/eval/add_case.py extra_corpus.json --name wine_flood_case \
+  --log C:/runs/a/re2_framework_log.txt --extra-arg --wine-log --extra-arg C:/runs/a/wine_seh.log \
+  --top wine-crash --confidence confirmed --contact environment --split heldout
+# relabel later (e.g. after a fixture was wrong): same command + --replace
+```
+
+`heldout` cases are scored once; iterate rules only on `dev` cases. At v0.21.0 the
+local labelled corpus is 55 cases: dev 31 (8 fixture + 6 built-in
 real + 17 older real logs) and held-out 24 (new real logs: PR #1920/#1921 runs,
 evidence/probe logs, dump-only and a mismatched-dump case, RE4 TDB 71 + RE9 TDB 83
 + DD2 TDB 83; no Linux/Proton log was available locally). Both splits scored

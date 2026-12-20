@@ -295,11 +295,17 @@ pub struct AnalysisResult {
     /// `[IntegrityCheckBypass] NtProtectVirtualMemory ... failed with ...` lines (pre-existing noise in #1902 logs).
     #[serde(default, skip_serializing_if = "is_zero_usize")]
     pub nt_protect_failures: usize,
+    /// Same plugin filename loaded from two or more different paths (double-hook / conflict risk).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub duplicate_plugins: Vec<DuplicatePlugin>,
     pub environment: EnvironmentInfo,
     pub event_groups: Vec<LogEventGroup>,
     pub sidecar: Vec<SidecarMetrics>,
     pub crash_dump: Option<CrashDumpInfo>,
     pub windows_events: Vec<WindowsEvent>,
+    /// Parsed Wine/Proton `+seh` trace (stderr) attached from `--wine-log` or a sibling log file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wine_trace: Option<WineTraceSummary>,
     pub warnings: Vec<String>,
     pub avg_invoke_block_lines: Option<f64>,
     pub median_invoke_block_lines: Option<f64>,
@@ -380,6 +386,10 @@ pub struct MatrixRow {
     pub label: String,
     pub source_name: String,
     pub log_path: String,
+    /// Runtime platform inferred for this row (`wine`/`proton` when a Wine `+seh` trace or
+    /// wine-named log is present); empty for native Windows runs.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub platform: String,
     pub dump_source: String,
     pub game: String,
     pub tdb_version: String,
@@ -454,6 +464,71 @@ pub struct MatrixResult {
     pub rows: Vec<MatrixRow>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub evidence: Option<MatrixEvidence>,
+}
+
+/// A Wine/Proton `+seh` exception dispatch grouped by (thread, code, address).
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct WineExceptionGroup {
+    pub thread: String,
+    pub code: String,
+    pub addr: String,
+    pub count: usize,
+    /// The group went through an unwind/backtrace at least once (crash candidate, not a handled loop).
+    pub unwound: bool,
+}
+
+/// One Wine `+seh` `dispatch_exception` that produced an unwind backtrace.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct WineCrashEvent {
+    pub thread: String,
+    pub code: String,
+    pub addr: String,
+    pub ip: String,
+    pub info: Vec<String>,
+    pub registers: std::collections::BTreeMap<String, String>,
+    /// `module + 0xoffset` frames from `virtual_unwind backtrace` (nearest first, capped).
+    pub backtrace: Vec<String>,
+}
+
+/// Summary of a Wine/Proton `WINEDEBUG=+seh` stderr trace.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct WineTraceSummary {
+    pub source_name: String,
+    pub sha256: String,
+    pub size_bytes: u64,
+    pub total_lines: usize,
+    pub seh_lines: usize,
+    pub total_dispatches: usize,
+    /// Repeated dispatches at the same (thread, code, addr), highest count first. These are
+    /// usually handled exceptions spinning in a loop (stutter/performance), not the fatal crash.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub flood_groups: Vec<WineExceptionGroup>,
+    /// Dispatches covered by `flood_groups`.
+    #[serde(default)]
+    pub flood_total: usize,
+    /// Dispatches that produced an unwind backtrace (fatal crash candidates).
+    #[serde(default)]
+    pub unwound_total: usize,
+    /// Unwound exceptions with a backtrace (usually the fatal crash), last ones first kept.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub crash_events: Vec<WineCrashEvent>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub notes: Vec<String>,
+}
+
+/// One plugin filename observed loading from multiple distinct paths.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct DuplicatePlugin {
+    pub name: String,
+    pub paths: Vec<String>,
+}
+
+/// One timestamped (or trailing) entry in the "crash timeline / last changes" view.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct TimelineEntry {
+    pub timestamp: String,
+    pub kind: String,
+    pub text: String,
 }
 
 pub fn dump_category_label(category: &str) -> &str {

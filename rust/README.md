@@ -4,8 +4,9 @@ This directory contains the Rust implementation of `re-log-triage`, the only
 implementation on `main` (the 0.8.1 Python reference is archived on branch/tag
 `python-reference-v0.8.1`). The Rust binary is self-contained (no Python needed).
 
-## Status: v0.21.1 (crate 0.21.1) — Rust-only main
+## Status: v0.22.0 (crate 0.22.0) — Rust-only main
 
+- **v0.22.0**: Wine/Proton (`WINEDEBUG=+seh`, incl. macOS GPTK) trace parsing (`wine.rs`: handled-exception floods + unwound crash events with registers/backtraces; `--wine-log PATH` or auto-detected `wine_seh.log`; summary warnings, `compare` wine metrics, `wine-crash` / `wine-exception-flood` findings). Run bundles: `analyze`/`diagnose` accept a log, a run folder or a `.zip` of a run folder, `--auto-evidence` attaches sibling dump/prev log/config pair/Wine trace and picks the dump matching the log's last exception when several exist. Crash timeline (`timeline.rs`: exceptions, fault groups, scripts, errors, noise, Windows events, Wine, dump, config changes) in report JSON/text/HTML and UI cards with copy button. New rules with fixtures + controls: `d3d-device-lost`, `gpu-driver-reset` (Windows Display 4101, live `--events` also queries System 4101), `out-of-memory`, `plugin-duplicate` (`duplicate_plugins`), `third-party-module` (plugins / ReShade / DXVK only in dumps). `matrix` platform column (`wine/proton` / `windows`). `pr-card --github-comment owner/repo#N` posts the paste-ready comment via curl (token from `GH_TOKEN`/`GITHUB_TOKEN`, stdin config) + `docs/integrations/github-actions-pr-card.yml`. Corpus tooling: `scripts/eval/add_case.py`, `rust_diagnose_eval.py --summary-md`, fixture layer 13 cases. Tests: cargo test 77/77; golden 24; diagnose fixtures 13/13; local dev 36/36, held-out 24/24; UI 49/49.
 - **v0.21.1**: targeted counters for REFramework issue #1902 logs: `job_restores` (`Restored descriptor ... in job func validation`), `job_restore_skips` (debug `Skipped stale restore` lines), `nt_protect_failures` (`[IntegrityCheckBypass] NtProtectVirtualMemory ... failed with ...`); shown in summary/Markdown only when non-zero and added to `compare`/`pr-card` metrics when either log has them. Fixture `job_restores.log`; golden 24 cases; cargo test 63/63.
 - **v0.21.0**: UI evidence tags & test-environment banner (HTML + page JS, English page still zero-CJK) + single-mode compare hint; diagnose `missing_evidence_hints` ("How to collect") in JSON/text/HTML; `vtable_restores` (`[REVTableHook] Restoring method ...`) and `skipped_fonts` (`[REFrameworkConfig] Skipping font ...` + `font-skipped` info finding); runner `summary.json` suite counts cross-checked against parsed results (`summary-mismatch`, pending counted as fail by the runner, included in `test-infra`). Eval: `--split dev|heldout`, `--summary-json`, `--thresholds` (CI `scripts/eval/thresholds.json`), confirmed recall and per-finding precision/recall; local corpus 55 cases (dev 31 / held-out 24, both 100% on this run). Golden 23 cases; cargo test 62/62.
 - **v0.20.0**: PR-review follow-ups + one-command PR evidence. Parser accepts REFramework PR #1921 suppressed repeats `(caller <hex>, repeat <n>; ...)` next to the old `(repeat; ...)` shape, groups them by RIP + caller (`caller` / `last_repeat` fields) and `compare` adds `fault_occurrences` = dumps + suppressed when suppression is present. `analyze_file` reads `reframework/data/rftest/results/*.json` as the contract (falls back to log lines; pending `FAIL` placeholders become `PENDING`), reads the runner's `summary.json` for a `crash` → `run-crashed`, and `test_anomalies` classifies `helper-missing`, `run-incomplete`, `run-crashed`, `expected-skip` and `skip-unexplained`, producing warnings and `test-helper-missing` / `run-incomplete` diagnose findings routed to `environment`. New checks: `test-infra`, `run-incomplete` (single), `test-weakened`, `skip-growth`, `test-count-drop` (compare). `matrix` adds an Evidence card (first run = baseline). New `pr-card BASELINE CANDIDATE... [--out md] [--json] [--checks]` runs compare + matrix evidence + the 6-check PR gate and renders a Markdown card with a paste-ready PR comment (exit 0 ready / 1 not ready / 2 usage). `Finding` gains `basis` (`observed`/`inferred`/`assumed`) and `claim_class` (`bug`/`suspicion`/`info`), with `confirmed` requiring `observed`. Tests: cargo test 59/59, golden 22 cases GOLDEN_OK, diagnose fixtures 8/8 + full local corpus 31/31, UI fixtures 49/49.
@@ -121,9 +122,10 @@ Dependencies: `serde`, `serde_json` with `preserve_order`, `regex`,
 - Windows release build uses static CRT (`rust/.cargo/config.toml`), so the single
   `re-log-triage.exe` (~3.4 MB) imports only Windows system DLLs (kernel32, ntdll,
   ws2_32, bcryptprimitives) — download and run, no Python and no VC++ redistributable.
-- `diagnose [LOG] [--dump PATH] [--before OLD] [--for player|author] [--mod NAME]
-  [--events | --events-xml PATH]... [--event-window MIN] [--metrics PATH]...
-  [--json PATH] [--html PATH]` — evidence-driven diagnosis:
+- `diagnose [LOG|RUN_DIR|ZIP] [--dump PATH] [--before OLD] [--for player|author] [--mod NAME]
+  [--auto-evidence] [--wine-log PATH] [--events | --events-xml PATH]... [--event-window MIN]
+  [--metrics PATH]... [--json PATH] [--html PATH]` — evidence-driven diagnosis (a folder/ZIP is a
+  run bundle; `--auto-evidence` attaches sibling dump / previous log / config pair / Wine `+seh` trace):
   - verdict + confidence (`confirmed` / `likely` / `possible` / `unknown` / `info`),
     ranked findings with attribution (`side`, `owner`, `proof`), evidence lines,
     concrete "what to do", missing evidence, next steps and a retest checklist;
@@ -143,7 +145,7 @@ Dependencies: `serde`, `serde_json` with `preserve_order`, `regex`,
     `--events-xml` (saved export) parsed for `.NET Runtime` 1026 (managed stack,
     finalizer detection) and `Application Error` 1000 (faulting module/offset),
     matched to the end of the log (30s before .. `--event-window` minutes after).
-- `analyze [LOG] [--dump PATH] [--metrics PATH]... [--events | --events-xml ...]
+- `analyze [LOG|RUN_DIR|ZIP] [--dump PATH] [--auto-evidence] [--wine-log PATH] [--metrics PATH]... [--events | --events-xml ...]
   [--event-window MIN] [--summary] [--json PATH] [--no-sanitize]`
 - `compare BEFORE AFTER [--before-metrics PATH]... [--after-metrics PATH]... [--summary] [--json PATH]`
 - `check LOG [--before OLD] [--dump PATH] [--metrics PATH]... [--events | --events-xml ...]
@@ -151,7 +153,10 @@ Dependencies: `serde`, `serde_json` with `preserve_order`, `regex`,
 
 ## Verification
 
-- `cargo test --manifest-path rust/Cargo.toml`: 17 integration tests on the shared
+- `cargo test --manifest-path rust/Cargo.toml --locked` at v0.22.0: 77 tests pass (21 unit + 18
+  p0_p1 + 30 port + 8 v022: Wine trace, bundles/dump picking, timeline, new rules + controls,
+  malformed/large inputs, GitHub comment mock POST, UI wine/timeline cards).
+- Historical note (v0.16 era): 17 integration tests on the shared
   fixtures (parser, dump, compare, check, diagnose player/author/events/retest/healthy,
   matrix rows/summary/markdown/bundle discovery, and a live localhost UI test covering
   GET /, /healthz, POST /api/diagnose for player, author and dump-only requests and invalid uploads).

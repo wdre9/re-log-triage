@@ -5,7 +5,7 @@ use std::process::ExitCode;
 
 use re_log_triage_rs::diagnose::DiagOptions;
 use re_log_triage_rs::matrix::{build_matrix, render_matrix_html, render_matrix_markdown, render_matrix_summary, MatrixOptions};
-use re_log_triage_rs::{check, compare, diagnose, i18n, parser, render, render_html, render_md, stackwalk, webui, win_events};
+use re_log_triage_rs::{bundle, check, compare, diagnose, i18n, parser, render, render_html, render_md, stackwalk, webui, win_events, wine};
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -17,11 +17,11 @@ fn usage() -> String {
 直接给出结论、置信度、证据、该找谁（模组作者 / REFramework / 环境），并可复制提问卡片、备份移出插件、撤销与复测验收。\n\n\
 用法：\n  re-log-triage [--lang en|zh] <命令> ...   全局语言开关（可放在命令前后；环境变量 RE_LOG_TRIAGE_LANG；默认 en）\n\
   re-log-triage ui [--port 0] [--idle-exit 秒] [--no-open] [--scan-dir 目录]...\n\
-  re-log-triage diagnose [日志] [--dump 转储] [--before 旧日志] [--for player|author] [--mod 名称]\n\
-                            [--auto] [--scan-dir 目录]... [--events] [--events-xml 文件] [--json 文件] [--html 文件]\n\
+  re-log-triage diagnose [日志|运行目录|ZIP] [--dump 转储] [--before 旧日志] [--for player|author] [--mod 名称]\n\
+                            [--auto] [--auto-evidence] [--wine-log +seh轨迹] [--scan-dir 目录]... [--events] [--events-xml 文件] [--json 文件] [--html 文件]\n\
   re-log-triage diagnose --auto [--scan-dir 目录]...\n\
   re-log-triage action list|disable-plugin|config-set|undo --game-dir 目录 [选项]\n\
-  re-log-triage analyze [日志] [--dump 转储] [--metrics JSON] [--summary] [--md 文件] [--html 文件] [--json 文件]\n\
+  re-log-triage analyze [日志|运行目录|ZIP] [--dump 转储] [--auto-evidence] [--wine-log +seh轨迹] [--metrics JSON] [--summary] [--md 文件] [--html 文件] [--json 文件]\n\
                          [--stackwalk [路径]] [--symbols-url URL] [--events] [--events-xml 文件]\n\
   re-log-triage compare 旧日志 新日志 [--summary] [--md 文件] [--html 文件] [--json 文件]\n\
   re-log-triage check 日志 [--before 旧日志] [--checks 名称列表] [--json 文件]\n\
@@ -58,6 +58,8 @@ PR-CARD (one command for PR evidence: compare + matrix evidence + check gate; fi
                      skip-growth,test-count-drop,test-infra,run-incomplete)\n\
   --out PATH         write the Markdown evidence card to PATH (default: print it)\n\
   --json PATH        write the whole card (comparison + checks + matrix evidence) as JSON\n\
+  --github-comment REF   also post the paste-ready comment to a GitHub issue/PR (owner/repo#N or\n\
+                     https://github.com/owner/repo/pull/N); needs curl and GH_TOKEN / GITHUB_TOKEN\n\
   --no-auto-dump, --no-bundle, --no-sanitize\n\
   Exit codes: 0 ready (all checks passed), 1 checks failed, 2 usage error.\n\n\
 MATRIX (multi-run evidence table; folders auto-attach sibling dump and issue-bundle companions):\n\
@@ -92,9 +94,15 @@ DIAGNOSE (one-shot evidence-based diagnosis: verdict, confidence, evidence, next
                      listed as evidence and in a config-changes finding\n\
   --json PATH        write the machine-readable diagnosis report\n\
   --html PATH        write a self-contained HTML diagnosis card\n\
-  --no-sanitize      keep user names in paths\n\n\
+  --auto-evidence    attach companion files next to LOG (dump / previous log / config pair / Wine +seh trace)\n\
+  --wine-log PATH    attach a Wine/Proton WINEDEBUG=+seh stderr trace (also auto-detected as wine_seh.log next to LOG)\n\
+  --no-sanitize      keep user names in paths\n\
+  LOG may also be a run folder or a .zip of a run folder: the log, dump (best match when several),\n\
+  previous log, config pair and Wine +seh trace inside it are attached automatically.\n\n\
 ANALYZE also accepts --events, --events-xml and --event-window; CHECK accepts them for the checked log.\n\n\
 ANALYZE OPTIONS:\n  --dump PATH        attach a reframework_crash.dmp (or analyze a dump alone without LOG)\n\
+  --auto-evidence    attach companion files next to LOG (dump / Wine +seh trace); LOG may also be a run folder or .zip\n\
+  --wine-log PATH    attach a Wine/Proton WINEDEBUG=+seh stderr trace (also auto-detected as wine_seh.log next to LOG)\n\
   --metrics PATH     attach a JSON sidecar metrics file (repeatable)\n\
   --summary          print the plain-text evidence card\n\
   --md PATH          write the full Markdown report\n\
@@ -188,6 +196,36 @@ fn attach_events_from_args(
     Ok(())
 }
 
+/// Attach the chosen Wine/Proton `+seh` trace unless analyze_file already auto-attached the same file.
+fn attach_wine_choice(
+    result: &mut re_log_triage_rs::models::AnalysisResult,
+    wine_choice: Option<&PathBuf>,
+    sanitize: bool,
+) -> Result<(), String> {
+    let Some(w) = wine_choice else {
+        return Ok(());
+    };
+    let already = result
+        .wine_trace
+        .as_ref()
+        .map(|t| {
+            w.file_name()
+                .map(|n| n.to_string_lossy().eq_ignore_ascii_case(&t.source_name))
+                .unwrap_or(false)
+        })
+        .unwrap_or(false);
+    if !already {
+        wine::attach_wine_trace(result, w, sanitize)?;
+    }
+    Ok(())
+}
+
+fn is_zip_path(p: &Path) -> bool {
+    p.extension()
+        .map(|e| e.to_string_lossy().eq_ignore_ascii_case("zip"))
+        .unwrap_or(false)
+}
+
 fn cmd_analyze(args: &[String]) -> Result<u8, String> {
     let mut log: Option<PathBuf> = None;
     let mut dump: Option<PathBuf> = None;
@@ -202,10 +240,14 @@ fn cmd_analyze(args: &[String]) -> Result<u8, String> {
     let mut html: Option<PathBuf> = None;
     let mut stackwalk_bin: Option<String> = None;
     let mut symbols_urls: Vec<String> = Vec::new();
+    let mut wine_log: Option<PathBuf> = None;
+    let mut auto_evidence = false;
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
             "--dump" => dump = Some(require_file(&value_arg(args, &mut i, "--dump")?, "crash dump")?),
+            "--wine-log" => wine_log = Some(require_file(&value_arg(args, &mut i, "--wine-log")?, "Wine +seh trace")?),
+            "--auto-evidence" => auto_evidence = true,
             "--metrics" => {
                 let v = value_arg(args, &mut i, "--metrics")?;
                 require_file(&v, "metrics file")?;
@@ -236,27 +278,72 @@ fn cmd_analyze(args: &[String]) -> Result<u8, String> {
                 if log.is_some() {
                     return Err(format!("unexpected extra argument '{other}'"));
                 }
-                log = Some(require_file(other, "log file")?);
+                log = Some(PathBuf::from(other));
             }
         }
         i += 1;
     }
-    if log.is_none() && dump.is_none() {
-        return Err("provide a log path, or --dump to analyze a crash dump".to_string());
+    // A folder or ZIP is resolved into a run bundle (log + companion dump/config/wine trace).
+    let mut bundle_info: Option<bundle::Bundle> = None;
+    if let Some(p) = log.clone() {
+        if p.is_dir() || is_zip_path(&p) {
+            let b = bundle::resolve_input(&p)?;
+            log = b.log.clone();
+            bundle_info = Some(b);
+            auto_evidence = true;
+        } else {
+            if !p.exists() {
+                return Err(format!("log file not found: {}", p.display()));
+            }
+            if !p.is_file() {
+                return Err(format!("log file is not a file (directory?): {}", p.display()));
+            }
+            if auto_evidence {
+                bundle_info = Some(bundle::companions_for_log(&p));
+            }
+        }
+    }
+    let mut chosen_dump = dump.clone();
+    let mut auto_desc: Vec<String> = Vec::new();
+    if let (Some(b), Some(lp)) = (&bundle_info, &log) {
+        if chosen_dump.is_none() && !b.dumps.is_empty() {
+            if b.dumps.len() == 1 {
+                chosen_dump = Some(b.dumps[0].clone());
+            } else {
+                let probe = parser::analyze_file(lp, sanitize, None, &[]).map_err(|e| e.to_string())?;
+                chosen_dump = bundle::pick_dump_for_log(&probe, &b.dumps, sanitize);
+            }
+        }
+        auto_desc = bundle::describe(b, chosen_dump.as_deref());
+    } else if let Some(b) = &bundle_info {
+        if chosen_dump.is_none() {
+            chosen_dump = b.dumps.first().cloned();
+        }
+        auto_desc = bundle::describe(b, chosen_dump.as_deref());
+    }
+    if log.is_none() && chosen_dump.is_none() {
+        return Err("provide a log path (or a run folder / ZIP), or --dump to analyze a crash dump".to_string());
     }
     if !symbols_urls.is_empty() && stackwalk_bin.is_none() {
         return Err("--symbols-url requires --stackwalk".to_string());
     }
-    if stackwalk_bin.is_some() && dump.is_none() {
+    if stackwalk_bin.is_some() && chosen_dump.is_none() {
         return Err("--stackwalk requires --dump".to_string());
     }
+    if auto_evidence {
+        for line in &auto_desc {
+            eprintln!("{line}");
+        }
+    }
+    let wine_choice: Option<PathBuf> = wine_log.clone().or_else(|| bundle_info.as_ref().and_then(|b| b.wine.clone()));
     let mut result = if let Some(log) = &log {
-        parser::analyze_file(log, sanitize, dump.as_deref(), &metrics).map_err(|e| e.to_string())?
+        parser::analyze_file(log, sanitize, chosen_dump.as_deref(), &metrics).map_err(|e| e.to_string())?
     } else {
-        parser::analyze_dump_only(dump.as_ref().unwrap(), sanitize, &metrics).map_err(|e| e.to_string())?
+        parser::analyze_dump_only(chosen_dump.as_ref().unwrap(), sanitize, &metrics).map_err(|e| e.to_string())?
     };
     attach_events_from_args(events_live, &events_xml, event_window, sanitize, &mut result)?;
-    if let (Some(sw), Some(dump_path)) = (&stackwalk_bin, &dump) {
+    attach_wine_choice(&mut result, wine_choice.as_ref(), sanitize)?;
+    if let (Some(sw), Some(dump_path)) = (&stackwalk_bin, &chosen_dump) {
         if let Some(dump_info) = result.crash_dump.as_mut() {
             let binary = if sw == "auto" { None } else { Some(sw.as_str()) };
             let info = stackwalk::run_stackwalk(
@@ -458,11 +545,15 @@ fn cmd_diagnose(args: &[String]) -> Result<u8, String> {
     let mut scan_dirs: Vec<String> = Vec::new();
     let mut config: Option<PathBuf> = None;
     let mut before_config: Option<PathBuf> = None;
+    let mut wine_log: Option<PathBuf> = None;
+    let mut auto_evidence = false;
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
             "--auto" => auto_mode = true,
             "--scan-dir" => scan_dirs.push(value_arg(args, &mut i, "--scan-dir")?),
+            "--wine-log" => wine_log = Some(require_file(&value_arg(args, &mut i, "--wine-log")?, "Wine +seh trace")?),
+            "--auto-evidence" => auto_evidence = true,
             "--config" => config = Some(require_file(&value_arg(args, &mut i, "--config")?, "config file")?),
             "--before-config" => before_config = Some(require_file(&value_arg(args, &mut i, "--before-config")?, "before config")?),
             "--dump" => dump = Some(require_file(&value_arg(args, &mut i, "--dump")?, "crash dump")?),
@@ -496,7 +587,7 @@ fn cmd_diagnose(args: &[String]) -> Result<u8, String> {
                 if log.is_some() {
                     return Err(format!("unexpected extra argument '{other}'"));
                 }
-                log = Some(require_file(other, "log file")?);
+                log = Some(PathBuf::from(other));
             }
         }
         i += 1;
@@ -536,9 +627,63 @@ fn cmd_diagnose(args: &[String]) -> Result<u8, String> {
                 }
             }
         }
+        // Auto-discovery also picks up a saved Wine +seh trace and a config pair when present.
+        let run_bundle = bundle::from_dir(Path::new(&run.game_dir));
+        if wine_log.is_none() {
+            wine_log = run_bundle.wine.clone();
+        }
+        if config.is_none() && before_config.is_none() && before.is_some() {
+            if let (Some(c), Some(pc)) = (&run_bundle.config, &run_bundle.prev_config) {
+                config = Some(c.clone());
+                before_config = Some(pc.clone());
+            }
+        }
+    }
+    // A folder or ZIP is resolved into a run bundle; --auto-evidence pulls companions next to a single log.
+    let mut bundle_info: Option<bundle::Bundle> = None;
+    if let Some(p) = log.clone() {
+        if p.is_dir() || is_zip_path(&p) {
+            let b = bundle::resolve_input(&p)?;
+            log = b.log.clone();
+            bundle_info = Some(b);
+            auto_evidence = true;
+        } else {
+            if !p.exists() {
+                return Err(format!("log file not found: {}", p.display()));
+            }
+            if !p.is_file() {
+                return Err(format!("log file is not a file (directory?): {}", p.display()));
+            }
+            if auto_evidence {
+                bundle_info = Some(bundle::companions_for_log(&p));
+            }
+        }
+    }
+    let mut auto_desc: Vec<String> = Vec::new();
+    if auto_evidence {
+        if let Some(b) = &bundle_info {
+            if dump.is_none() && !b.dumps.is_empty() {
+                if b.dumps.len() == 1 || log.is_none() {
+                    dump = Some(b.dumps[0].clone());
+                } else if let Some(lp) = &log {
+                    let probe = parser::analyze_file(lp, sanitize, None, &[]).map_err(|e| e.to_string())?;
+                    dump = bundle::pick_dump_for_log(&probe, &b.dumps, sanitize);
+                }
+            }
+            if before.is_none() {
+                before = b.prev_log.clone();
+            }
+            if config.is_none() && before_config.is_none() {
+                if let (Some(c), Some(pc)) = (&b.config, &b.prev_config) {
+                    config = Some(c.clone());
+                    before_config = Some(pc.clone());
+                }
+            }
+            auto_desc = bundle::describe(b, dump.as_deref());
+        }
     }
     if log.is_none() && dump.is_none() {
-        return Err("provide a log path, or --dump to diagnose a crash dump, or --auto".to_string());
+        return Err("provide a log path (or a run folder / ZIP), --dump to diagnose a crash dump, or --auto".to_string());
     }
     if config.is_some() != before_config.is_some() {
         return Err("--config and --before-config must be provided together".to_string());
@@ -551,6 +696,12 @@ fn cmd_diagnose(args: &[String]) -> Result<u8, String> {
         mod_name: mod_name.clone(),
         lang: i18n::global(),
     };
+    let wine_choice: Option<PathBuf> = wine_log.clone().or_else(|| bundle_info.as_ref().and_then(|b| b.wine.clone()));
+    if auto_evidence {
+        for line in &auto_desc {
+            eprintln!("{line}");
+        }
+    }
     let report = if let Some(before_path) = &before {
         let Some(log_path) = &log else {
             return Err("--before requires a log path".to_string());
@@ -558,6 +709,7 @@ fn cmd_diagnose(args: &[String]) -> Result<u8, String> {
         let b = parser::analyze_file(before_path, sanitize, None, &[]).map_err(|e| e.to_string())?;
         let mut a = parser::analyze_file(log_path, sanitize, dump.as_deref(), &metrics).map_err(|e| e.to_string())?;
         attach_events_from_args(events_live, &events_xml, event_window, sanitize, &mut a)?;
+        attach_wine_choice(&mut a, wine_choice.as_ref(), sanitize)?;
         let mut cmp = compare::compare_analyses(&b, &a);
         if let (Some(bc), Some(ac)) = (&before_config, &config) {
             let bt = std::fs::read_to_string(bc).map_err(|e| format!("cannot read {}: {e}", bc.display()))?;
@@ -568,10 +720,12 @@ fn cmd_diagnose(args: &[String]) -> Result<u8, String> {
     } else if let Some(log_path) = &log {
         let mut r = parser::analyze_file(log_path, sanitize, dump.as_deref(), &metrics).map_err(|e| e.to_string())?;
         attach_events_from_args(events_live, &events_xml, event_window, sanitize, &mut r)?;
+        attach_wine_choice(&mut r, wine_choice.as_ref(), sanitize)?;
         diagnose::diagnose_single(&r, &opts)
     } else {
         let mut r = parser::analyze_dump_only(dump.as_ref().unwrap(), sanitize, &metrics).map_err(|e| e.to_string())?;
         attach_events_from_args(events_live, &events_xml, event_window, sanitize, &mut r)?;
+        attach_wine_choice(&mut r, wine_choice.as_ref(), sanitize)?;
         diagnose::diagnose_single(&r, &opts)
     };
     if let Some(path) = &html {
@@ -688,6 +842,7 @@ fn cmd_pr_card(args: &[String]) -> Result<u8, String> {
     let mut sanitize = true;
     let mut auto_dump = true;
     let mut auto_bundle = true;
+    let mut github_comment: Option<String> = None;
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
@@ -695,6 +850,7 @@ fn cmd_pr_card(args: &[String]) -> Result<u8, String> {
             "--out" | "--md" => out_md = Some(PathBuf::from(value_arg(args, &mut i, "--out")?)),
             "--json" => json = Some(PathBuf::from(value_arg(args, &mut i, "--json")?)),
             "--checks" => checks_arg = Some(value_arg(args, &mut i, "--checks")?),
+            "--github-comment" => github_comment = Some(value_arg(args, &mut i, "--github-comment")?),
             "--no-sanitize" => sanitize = false,
             "--no-auto-dump" => auto_dump = false,
             "--no-bundle" => auto_bundle = false,
@@ -720,6 +876,15 @@ fn cmd_pr_card(args: &[String]) -> Result<u8, String> {
     }
     if let Some(path) = &json {
         write_json(path, &card)?;
+    }
+    if let Some(reference) = &github_comment {
+        let (owner, repo, number) = re_log_triage_rs::pr_card::parse_issue_ref(reference)?;
+        let token = std::env::var("GH_TOKEN")
+            .or_else(|_| std::env::var("GITHUB_TOKEN"))
+            .map_err(|_| "--github-comment needs a GitHub token in GH_TOKEN or GITHUB_TOKEN".to_string())?;
+        let body = re_log_triage_rs::pr_card::render_pr_comment(&card, VERSION);
+        let url = re_log_triage_rs::pr_card::post_github_comment(&format!("{owner}/{repo}"), number, &body, &token)?;
+        eprintln!("Posted PR evidence comment: {url}");
     }
     Ok(if card.checks_passed { 0 } else { 1 })
 }

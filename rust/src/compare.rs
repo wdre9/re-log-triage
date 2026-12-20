@@ -147,6 +147,33 @@ pub fn compare_analyses(before: &AnalysisResult, after: &AnalysisResult) -> Comp
             metrics.push(metric_row(key, label, Some(b as f64), Some(a as f64), ""));
         }
     }
+    // Wine/Proton +seh trace counters: only listed when at least one side has a trace attached.
+    if before.wine_trace.is_some() || after.wine_trace.is_some() {
+        let bw = before.wine_trace.as_ref();
+        let aw = after.wine_trace.as_ref();
+        for (key, label, b, a) in [
+            (
+                "wine_dispatches",
+                "Wine +seh dispatch_exception events",
+                bw.map(|w| w.total_dispatches).unwrap_or(0),
+                aw.map(|w| w.total_dispatches).unwrap_or(0),
+            ),
+            (
+                "wine_flood_dispatches",
+                "Wine +seh repeated (flood) dispatches",
+                bw.map(|w| w.flood_total).unwrap_or(0),
+                aw.map(|w| w.flood_total).unwrap_or(0),
+            ),
+            (
+                "wine_unwound",
+                "Wine +seh unwound exceptions",
+                bw.map(|w| w.unwound_total).unwrap_or(0),
+                aw.map(|w| w.unwound_total).unwrap_or(0),
+            ),
+        ] {
+            metrics.push(metric_row(key, label, Some(b as f64), Some(a as f64), ""));
+        }
+    }
 
     // Fault group deltas.
     let mut bmap: Vec<((String, String, String), i64)> = Vec::new();

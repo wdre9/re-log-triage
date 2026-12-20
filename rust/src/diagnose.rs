@@ -87,6 +87,9 @@ pub struct DiagnosisReport {
     pub missing_evidence_hints: Vec<String>,
     pub next_steps: Vec<String>,
     pub retest: Vec<String>,
+    /// Crash timeline / last changes before the end (omitted when nothing is timestamped or attached).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub timeline: Vec<TimelineEntry>,
     /// Language of the explanatory sentences; skipped in JSON so the schema stays unchanged.
     #[serde(skip)]
     pub lang: Lang,
@@ -297,7 +300,9 @@ fn route_contact(lang: Lang, findings: &[Finding], healthy: bool) -> Contact {
                 );
             }
             "crash-in-third-party-module" | "crash-in-system-module" | "crash-in-game-exe"
-            | "crash-unmapped-address" | "dump-log-mismatch" | "tests-pending-abrupt" => {
+            | "crash-unmapped-address" | "dump-log-mismatch" | "tests-pending-abrupt"
+            | "d3d-device-lost" | "gpu-driver-reset" | "out-of-memory" | "wine-crash"
+            | "third-party-module" => {
                 return mk(
                     "environment",
                     env_issue(),
@@ -312,7 +317,7 @@ fn route_contact(lang: Lang, findings: &[Finding], healthy: bool) -> Contact {
             "plugins-skipped" | "author-mod-not-loaded" | "author-mod-not-observed"
             | "log-level-filters-info" | "not-a-reframework-log" | "suite-counts-mismatch"
             | "dump-without-log-exception" | "context-rip-note" | "author-mod"
-            | "test-helper-missing" | "run-incomplete" => {
+            | "test-helper-missing" | "run-incomplete" | "plugin-duplicate" => {
                 return mk(
                     "environment",
                     local_issue(),
@@ -568,6 +573,7 @@ fn finalize(
         missing_evidence_hints,
         next_steps,
         retest: dedupe(retest, 6),
+        timeline: Vec::new(),
         lang,
     }
 }
@@ -639,6 +645,40 @@ fn annotate(result: &AnalysisResult, findings: &mut [Finding], mod_name: &str) {
                 side: "reframework".to_string(),
                 owner: "managed (.NET) finalizer / CoreCLR".to_string(),
                 proof: "fact".to_string(),
+            },
+            "d3d-device-lost" => Attribution {
+                side: "environment".to_string(),
+                owner: "GPU driver / Direct3D device".to_string(),
+                proof: String::new(),
+            },
+            "gpu-driver-reset" => Attribution {
+                side: "environment".to_string(),
+                owner: "GPU driver (TDR reset)".to_string(),
+                proof: String::new(),
+            },
+            "out-of-memory" => Attribution {
+                side: "environment".to_string(),
+                owner: "system memory / VRAM".to_string(),
+                proof: String::new(),
+            },
+            "third-party-module" => Attribution {
+                side: "third-party".to_string(),
+                owner: "overlay / upscaler / proxy modules".to_string(),
+                proof: String::new(),
+            },
+            "plugin-duplicate" => {
+                let seen: Vec<String> = result.duplicate_plugins.iter().map(|d| d.name.to_lowercase()).collect();
+                Attribution { side: "mod".to_string(), owner: seen.join(", "), proof: String::new() }
+            }
+            "wine-crash" => Attribution {
+                side: "environment".to_string(),
+                owner: "Wine/Proton (+seh trace)".to_string(),
+                proof: String::new(),
+            },
+            "wine-exception-flood" => Attribution {
+                side: "environment".to_string(),
+                owner: "Wine/Proton (+seh trace)".to_string(),
+                proof: "info".to_string(),
             },
             _ => Attribution::default(),
         };
@@ -914,6 +954,24 @@ fn retest_steps(result: &AnalysisResult, persona: &str, mod_name: &str, suspects
         ));
     }
     dedupe_actions(steps, 6)
+}
+
+/// Log warnings/errors (event groups) whose component/signature/example contains any needle.
+fn matching_error_events(result: &AnalysisResult, needles: &[&str]) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for g in result.event_groups.iter().filter(|g| !g.is_noise) {
+        let hay = format!("{} {} {}", g.component, g.signature, g.example).to_lowercase();
+        if let Some(n) = needles.iter().find(|n| hay.contains(**n)) {
+            if out.len() >= 4 {
+                break;
+            }
+            let line = format!("x{} [{}] {} — {n}", g.count, g.level, clip_detail(&g.example, 150));
+            if !out.contains(&line) {
+                out.push(line);
+            }
+        }
+    }
+    out
 }
 
 fn single_findings(result: &AnalysisResult, opts: &DiagOptions) -> (Vec<Finding>, Vec<String>) {
@@ -2022,6 +2080,319 @@ fn single_findings(result: &AnalysisResult, opts: &DiagOptions) -> (Vec<Finding>
         }
     }
 
+    // ---- Common environment / rendering / loading failures ----
+    let d3d = matching_error_events(
+        result,
+        &[
+            "dxgi_error_device_removed",
+            "dxgi_error_device_hung",
+            "dxgi_error_device_reset",
+            "dxgi_error_driver_internal_error",
+            "device removed",
+            "device hung",
+        ],
+    );
+    if !d3d.is_empty() {
+        has_major = true;
+        let mut evidence = d3d.clone();
+        if let Some(e) = result
+            .windows_events
+            .iter()
+            .find(|e| e.event_id == 4101 || e.description.to_lowercase().contains("display driver"))
+        {
+            evidence.push(format!("Windows Event {} ({}): {}", e.event_id, e.provider, clip_detail(&e.summary, 120)));
+        }
+        f.push(finding(
+            "d3d-device-lost",
+            tr(lang, "GPU device lost / removed during rendering (D3D device removed/hung)", "渲染过程中 GPU 设备丢失（D3D device removed/hung）"),
+            "crash",
+            "confirmed",
+            "high",
+            tr(
+                lang,
+                "The log records a Direct3D/DXGI device-removed, device-hung or driver-reset error. The GPU stopped responding or the driver crashed/reset, so the game or a mod's rendering call failed.",
+                "日志记录了 Direct3D/DXGI 设备被移除（device removed/hung）或驱动重置错误：GPU 停止响应或驱动崩溃/重置，导致游戏或模组的渲染调用失败。",
+            ),
+            evidence,
+            vec![
+                tr(lang, "Update or clean-install the GPU driver (use the vendor's clean install option / DDU if needed).", "更新或干净重装显卡驱动（必要时用厂商清洁安装或 DDU）。"),
+                tr(lang, "Remove GPU overclocks/undervolts and check GPU temperatures and power limits; then retry the same scene.", "取消显卡超频/降压，检查显卡温度与功耗限制后重试同一场景。"),
+                tr(lang, "Lower VRAM-heavy settings (textures, ray tracing, frame generation) or disable ReShade/overlay/upscaler mods to test.", "降低显存占用高的设置（纹理、光追、帧生成）或禁用 ReShade/覆盖层/超分辨率模组测试。"),
+            ],
+        ));
+    }
+    let driver = result.windows_events.iter().find(|e| {
+        let text = format!("{} {} {}", e.provider, e.description, e.summary).to_lowercase();
+        e.event_id == 4101
+            || text.contains("display driver")
+            || text.contains("nvlddmkm")
+            || text.contains("amdkmdag")
+            || text.contains("video tdr")
+            || text.contains("video hardware error")
+    });
+    if let Some(e) = driver {
+        has_major = true;
+        f.push(finding(
+            "gpu-driver-reset",
+            tr(lang, "Windows logged a display driver crash/reset (TDR)", "Windows 事件记录到显卡驱动崩溃/重置（TDR）"),
+            "crash",
+            "confirmed",
+            "high",
+            tr(
+                lang,
+                "Windows Application events show the display driver stopped responding and recovered (or was reset). This matches GPU driver hangs, overclock instability or power/thermal problems and often produces a D3D device-removed error in the log.",
+                "Windows 应用程序事件显示显卡驱动停止响应并重置（TDR），通常与驱动缺陷、超频不稳、供电或温度问题有关，并常伴随日志中的 D3D device removed 错误。",
+            ),
+            vec![format!(
+                "Windows Event {} ({}): {}",
+                e.event_id,
+                e.provider,
+                clip_detail(if e.summary.is_empty() { &e.description } else { &e.summary }, 160)
+            )],
+            vec![
+                tr(lang, "Update or clean-install the GPU driver.", "更新或干净重装显卡驱动。"),
+                tr(lang, "Reset GPU clocks/undervolt to stock and re-test the same scene.", "将显卡频率/电压恢复默认后重测同一场景。"),
+                tr(lang, "If the crash keeps happening in the same game location, lower GPU load settings and check power/thermals.", "如果在同一游戏位置稳定复现，降低显卡负载设置并检查供电/散热。"),
+            ],
+        ));
+    }
+    let oom = matching_error_events(
+        result,
+        &[
+            "std::bad_alloc",
+            "bad_alloc",
+            "out of memory",
+            "outofmemory",
+            "insufficient memory",
+            "not enough memory",
+            "paging file is too small",
+            "ran out of memory",
+        ],
+    );
+    if !oom.is_empty() {
+        has_major = true;
+        f.push(finding(
+            "out-of-memory",
+            tr(lang, "Out of memory during the run", "运行期间内存不足"),
+            "crash",
+            "likely",
+            "medium",
+            tr(
+                lang,
+                "The log records an allocation failure / out-of-memory error. A mod or the game requested more RAM/VRAM than was available; this may be a leak or a too-high texture/setting load.",
+                "日志记录了内存分配失败（out of memory / bad_alloc）。模组或游戏申请的内存/显存超过可用量，可能是内存泄漏或纹理/画质设置过高。",
+            ),
+            oom,
+            vec![
+                tr(lang, "Close other memory-heavy apps, increase the Windows page file, and lower texture/VRAM-heavy settings.", "关闭其他占内存的程序，增大 Windows 页面文件，并降低纹理/显存占用高的设置。"),
+                tr(lang, "Disable mods that load large assets/textures or run for a long time, one at a time, to find a leak.", "逐个禁用加载大量资源/纹理或长时间运行的模组，排查内存泄漏。"),
+                tr(lang, "Capture a fresh log (or the crash dump) if it persists after freeing memory.", "如果释放内存后仍出现，重新抓取日志或 crash dump。"),
+            ],
+        ));
+    }
+    // Duplicate plugins: the same DLL basename loaded from two different folders.
+    let mut by_base: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for d in &result.duplicate_plugins {
+        by_base.insert(d.name.to_lowercase(), d.paths.clone());
+    }
+    if result.duplicate_plugins.is_empty() {
+        for p in result.environment.plugins.iter().filter(|p| p.status != "skipped") {
+            let raw = if p.path.is_empty() { p.name.as_str() } else { p.path.as_str() };
+            let base = raw.rsplit(['\\', '/']).next().unwrap_or(raw).trim().to_lowercase();
+            if base.is_empty() {
+                continue;
+            }
+            let path = if p.path.is_empty() { p.name.clone() } else { p.path.clone() };
+            let entry = by_base.entry(base).or_default();
+            if !entry.iter().any(|e| e.eq_ignore_ascii_case(&path)) {
+                entry.push(path);
+            }
+        }
+    }
+    let duplicates: Vec<(String, Vec<String>)> = by_base.into_iter().filter(|(_, paths)| paths.len() >= 2).collect();
+    if !duplicates.is_empty() {
+        let mut evidence = Vec::new();
+        for (base, paths) in duplicates.iter().take(4) {
+            evidence.push(format!("{base}: {}", paths.iter().take(3).cloned().collect::<Vec<_>>().join(" | ")));
+        }
+        let names: Vec<String> = duplicates.iter().map(|(b, _)| b.clone()).collect();
+        f.push(finding(
+            "plugin-duplicate",
+            crate::tr!(lang, "Duplicate plugin copies loaded: {names}", "加载了重复的插件副本：{names}", names = names.join(", ")),
+            "plugins",
+            "likely",
+            "medium",
+            tr(
+                lang,
+                "The same plugin filename was loaded from more than one folder. Two copies of one plugin can double-hook functions, conflict over config/state or crash each other.",
+                "同一个插件文件名从多个目录被加载。同一插件的两份副本可能重复挂钩、争用配置/状态或互相导致崩溃。",
+            ),
+            evidence,
+            vec![
+                tr(lang, "Keep only one copy of each plugin and move the others out of the game/plugins folders (do not delete until confirmed).", "每个插件只保留一份，把其余副本移出游戏/插件目录（确认前不要删除）。"),
+                tr(lang, "Check both the game folder's plugins directory and any shared/global plugin folder configured for REFramework.", "同时检查游戏目录的 plugins 目录以及为 REFramework 配置的全局/共享插件目录。"),
+                tr(lang, "Re-run and compare the loaded plugin list to confirm only one copy remains.", "重跑并对比已加载插件列表，确认只剩一份。"),
+            ],
+        ));
+    }
+    // Third-party overlays / upscalers / frame-gen / proxy DLLs seen in the dump or plugin list.
+    let mut third_party: Vec<String> = Vec::new();
+    // Plugin names/paths: an REFramework plugin named like an upscaler/frame-gen tool is a mod the
+    // user installed deliberately. Dump modules: DLSS/FSR runtime DLLs (nvngx_dlss*.dll,
+    // amd_fidelityfx_*.dll) ship with many modern games, so only ReShade/DXVK-style overlays or
+    // translation layers are treated as a signal there.
+    let plugin_needles = [
+        "reshade",
+        "nvngx_dlss",
+        "nvngx_ngx",
+        "dlssg",
+        "dlss",
+        "ffx_fsr",
+        "fidelityfx",
+        "fsr2",
+        "fsr3",
+        "dxvk",
+        "rideshade",
+        "framegen",
+        "frame_gen",
+    ];
+    let dump_needles = ["reshade", "dxvk", "rideshade"];
+    {
+        let mut consider = |name: &str, label: &str, needles: &[&str], out: &mut Vec<String>| {
+            let lower = name.to_lowercase();
+            if needles.iter().any(|n| lower.contains(n)) {
+                let item = format!("{label}: {name}");
+                if !out.iter().any(|x| x == &item) {
+                    out.push(item);
+                }
+            }
+        };
+        if let Some(d) = &result.crash_dump {
+            for m in &d.non_system_modules {
+                consider(&m.name, "dump module", &dump_needles, &mut third_party);
+            }
+            for p in &d.plugins {
+                consider(p, "plugin at crash", &plugin_needles, &mut third_party);
+            }
+        }
+        for p in &result.environment.plugins {
+            consider(
+                if p.path.is_empty() { &p.name } else { &p.path },
+                "plugin",
+                &plugin_needles,
+                &mut third_party,
+            );
+        }
+    }
+    if !third_party.is_empty() {
+        f.push(finding(
+            "third-party-module",
+            tr(lang, "Third-party overlay / upscaler / frame-generation / proxy modules present", "检测到第三方覆盖层 / 超分辨率 / 帧生成 / 代理模块"),
+            "plugins",
+            "likely",
+            "medium",
+            tr(
+                lang,
+                "Modules such as ReShade, DLSS/FSR upscalers, frame-generation mods or DXVK were loaded in this run. They hook the same rendering paths as REFramework and mods, so they are a common source of conflicts and crashes.",
+                "本次运行加载了 ReShade、DLSS/FSR 超分、帧生成模组或 DXVK 等模块。它们与 REFramework 及模组挂钩相同的渲染路径，是冲突和崩溃的常见来源。",
+            ),
+            third_party,
+            vec![
+                tr(lang, "Disable upscaler/frame-gen mods and ReShade (ReShade, DLSS/FSR mods, DXVK) one at a time and retry.", "逐个禁用超分/帧生成模组与 ReShade（ReShade、DLSS/FSR 模组、DXVK）后重试。"),
+                tr(lang, "If a proxy DLL (d3d11.dll/d3d12.dll/dxgi.dll/dinput8.dll in the game folder) is involved, keep only the one required by REFramework or the mod loader.", "如果涉及代理 DLL（游戏目录中的 d3d11.dll/d3d12.dll/dxgi.dll/dinput8.dll），只保留 REFramework 或模组加载器所需的那一个。"),
+                tr(lang, "Re-test with overlays off; if the crash disappears, update the overlay/upscaler or report the conflict to its author.", "关闭覆盖层重测；如果崩溃消失，更新对应覆盖层/超分工具或向其作者反馈冲突。"),
+            ],
+        ));
+    }
+    // ---- Wine / Proton (+seh trace) ----
+    if let Some(w) = &result.wine_trace {
+        if !w.flood_groups.is_empty() {
+            let mut evidence = vec![format!(
+                "{} of {} dispatch_exception events are repeats in {} group(s); trace: {}",
+                w.flood_total,
+                w.total_dispatches,
+                w.flood_groups.len(),
+                w.source_name
+            )];
+            for g in w.flood_groups.iter().take(4) {
+                evidence.push(format!(
+                    "thread {} {} at 0x{} x{}{}",
+                    g.thread,
+                    g.code,
+                    g.addr,
+                    g.count,
+                    if g.unwound { " (unwound)" } else { " (handled loop)" }
+                ));
+            }
+            f.push(finding(
+                "wine-exception-flood",
+                tr(lang, "Wine/Proton +seh trace: handled exceptions repeat thousands of times (stutter cost)", "Wine/Proton +seh 日志：被处理的异常在同一地址重复上千次（拖慢/卡顿来源）"),
+                "performance",
+                "info",
+                "info",
+                tr(
+                    lang,
+                    "These dispatches are handled exceptions (Wine logs them, REFramework catches them and continues). They are not the fatal crash itself, but the repeated dispatch/unwind cost frame time and flood the +seh trace. If stutter started with a REFramework/plugin update, report the top address to the mod/core author.",
+                    "这些是已处理的异常（Wine 记录后 REFramework 捕获并继续执行），本身不是致命崩溃；但反复派发/展开会拉高帧时间，并让 +seh 日志噪音很大。如果卡顿与某次 REFramework/插件更新同时出现，可把最上面的地址反馈给模组/核心作者。",
+                ),
+                evidence,
+                vec![
+                    tr(lang, "Use +seh only for short diagnostic runs; do not play with WINEDEBUG=+seh enabled.", "只在短时间诊断时使用 +seh，不要长期开启 WINEDEBUG=+seh 游玩。"),
+                    tr(lang, "Note the top thread/address and check whether it came with a recent mod or REFramework update; disable that mod to A/B it.", "记录出现最多的线程/地址，检查是否随最近模组或 REFramework 更新出现，禁用对应模组做 A/B 对比。"),
+                ],
+            ));
+        }
+        if let Some(ev) = w.crash_events.last() {
+            has_major = true;
+            let mut evidence = vec![format!(
+                "Wine +seh unwound exception 0x{} at 0x{} on thread {} ({} unwound dispatch(es) in {})",
+                ev.code, ev.addr, ev.thread, w.unwound_total, w.source_name
+            )];
+            if !ev.ip.is_empty() {
+                evidence.push(format!("rip=0x{}", ev.ip));
+            }
+            for (i, info) in ev.info.iter().enumerate().take(2) {
+                if !info.is_empty() {
+                    evidence.push(format!("info[{i}]=0x{info}"));
+                }
+            }
+            let regs: Vec<String> = ["rip", "rsp", "rcx", "rdx", "rax", "rbx"]
+                .iter()
+                .filter_map(|k| ev.registers.get(*k).map(|v| format!("{k}=0x{v}")))
+                .collect();
+            if !regs.is_empty() {
+                evidence.push(format!("registers: {}", regs.join(" ")));
+            }
+            for frame in ev.backtrace.iter().take(6) {
+                evidence.push(format!("frame: {frame}"));
+            }
+            let top = ev.backtrace.first().map(|s| s.as_str()).unwrap_or("(no frames)");
+            f.push(finding(
+                "wine-crash",
+                crate::tr!(
+                    lang,
+                    "Wine/Proton +seh trace ends in an unwound exception (top frame: {top})",
+                    "Wine/Proton +seh 日志中出现展开的致命异常（最顶帧：{top}）",
+                    top = top
+                ),
+                "crash",
+                "confirmed",
+                "high",
+                tr(
+                    lang,
+                    "The Wine/Proton SEH trace shows an exception that unwound out of the crashed path (the same stack a crash dump/log would show). Use the top frame and registers to attribute it to a plugin, REFramework core or the game.",
+                    "Wine/Proton 的 SEH 日志显示异常沿调用栈展开（等同于崩溃时的调用栈）。可根据最顶帧和寄存器判断属于插件、REFramework 核心还是游戏本体。",
+                ),
+                evidence,
+                vec![
+                    tr(lang, "Match the top frame against the plugins/crash dump from the same run: a module in plugins/ points at that plugin; a game .exe frame points at the game or a mod hooking it.", "把最顶帧与同一次运行的插件列表/crash dump 对照：位于 plugins/ 的模块指向对应插件，游戏 .exe 帧指向游戏本体或其上的模组挂钩。"),
+                    tr(lang, "Try a different Proton-GE/Wine version (and DXVK/VKD3D build) and retry the same scene; Wine bugs often disappear on a newer runner.", "换用其他 Proton-GE/Wine 版本（及 DXVK/VKD3D 构建）重试同一场景；Wine 侧问题常在新版 runner 上消失。"),
+                    tr(lang, "Disable recently added plugins/mod scripts and retry; attach log, +seh trace and the top frames when reporting.", "禁用最近添加的插件/脚本模组后重试；反馈时附上日志、+seh 轨迹和最顶帧。"),
+                ],
+            ));
+        }
+    }
+
     (f, missing)
 }
 
@@ -2032,7 +2403,9 @@ pub fn diagnose_single(result: &AnalysisResult, opts: &DiagOptions) -> Diagnosis
     let retest = retest_steps(result, &opts.persona, &opts.mod_name, &suspects, opts.lang);
     let mode = if result.meta.total_lines == 0 && result.crash_dump.is_some() { "dump-only" } else { "single" };
     let suspects_out = if opts.persona == "player" { suspects } else { Vec::new() };
-    finalize(opts.lang, mode, &result.meta.source_name, &opts.persona, &opts.mod_name, findings, suspects_out, missing, retest)
+    let mut report = finalize(opts.lang, mode, &result.meta.source_name, &opts.persona, &opts.mod_name, findings, suspects_out, missing, retest);
+    report.timeline = crate::timeline::build_timeline(result, &[], 12);
+    report
 }
 
 pub fn diagnose_compare(cmp: &ComparisonResult, opts: &DiagOptions) -> DiagnosisReport {
@@ -2274,7 +2647,23 @@ pub fn diagnose_compare(cmp: &ComparisonResult, opts: &DiagOptions) -> Diagnosis
     let retest = retest_steps(&cmp.after, &opts.persona, &opts.mod_name, &suspects, lang);
     let label = format!("{} -> {}", cmp.before.meta.source_name, cmp.after.meta.source_name);
     let suspects_out = if opts.persona == "player" { suspects } else { Vec::new() };
-    finalize(lang, "compare", &label, &opts.persona, &opts.mod_name, findings, suspects_out, missing, retest)
+    let mut report = finalize(lang, "compare", &label, &opts.persona, &opts.mod_name, findings, suspects_out, missing, retest);
+    let extra: Vec<TimelineEntry> = cmp
+        .config_changes
+        .iter()
+        .map(|c| TimelineEntry {
+            timestamp: String::new(),
+            kind: "config".to_string(),
+            text: format!(
+                "config changed: {} {} -> {}",
+                c.key,
+                c.before.clone().unwrap_or_else(|| "(unset)".to_string()),
+                c.after.clone().unwrap_or_else(|| "(unset)".to_string())
+            ),
+        })
+        .collect();
+    report.timeline = crate::timeline::build_timeline(&cmp.after, &extra, 12);
+    report
 }
 
 // ---------------- Rendering ----------------
@@ -2383,6 +2772,18 @@ pub fn render_diagnosis_text(report: &DiagnosisReport) -> String {
             for h in &report.missing_evidence_hints {
                 lines.push(format!("  - {h}"));
             }
+        }
+    }
+    if !report.timeline.is_empty() {
+        lines.push(String::new());
+        lines.push(tr(
+            lang,
+            "Timeline (last changes before the end):",
+            "时间线（结束前的最后变化）：",
+        ));
+        for e in &report.timeline {
+            let ts = if e.timestamp.is_empty() { "(no timestamp)" } else { e.timestamp.as_str() };
+            lines.push(format!("  - [{ts}] {}: {}", e.kind, e.text));
         }
     }
     if !report.next_steps.is_empty() {
@@ -2532,6 +2933,22 @@ pub fn render_diagnosis_html(report: &DiagnosisReport) -> String {
             ))
         );
     }
+    let mut timeline_html = String::new();
+    if !report.timeline.is_empty() {
+        timeline_html.push_str(&format!(
+            "<section class=\"panel\"><h2>{}</h2><ul>",
+            tr(lang, "Timeline (last changes before the end)", "时间线（结束前的最后变化）")
+        ));
+        for e in &report.timeline {
+            timeline_html.push_str(&format!(
+                "<li><code>{}</code> <b>{}</b> — {}</li>",
+                if e.timestamp.is_empty() { "(no timestamp)" } else { &e.timestamp },
+                esc(&e.kind),
+                esc(&e.text)
+            ));
+        }
+        timeline_html.push_str("</ul></section>");
+    }
     let mut steps = String::new();
     if !report.next_steps.is_empty() {
         steps.push_str(&format!("<section class=\"panel\"><h2>{}</h2><ol>", tr(lang, "Next steps", "下一步")));
@@ -2572,7 +2989,7 @@ main{{max-width:920px;margin:0 auto;padding:24px}}\
 .env-alert{{background:#fff7e6;border:1px solid #f0c36d;border-left:5px solid #d48806;border-radius:8px;padding:10px 14px;margin:0 0 12px;color:#5c3b00}}\
 footer{{color:#6b7787;font-size:12px;text-align:center;margin:18px 0}}</style></head><body><main>\
 <div class=\"verdict\"><span class=\"badge {badge_class}\">{badge_text}</span><h1>{}</h1><p>{}</p><p>{}</p></div>\
-{}{}{}{}{}{}{}\
+ {}{}{}{}{}{}{}{}\
 <footer>{}</footer>\
 </main></body></html>\n",
         esc(&page_title),
@@ -2588,6 +3005,7 @@ footer{{color:#6b7787;font-size:12px;text-align:center;margin:18px 0}}</style></
         contact_html,
         suspects_html,
         missing,
+        timeline_html,
         steps,
         retest_html,
         tr(

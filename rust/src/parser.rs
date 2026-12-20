@@ -490,6 +490,7 @@ fn record_environment(
     env: &mut EnvState,
     plugins: &mut Vec<PluginEntry>,
     plugin_index: &mut HashMap<String, usize>,
+    duplicate_plugins: &mut Vec<DuplicatePlugin>,
     sanitize: bool,
 ) {
     if let Some(caps) = HEADER_FIELD_RE.captures(msg) {
@@ -527,8 +528,26 @@ fn record_environment(
     if let Some(caps) = PLUGIN_LOADED_RE.captures(msg) {
         let path = caps.get(1).unwrap().as_str().trim().to_string();
         let base = path.rsplit(['\\', '/']).next().unwrap_or(&path);
+        let display_path = if sanitize { sanitize_text(&path) } else { path.clone() };
         let entry = plugin_entry(plugins, plugin_index, base, sanitize);
-        entry.info.path = if sanitize { sanitize_text(&path) } else { path };
+        // The same plugin filename loaded again from a different folder = duplicate copy.
+        if entry.info.status == "loaded" && !entry.info.path.is_empty() && !entry.info.path.eq_ignore_ascii_case(&display_path) {
+            let old = entry.info.path.clone();
+            if let Some(dup) = duplicate_plugins.iter_mut().find(|d| d.name.eq_ignore_ascii_case(base)) {
+                if !dup.paths.iter().any(|p| p.eq_ignore_ascii_case(&old)) {
+                    dup.paths.push(old);
+                }
+                if !dup.paths.iter().any(|p| p.eq_ignore_ascii_case(&display_path)) {
+                    dup.paths.push(display_path.clone());
+                }
+            } else {
+                duplicate_plugins.push(DuplicatePlugin {
+                    name: base.to_string(),
+                    paths: vec![old, display_path.clone()],
+                });
+            }
+        }
+        entry.info.path = display_path;
         entry.info.status = "loaded".to_string();
         return;
     }
@@ -934,6 +953,7 @@ pub fn analyze_bytes(
     let mut env = EnvState::default();
     let mut plugins: Vec<PluginEntry> = Vec::new();
     let mut plugin_index: HashMap<String, usize> = HashMap::new();
+    let mut duplicate_plugins: Vec<DuplicatePlugin> = Vec::new();
     let mut event_groups: Vec<EventState> = Vec::new();
     let mut event_index: HashMap<(String, String, String), usize> = HashMap::new();
     let mut vtable_restores: usize = 0;
@@ -1113,7 +1133,7 @@ pub fn analyze_bytes(
                     record_event(&msg, level, &ts, &mut event_groups, &mut event_index, sanitize);
                 }
             }
-            record_environment(&msg, &mut env, &mut plugins, &mut plugin_index, sanitize);
+            record_environment(&msg, &mut env, &mut plugins, &mut plugin_index, &mut duplicate_plugins, sanitize);
             if msg.starts_with("[REVTableHook] Restoring method ") {
                 vtable_restores += 1;
             }
@@ -1217,6 +1237,7 @@ pub fn analyze_bytes(
         os_version,
         plugins: plugins.into_iter().map(|p| p.info).collect(),
     };
+    result.duplicate_plugins = duplicate_plugins;
 
     let mut built_suites: Vec<TestSuiteResult> = Vec::new();
     for st in suites {
@@ -1596,6 +1617,10 @@ pub fn analyze_file(
     merge_results_json(&mut result, path, sanitize);
     merge_run_summary(&mut result, path);
     enrich_analysis(&mut result, sanitize, dump_path, metrics_paths)?;
+    // A Wine/Proton `+seh` trace saved next to the log is attached automatically.
+    if let Some(wine_log) = crate::wine::find_wine_log(path.parent()) {
+        let _ = crate::wine::attach_wine_trace(&mut result, &wine_log, sanitize);
+    }
     Ok(result)
 }
 

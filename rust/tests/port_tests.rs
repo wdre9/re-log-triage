@@ -372,7 +372,10 @@ fn ui_serves_page_and_diagnoses() {
     let (status, body) = request(format!("GET /?token={token} HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n").as_bytes());
     assert!(status.contains("200"), "{status}");
     assert!(body.contains("Auto-discovery") && body.contains("Summary analysis"));
-    assert!(!body.chars().any(|c| ('\u{4e00}'..='\u{9fff}').contains(&c)), "default English page contained CJK");
+    if let Some((pos, _)) = body.char_indices().find(|(_, c)| ('\u{4e00}'..='\u{9fff}').contains(c)) {
+        let snippet: String = body[pos..].chars().take(90).collect();
+        panic!("default English page contained CJK near: {snippet}");
+    }
     assert!(body.contains("X-RLT-Token"));
     assert!(!body.contains("https://"));
     let (status, zh_body) = request(format!("GET /?token={token}&lang=zh HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n").as_bytes());
@@ -632,7 +635,8 @@ fn cli_directory_input_is_reported_as_directory_not_missing() {
     let dir_s = dir.to_string_lossy().to_string();
     let (code, _out, err) = cli_output(&["analyze", &dir_s], &[]);
     assert_eq!(code, 2);
-    assert!(err.contains("is not a file (directory?)"), "stderr was: {err}");
+    // Folders are accepted as run bundles; an empty folder reports that it has no log/dump.
+    assert!(err.contains("has no REFramework log"), "stderr was: {err}");
     assert!(!err.contains("not found"), "directory must not be reported as not found: {err}");
     let missing = dir.join("missing.log");
     let (code2, _out2, err2) = cli_output(&["analyze", &missing.to_string_lossy()], &[]);

@@ -1,5 +1,6 @@
 //! Library target so integration tests can exercise the ported modules.
 pub mod actions;
+pub mod bundle;
 pub mod check;
 pub mod compare;
 pub mod diagnose;
@@ -16,6 +17,8 @@ pub mod render_md;
 pub mod sanitize;
 pub mod sidecar;
 pub mod stackwalk;
+pub mod timeline;
 pub mod webui;
 pub mod webui_i18n;
 pub mod win_events;
+pub mod wine;

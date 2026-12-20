@@ -249,7 +249,7 @@ footer { color:var(--muted); font-size:12px; text-align:center; padding:0 24px 2
       a.addEventListener('click', function(ev){ ev.preventDefault(); q.set('lang', code); q.set('token', TOKEN); window.location.search=q.toString(); }); }
     window.__bindLang=function(){ bindLang('setLangZh','zh'); bindLang('setLangEn','en'); };
   })();
-  var state = { after:null, before:null, dump:null, configBefore:null, configAfter:null, persona:'player', busy:false, lastHtml:'', askCard:'', runs:[], autoRun:null, autoRunIndex:-1, lastMeta:null };
+  var state = { after:null, before:null, dump:null, wine:null, configBefore:null, configAfter:null, persona:'player', busy:false, lastHtml:'', askCard:'', runs:[], autoRun:null, autoRunIndex:-1, lastMeta:null };
   var $ = function(id){ return document.getElementById(id); };
   var TOKEN = new URLSearchParams(window.location.search).get('token') || '';
   function setStatus(t, err){ var s=$('status'); s.textContent=t; s.className='status'+(err?' err':''); }
@@ -311,11 +311,12 @@ footer { color:var(--muted); font-size:12px; text-align:center; padding:0 24px 2
   function assignFiles(files){
     files=Array.prototype.slice.call(files||[]);
     if(!files.length) return;
-    var dumpFile=null, prev=null, normals=[], cfgFiles=[], ignored=0;
+    var dumpFile=null, wineFile=null, prev=null, normals=[], cfgFiles=[], ignored=0;
     files.forEach(function(f){
       var n=(f.name||'').toLowerCase();
       if(n.slice(-4)==='.dmp'){ dumpFile=f; return; }
       if(n.indexOf('fw_config')>=0){ cfgFiles.push(f); return; }
+      if(/(seh|wine|proton)/.test(n) && (n.slice(-4)==='.txt' || n.slice(-4)==='.log')){ if(!wineFile) wineFile=f; else ignored++; return; }
       if(n==='probe.json' || n==='reframework_revision.txt' || n.slice(-5)==='.json'){ ignored++; return; }
       if(n.slice(-4)==='.txt' || n.slice(-4)==='.log' || (f.type||'').indexOf('text')===0){
         if(/(^|[._-])(prev|previous|old|before|baseline)([._-]|$)/.test(n)){ if(!prev) prev=f; else normals.push(f); }
@@ -333,6 +334,7 @@ footer { color:var(--muted); font-size:12px; text-align:center; padding:0 24px 2
       for(var cj=cfgFiles.length-1;cj>=0;cj--){ if(cj!==oldIdx){ cfgAfter=cfgFiles[cj]; break; } }
     } else if(cfgFiles.length===1){ ignored++; }
     if(dumpFile) state.dump=dumpFile;
+    if(wineFile) state.wine=wineFile;
     if(prev) state.before=prev;
     if(cfgBefore) state.configBefore=cfgBefore;
     if(cfgAfter) state.configAfter=cfgAfter;
@@ -349,6 +351,7 @@ footer { color:var(--muted); font-size:12px; text-align:center; padding:0 24px 2
     if(state.after) parts.push('日志 '+state.after.name);
     if(state.before) parts.push('旧日志 '+state.before.name);
     if(state.dump) parts.push('崩溃转储 '+state.dump.name);
+    if(state.wine) parts.push('Wine +seh 轨迹 '+state.wine.name);
     if(state.configBefore) parts.push('旧配置 '+state.configBefore.name);
     if(state.configAfter) parts.push('当前配置 '+state.configAfter.name);
     if(ignored) parts.push('忽略 '+ignored+' 个非日志文件');
@@ -456,6 +459,23 @@ footer { color:var(--muted); font-size:12px; text-align:center; padding:0 24px 2
       root.appendChild(cp);
     }
     root.appendChild(renderSummaryPanel(summary, summaryText));
+    if(report.timeline && report.timeline.length){
+      var tp=el('section','panel');
+      tp.appendChild(el('h3','section-title','时间线（结束前的最后变化） Timeline'));
+      var tul=document.createElement('ul');
+      report.timeline.forEach(function(e){
+        var li=document.createElement('li');
+        li.textContent='['+(e.timestamp||'无时间戳')+'] '+e.kind+': '+e.text;
+        tul.appendChild(li);
+      });
+      tp.appendChild(tul);
+      var tbtn=el('button','secondary','复制时间线'); tbtn.id='copyTimeline';
+      tbtn.addEventListener('click', function(){
+        copyText(report.timeline.map(function(e){ return '['+(e.timestamp||'no timestamp')+'] '+e.kind+': '+e.text; }).join('\n'), '已复制时间线。');
+      });
+      tp.appendChild(tbtn);
+      root.appendChild(tp);
+    }
     if(!report.healthy && report.findings && report.findings.length){
       root.appendChild(el('h3','section-title','诊断结论（按优先级）'));
       report.findings.forEach(function(f, i){
@@ -636,8 +656,9 @@ footer { color:var(--muted); font-size:12px; text-align:center; padding:0 24px 2
     state.busy=true; state.autoRun=null; state.autoRunIndex=-1; state.lastMeta=null; refresh(); setStatus('正在本地分析并生成诊断…', false);
     try{
       var payload = { persona: state.persona, mod: $('modName').value.trim(), sanitize: $('sanitize').checked, events: $('events').checked, lang: LANG };
-      if(state.after){ payload.log = { filename: state.after.name, text: await readText(state.after) }; }
-      if(state.before){ payload.before = { filename: state.before.name, text: await readText(state.before) }; }
+    if(state.after){ payload.log = { filename: state.after.name, text: await readText(state.after) }; }
+    if(state.wine){ payload.wine = { filename: state.wine.name, text: await readText(state.wine) }; }
+    if(state.before){ payload.before = { filename: state.before.name, text: await readText(state.before) }; }
       if(state.dump){ payload.dump = { filename: state.dump.name, data_base64: await readBase64(state.dump) }; }
       if(state.configBefore && state.configAfter){
         payload.before_config = { filename: state.configBefore.name, text: await readText(state.configBefore) };
@@ -798,6 +819,14 @@ pub fn api_diagnose(payload: &Value) -> Result<Value, String> {
         let events = query_windows_events(sanitize)?;
         attach_windows_events(&mut after, &events, 5.0, None, 30.0);
     }
+    if let Some(wine_obj) = payload.get("wine").filter(|v| !v.is_null()) {
+        if !wine_obj.is_object() {
+            return Err("wine must be an object with filename and text".to_string());
+        }
+        let text = upload_text(wine_obj, "wine")?;
+        let name = clean_name(wine_obj.get("filename").and_then(|v| v.as_str()).unwrap_or("wine_seh.log"));
+        crate::wine::attach_wine_bytes(&mut after, text.as_bytes(), &name, sanitize);
+    }
 
     let (report, summary_text) = if let Some(before) = before_obj {
         if !before.is_object() {
@@ -850,6 +879,15 @@ pub fn api_diagnose_auto(payload: &Value, extra_dirs: &[String]) -> Result<Value
         }
         let text = String::from_utf8_lossy(&bytes).to_string();
         new_payload["log"] = json!({"filename": "re2_framework_log.txt", "text": text});
+    }
+    // A saved Wine/Proton +seh trace next to the discovered log is attached (one-click run).
+    if let Some(w) = crate::bundle::from_dir(game_dir).wine {
+        if let Ok(bytes) = std::fs::read(&w) {
+            if bytes.len() <= MAX_TEXT_BYTES {
+                let name = w.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "wine_seh.log".to_string());
+                new_payload["wine"] = json!({"filename": name, "text": String::from_utf8_lossy(&bytes).to_string()});
+            }
+        }
     }
     if let Some(dump) = &run.dump {
         let p = std::path::Path::new(dump);
@@ -1093,6 +1131,51 @@ fn build_summary_view(result: &AnalysisResult, lang: crate::i18n::Lang) -> Value
     if !result.warnings.is_empty() {
         let lines: Vec<String> = result.warnings.iter().take(8).cloned().collect();
         sections.push(json!({"title": if zh { "信号 / Signals" } else { "Signals" }, "lines": lines}));
+    }
+    // Crash timeline card: last changes before the end (sorted; trailing entries last).
+    let timeline = crate::timeline::build_timeline(result, &[], 12);
+    if !timeline.is_empty() {
+        let lines: Vec<String> = timeline
+            .iter()
+            .map(|e| {
+                format!(
+                    "[{}] {}: {}",
+                    if e.timestamp.is_empty() { "no timestamp" } else { e.timestamp.as_str() },
+                    e.kind,
+                    clip_detail(&e.text, 160)
+                )
+            })
+            .collect();
+        sections.insert(
+            0,
+            json!({"title": if zh { "时间线 / Timeline（结束前的最后变化）" } else { "Timeline (last changes before the end)" }, "lines": lines}),
+        );
+    }
+    // Wine/Proton +seh exception flood / crash card.
+    if let Some(w) = &result.wine_trace {
+        let mut lines: Vec<String> = Vec::new();
+        lines.push(format!(
+            "{} dispatch_exception event(s): {} repeated in handled loops, {} unwound; trace: {}",
+            w.total_dispatches, w.flood_total, w.unwound_total, w.source_name
+        ));
+        for g in w.flood_groups.iter().take(3) {
+            lines.push(format!(
+                "flood: thread {} {} at 0x{} x{}{}",
+                g.thread,
+                g.code,
+                g.addr,
+                g.count,
+                if g.unwound { " (unwound)" } else { " (handled)" }
+            ));
+        }
+        for ev in w.crash_events.iter().rev().take(2) {
+            let top = ev.backtrace.first().map(|s| s.as_str()).unwrap_or("(no frames)");
+            lines.push(format!("unwound crash: 0x{} at 0x{} (thread {}) top: {}", ev.code, ev.addr, ev.thread, top));
+        }
+        for n in w.notes.iter().take(2) {
+            lines.push(n.clone());
+        }
+        sections.push(json!({"title": if zh { "Wine/Proton +seh 异常" } else { "Wine/Proton +seh exceptions" }, "lines": lines}));
     }
     json!({"facts": facts, "sections": sections})
 }

@@ -51,6 +51,12 @@ def build_cases(tmp: Path, bench: Path | None, events_xml: Path | None, fixtures
         ("compare_still_failing", [fix("rftest_after.log"), "--before", fix("rftest_before.log")], "tests-failed", "confirmed", False, "player", "test_or_mod_call"),
         ("retest_resolution_confirmed", [str(after), "--before", str(before)], "resolution-confirmed", "confirmed", False, "player", "mod_author"),
         ("env_events_fixture", [fix("env_and_signals.log"), "--dump", fix("sample_crash.dmp"), "--events-xml", fix("windows_events_1923.xml")], "crash-in-plugin", "confirmed", False, "player", "mod_author"),
+        # v0.22 common-failure rules + Wine/Proton +seh trace (fixtures with explicit controls in tests/v022_tests.rs).
+        ("gpu_device_lost_fixture", [fix("gpu_device_lost.log")], "d3d-device-lost", "confirmed", False, "player", "environment"),
+        ("oom_fixture", [fix("oom.log")], "out-of-memory", "likely", False, "player", "environment"),
+        ("plugin_duplicate_fixture", [fix("plugin_duplicate.log")], "plugin-duplicate", "likely", False, "player", "environment"),
+        ("third_party_module_fixture", [fix("third_party_module.log")], "third-party-module", "likely", False, "player", "environment"),
+        ("wine_trace_fixture", [fix("font_skipped.log"), "--wine-log", fix("wine_seh_sample.log")], "wine-crash", "confirmed", False, "player", "environment"),
     ]
     real_cases = []
     if not fixtures_only and bench is not None and bench.is_dir():
@@ -89,6 +95,7 @@ def main() -> int:
     ap.add_argument("--split-default", default="dev", help="split for extra cases without a split field")
     ap.add_argument("--summary-json", default="", help="write metrics + per-case rows as JSON to this path")
     ap.add_argument("--thresholds", default="", help="JSON file with minimum metrics: min_cases, min_pass_rate, min_top1_accuracy, min_healthy_recall, min_contact_accuracy, min_confirmed_precision, min_confirmed_recall")
+    ap.add_argument("--summary-md", default="", help="write a Markdown metrics + per-finding precision/recall table (for release notes) to this path")
     args = ap.parse_args()
     rust = rust_binary(args.rust)
     if not Path(rust).exists():
@@ -264,6 +271,25 @@ def main() -> int:
             print("THRESHOLDS_OK" if not threshold_failed else "THRESHOLDS_FAILED")
         if args.summary_json:
             Path(args.summary_json).write_text(json.dumps({"metrics": metrics, "rows": rows}, indent=2, ensure_ascii=False), encoding="utf-8")
+        if args.summary_md:
+            def pct(v):
+                return f"{v * 100:.1f}%" if v is not None else "—"
+            md = [
+                "## Diagnosis eval summary",
+                "",
+                f"- split: `{args.split}`",
+                f"- cases: {total} (passed {passed}/{total} = {pct(metrics['pass_rate'])})",
+                f"- top-1 finding accuracy: {pct(metrics['top1_accuracy'])}",
+                f"- contact routing accuracy: {pct(metrics['contact_accuracy'])}",
+                f"- healthy negative recall: {pct(metrics['healthy_recall'])}",
+                f"- confirmed precision: {pct(metrics['confirmed_precision'])}; confirmed recall: {pct(metrics['confirmed_recall'])}",
+                "",
+                "| finding | tp | fp | fn | precision | recall |",
+                "|---|---:|---:|---:|---:|---:|",
+            ]
+            for fid, m in per_finding.items():
+                md.append(f"| `{fid}` | {m['tp']} | {m['fp']} | {m['fn']} | {pct(m['precision'])} | {pct(m['recall'])} |")
+            Path(args.summary_md).write_text("\n".join(md) + "\n", encoding="utf-8")
 
         all_ok = passed == total and bool(rows) and not threshold_failed
         print(f"\nDIAGNOSIS_EVAL {passed}/{total} cases match expected top finding/confidence/health/persona/contact")

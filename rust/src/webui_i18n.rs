@@ -18,6 +18,11 @@ pub fn localize_page(html: &str, lang: Lang) -> String {
 
 /// Chinese -> English UI string pairs. Longer strings must precede their substrings.
 pub const TRANSLATIONS: &[(&str, &str)] = &[
+    ("时间线（结束前的最后变化） Timeline", "Timeline (last changes before the end)"),
+    ("Wine +seh 轨迹 ", "Wine +seh trace "),
+    ("已复制时间线。", "Timeline copied."),
+    ("复制时间线", "Copy timeline"),
+    ("无时间戳", "no timestamp"),
     (" · 证据基础：", " · basis: "),
     (" · 结论类型：", " · class: "),
     ("测试运行环境问题：", "Test run environment issue: "),
