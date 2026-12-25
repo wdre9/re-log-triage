@@ -106,7 +106,15 @@ Windows binaries carry PE version metadata (`FileVersion`, `ProductName`, `FileD
 | Log only with a clear call stack / exception / test pattern | `likely` |
 | Silent abrupt end without dump or events, core/system/unmapped module, multiple loaded mods | `likely` / `possible` + missing evidence + retest steps |
 
-The labels are validated on a small labelled corpus (`scripts/eval/rust_diagnose_eval.py`: 8 fixture + 7 real cases committed, all passing). At v0.19.0 a local labelled extension (`--extra-cases`) added 17 more real cases from test-run logs, two Steam game logs (one with a mismatched dump), probe runs and a 61k-line DD2 log: 32/32 cases matched the expected top finding, confidence, healthy flag, persona and contact (top-1 26/26, healthy 6/6, confirmed precision 17/17). The local logs are not committed and the set is still small — it guards regressions and is **not** a wild-world accuracy claim. Core components (`coreclr.dll`, `Ijwhost.dll`, `REFramework.NET.dll`, `rftest_plugin.dll`, `System.*`, ...) are always labelled infrastructure — never “move this out”.
+The labels are validated on a labelled corpus (`scripts/eval/rust_diagnose_eval.py`).
+
+| Corpus | Cases | Result |
+|---|---|---|
+| Committed fixture + real | 8 + 7 | all passing |
+| Local labelled extension (v0.19.0) | 32 | 32/32 matched (top-1 26/26, healthy 6/6, confirmed precision 17/17) |
+| Local labelled corpus (v0.21.0) | 55 (dev 31 + held-out 24) | dev 31/31, held-out 24/24 |
+
+Held-out labels were assigned with tool output visible, so this is a fresh-log check, not a blind benchmark. Local logs are not committed and the set is still small — it guards regressions and is **not** a wild-world accuracy claim. Core components (`coreclr.dll`, `Ijwhost.dll`, `REFramework.NET.dll`, `rftest_plugin.dll`, `System.*`, ...) are always labelled infrastructure — never “move this out”.
 
 ## Repository layout
 
